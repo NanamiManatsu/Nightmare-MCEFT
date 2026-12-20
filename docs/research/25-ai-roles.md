@@ -1,6 +1,6 @@
 # 预研 25 · AI 从刷新到离场，装备去了哪里
 
-2026-12-20 · 第三轮 3.4 · [研究单 #89](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/89) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [本服设计讨论稿](../design/raid-ai.md)
+2026-12-20 · 第三轮 3.4 · [研究单 #89](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/89) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [本服玩法定案](../design/raid-ai.md)
 
 **AI 捡起投保装备后从地图消失，原主还能收到回保吗？** 客户端样本中，撤离读秒结束、普通离场和激活失败都能进入同一个移除过程。SPT5 的保险服务另有模拟损失逻辑。仅凭一次移除事件或一封回保邮件，无法还原是哪名角色带走了哪件装备。
 
