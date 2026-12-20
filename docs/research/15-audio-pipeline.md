@@ -2,6 +2,8 @@
 
 2026-12-15 · [研究单 #68](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/68) · [声音设计与验收](../design/raid-audio.md) · [决策 007](../decisions/007-audio-pipeline.md)
 
+本文保留首次验证范围。后续的关包声、双耳定位和实时近聊证据见[预研 21](21-listener-feedback.md)，各项原型的最新验收结果见[研究清单](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/68)。
+
 **结论。** Mirage 提供了分发、缓存、混音和优先级的参考。它的自定义播放仍和 Minecraft 的上下文、生命周期及失败回退存在耦合。SPT5 样本可用于区分本地提示、场景声、房间、耳机混音和音源复用。参考工程采用静态核对。MCEFT 另做了独立进程静音验证，未试听素材或运行游戏客户端。
 
 ## Mirage 的播放链
