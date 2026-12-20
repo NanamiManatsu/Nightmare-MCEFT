@@ -1,6 +1,6 @@
 # 预研 27 · 物品状态、装备预设与仓库整理
 
-2026-12-20 · 第四轮 4.1 · [研究单 #93](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/93) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [本服设计讨论稿](../design/stash-rules.md)
+2026-12-20 · 第四轮 4.1 · [研究单 #93](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/93) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [本服定案与联动研究](../design/stash-rules.md)
 
 **为什么空着 16 格的胸挂放不下一件 2×2 物品？** Commando 有 8 个独立的 1×2 袋位。一件物品只能落在同一分区内。Day Pack 的 20 格组成一块连续的 4×5 网格，能容纳同一件物品。装备槽图标的显示尺寸也不决定物品放在仓库时占多少格。
 
@@ -56,6 +56,19 @@ BotInventoryContainerService 249–270 有仅检查首分区、首条规则和�
 
 有路径把整理栏作为临时腾挪位置，再逐项等待操作完成（S 453515、453521、525803）。静态证据不足以证明换装过程中断后整套操作都能撤销。
 
+## 与 Armory 的研究对照
+
+4.1.2 对照 Nightmare-Armory 的 [#33 合并版本](https://github.com/NanamiManatsu/Nightmare-Armory/pull/33)，以下链接固定到 `eff8a0a`。这些是两仓静态证据和联调建议，尚未发布跨模组接口。
+
+| 容易混淆的操作 | 独立模组研究 | 对 MCEFT 的约束 |
+| --- | --- | --- |
+| 浏览与持有 | [数据交互](https://github.com/NanamiManatsu/Nightmare-Armory/blob/eff8a0a7aa7e3e34c916979631f718ba3fcf5ac8/docs/research/mceft-boundary.md#L7-L44)区分预览、个人方案和实物。无持有信息时不应隐式进入仓库 | [整备服务](../../modules/src/main/java/io/github/nanamimanatsu/mceft/storage/StashService.java)首次打开可建档。[收件逻辑](../../modules/src/main/java/io/github/nanamimanatsu/mceft/StashInbox.java)只接受当前请求。预览应使用独立选择序号，不能覆盖库存请求 |
+| 同名与覆盖 | [个人方案](https://github.com/NanamiManatsu/Nightmare-Armory/blob/eff8a0a7aa7e3e34c916979631f718ba3fcf5ac8/docs/research/preview-save-recovery.md#L39-L47)同名默认另存，按标识区分。参考样本中 12 套记录倒序后，首条均不再是根 | [定义与解析](https://github.com/NanamiManatsu/Nightmare-Armory/blob/eff8a0a7aa7e3e34c916979631f718ba3fcf5ac8/docs/research/item-data.md#L47-L55)要求显式根与局部键。不能按名称、首条或外观认领实物。单件自动保存历史策略不直接套到整套装备 |
+| 需求与实际状态 | [弹匣顺序](https://github.com/NanamiManatsu/Nightmare-Armory/blob/eff8a0a7aa7e3e34c916979631f718ba3fcf5ac8/docs/research/ammo-order.md#L135-L147)区分方案、有序内容和数量。两个容量分别为 3 和 5 的目标各自展开应得 8，交换顺序也应为 8 | 每个目标单独计算，实物只能占用一次。取消或缺件不得改写现有物品状态 |
+| 换装与首次手持 | [首次手持与重连](https://github.com/NanamiManatsu/Nightmare-Armory/blob/eff8a0a7aa7e3e34c916979631f718ba3fcf5ac8/docs/research/equip-recovery.md#L11-L32)的 12 组来自 7 份单件预设、2 份整套预设及 3 份商人商品，和前文的 12 套标准预设口径不同 | [恢复边界](https://github.com/NanamiManatsu/Nightmare-Armory/blob/eff8a0a7aa7e3e34c916979631f718ba3fcf5ac8/docs/research/equip-recovery.md#L100-L108)区分真实操作与演出。预设保存、购买预览和动画都不能独自触发库存补位 |
+
+首阶段沿用[只读预览目标](../design/firearms.md#与现有工程的接口)。涉及实物变更时再按[整套联动方案](../design/stash-rules.md#装备预设与-armory-联动)核对旧档、权限、容量、故障恢复和重复提交。
+
 ## 自动整理与整理栏关闭
 
 **自动整理。** 只把自由状态的物品纳入重排，固定和锁定的物品原地占格。可见弹药箱、弹药、投掷物、弹匣、医疗、配件、武器等类型的优先顺序，其余组还会比较平均占格面积。放不下时会尝试撤回已放置的物品再排，仍失败则回滚。本轮未证实同组物品在所有场景的绝对次序。见 D 460107–460237、462884、604408–604444，S 590075、453479、452771、450587、450593、450605、450479。
@@ -64,7 +77,7 @@ BotInventoryContainerService 249–270 有仅检查首分区、首条规则和�
 
 **整理栏。** 样本展开后可用 Shift 单击移入，Ctrl 分支优先。普通关闭时逐件尝试归仓，仍有余物会阻止正常关闭。这里没有证实先前归仓成功的物品会退回。客户端打开时传入 7×7 的尺寸，服务端一处按 10×45 建占格表，两者用途不同，无法由此确定容量上限。见 D 544445–544498、547734–547737、606047，S 592091、536105、533405、533369、533381、535607、453101，InventoryHelper 790–792。
 
-服务端 InventoryController 446–460 按传入变更逐项更新父级、槽位和位置，缺失项会跳过。这条路径没有证明服务端做完整批次验证。强制关闭、断线恢复和本服满仓处理另见[设计讨论稿](../design/stash-rules.md)。
+服务端 InventoryController 446–460 按传入变更逐项更新父级、槽位和位置，缺失项会跳过。这条路径没有证明服务端做完整批次验证。强制关闭、断线恢复和本服满仓处理另见[本服规则](../design/stash-rules.md)。
 
 ## 复核范围
 
