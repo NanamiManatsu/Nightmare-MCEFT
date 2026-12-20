@@ -2,6 +2,25 @@
 
 存放集成测试与多人验收场景。使用合成数据，避免提交真实玩家档案。
 
+## 独立 OpenAL 上下文
+
+[静音验证](audio/OpenAlIsolationProbe.java)只在单独的 Java 进程中执行。进程级上下文模拟主游戏，自有线程用另一设备句柄打开同名默认输出，绑定线程本地上下文。两个音源都循环播放全零采样，不读取麦克风，不修改系统音量，不打印设备名。
+
+Windows x64、JDK 21，先按[工程说明](../modules/README.md)生成 NeoForm 客户端类路径。在仓库根目录执行以下 PowerShell 命令。
+
+```powershell
+$list = Get-ChildItem modules/build/neoForm -Recurse -Filter classpath.txt |
+    Where-Object { $_.Directory.Name -eq 'writeMinecraftClasspathClient' }
+if (@($list).Count -ne 1) { throw '需要唯一的 NeoForm 客户端类路径清单' }
+$jars = Get-Content -LiteralPath $list.FullName |
+    Where-Object { $_ -match 'lwjgl-(openal-)?3\.3\.3(-natives-windows)?\.jar$' }
+if (@($jars).Count -ne 4) { throw '缺少 LWJGL 或 OpenAL 的类库及本机依赖' }
+& (Join-Path $env:JAVA_HOME 'bin/java.exe') -cp ($jars -join ';') tests/audio/OpenAlIsolationProbe.java
+if ($LASTEXITCODE -ne 0) { throw 'OpenAL 隔离检查失败' }
+```
+
+期望连续三轮通过并输出 `PASS silent OpenAL context isolation`。核对线程绑定、两个监听器的独立增益、自有音源暂停与恢复、宿主音源保持播放、解绑及重新打开。无可用设备或缺少扩展会明确失败。设备拔插、不同输出端点、资源重载、实际听感及游戏内兼容性按[决策 007](../docs/decisions/007-audio-pipeline.md)另测。
+
 ## Ctrl 左击快捷转移
 
 空装备时 Ctrl 左击水壶应提示无空间，库存版本不变。Alt 左击装备背包，Ctrl 左击水壶应在松开后移入背包，再次操作应回仓。Ctrl 左拖陶珠到空格应显示拆分数量，取消不改库存。Ctrl 左击整堆往返，核对总数。Ctrl 左击背包装备图标应卸下。另测浮窗嵌套、自动旋转、满容器、合堆和旧请求重放。实机复核左右 Ctrl 与鼠标，注入事件只验证界面分流。
