@@ -2,6 +2,8 @@
 
 2026-12-14 · [玩法规则与验收](../design/raid-outcomes.md) · [系统依赖](04-system-survey.md) · [研究单 #57](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/57)
 
+2026-12-20 补充核对见[预研 26](26-raid-flow.md)。R12、R14 保留原服务端观察。新增客户端证据涉及部分转移的勾、行动经验的计入顺序和撤离临界值。
+
 **证据范围**　沿用预研 04 的本地 SPT5 样本。服务端文件相对前缀为 `server-src/SPTarkov.Server.Core.`，数据文件相对前缀为 `SPT_Runtime/SPT_Data/`，中文表为 `database/locales/global/ch.json`。客户端声明来自 `dump.cs`，文本键来自 `stringliteral.json`。行号只对应本地快照。未运行参考游戏或模拟其联网服务。
 
 ## 连接与随身库存
