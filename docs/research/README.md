@@ -2,6 +2,8 @@
 
 **第三轮专题**　[15 · 声音管线、房间与耳机混音](15-audio-pipeline.md) · [21 · 关包声、双耳定位与战局近聊](21-listener-feedback.md) · [战局声音与听觉](../design/raid-audio.md) · [声音管线决策](../decisions/007-audio-pipeline.md) · [独立静音验证](../../tests/README.md)
 
+**场次环境**　[22 · 选图时段、并行战局预报与特殊地图](22-raid-weather.md)
+
 **第二轮专题**　[13 · 部位失效、动作限制与局后恢复](13-body-health.md) · [14 · 伤势联动、体力疲劳与资源归零](14-injuries-survival.md) · [身体与生存设计](../design/character-health.md)
 
 记录可复核的观察、来源位置和待验证问题。区分参考工程的行为与本项目的设计建议。
