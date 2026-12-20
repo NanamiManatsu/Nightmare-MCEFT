@@ -4,7 +4,7 @@
 
 **场次环境**　[22 · 选图时段、并行战局预报与特殊地图](22-raid-weather.md)
 
-**战局物资**　[24 · 战局物资、搜索进度与丢弃限制](24-raid-loot.md) · [多人规则讨论稿](../design/raid-loot.md)
+**战局物资**　[24 · 战局物资、搜索进度与丢弃限制](24-raid-loot.md) · [多人规则与验收](../design/raid-loot.md)
 
 **第二轮专题**　[13 · 部位失效、动作限制与局后恢复](13-body-health.md) · [14 · 伤势联动、体力疲劳与资源归零](14-injuries-survival.md) · [身体与生存设计](../design/character-health.md)
 

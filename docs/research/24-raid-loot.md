@@ -1,6 +1,6 @@
 # 预研 24 · 战局物资、搜索进度与丢弃限制
 
-2026-12-20 · 第三轮 3.3 · [研究单 #87](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/87) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [多人规则讨论稿](../design/raid-loot.md)
+2026-12-20 · 第三轮 3.3 · [研究单 #87](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/87) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [多人规则定案](../design/raid-loot.md)
 
 **甲翻完抽屉，拿走一件东西。乙来搜同一个抽屉，应该看到什么？** 本地样本里，地图生成决定抽屉及内容，角色的搜索进度决定何时能看见里面的物品。开盖状态、是否搜过、是否还有东西是三个不同的问题。多人是否能同时搜、队友是否共享进度、断线如何恢复，需要本服选择。
 
@@ -86,4 +86,4 @@ QuestHelper 324–331 依据当前 PMC 的局内和局外任务容器筛选物�
 | 地图配置 | `configs/location.json` a348a9167c8e，2–3、31–32、192–203、314、319–351 |
 | 海关数据 | `database/locations/bigmap/` 下的 looseLoot 5133e9772193、staticContainers 247e59942d06、staticLoot 46d28e73d63d、statics 21971c6c9196 |
 
-本轮只核对样本与算例，没有联机抓包、实测掉率或做多人抢夺测试。多人裁决、个人任务资格和额度处理见[设计讨论稿](../design/raid-loot.md)。
+本轮只核对样本与算例，没有联机抓包、实测掉率或做多人抢夺测试。维护者已确认多人同搜、专属任务物品按人领取、丢弃额度每局独立且捡回恢复。后者属于本服规则，样本仍缺完整调用条件。见[设计与验收](../design/raid-loot.md)。
