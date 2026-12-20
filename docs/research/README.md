@@ -8,7 +8,7 @@
 
 **环境声对照**　[16 · 场次时钟、天气与听者环境声](16-environment-audio.md) · [木屋与室外对照试听](../../modules/README.md)
 
-**出生与撤离**　[17 · 个人撤离与房间边界](17-map-exits.md) · [23 · 玩家出生与撤离资格](23-spawn-and-exits.md) · [规则讨论与验收](../design/raid-exits.md) · [路线测试](../../tests/README.md)
+**出生与撤离**　[17 · 个人撤离与房间边界](17-map-exits.md) · [23 · 玩家出生与撤离资格](23-spawn-and-exits.md) · [撤离规则与验收](../design/raid-exits.md) · [路线测试](../../tests/README.md)
 
 **房间听感**　[18 · 门窗、破损与室外声传入](18-room-portals.md) · [标注和试走](../../modules/map-editor.md)
 

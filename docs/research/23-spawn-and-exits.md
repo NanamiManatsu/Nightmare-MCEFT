@@ -1,6 +1,6 @@
 # 预研 23 · 玩家出生与撤离资格
 
-2026-12-20 · [研究单 #85](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/85) · [第三轮清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [现有测试范围](17-map-exits.md) · [规则讨论与验收](../design/raid-exits.md)
+2026-12-20 · [研究单 #85](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/85) · [第三轮清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [现有测试范围](17-map-exits.md) · [撤离规则与验收](../design/raid-exits.md)
 
 **同一个出口可以有两套规则。** 工厂白天的 Gate 3 在阵营出口表中分别给 PMC 配了 10 秒、给 SCAV 配了 8 秒。海关与森林的合作出口都要求跨阵营，但计时类型和时长不同。地图编辑时要分开记录出口位置、谁能用、现场还缺什么条件、何时撤离和撤离后给什么奖励。
 
@@ -66,4 +66,4 @@
 | 合作条件 | 观察到同时存在 Savage 与非 Savage 的检查，进入、离开和死亡会重算。仅凭此处不能确定 AI 或同队限制 | S 495935、495941、495995、496001、496007、495461 |
 | 列车与重连 | 列车按状态检查资格。另有全量和增量出口同步路径，可恢复共享起点和队列，刷新本人倒计时。未核实断网等同角色移除，也未确认个人重连是否续读 | S 495857、495881、217187、217193、217199、300827、300707、324089、324407、324413 |
 
-本轮没有运行游戏。静态资料不能裁定官服对断线、退款或同刻争用的最终处理。项目保持[关局同刻有效](../design/raid-outcomes.md)的决定，待选项与可复测场景见[撤离规则讨论稿](../design/raid-exits.md)。
+本轮没有运行游戏。静态资料不能裁定官服对断线、退款或同刻争用的最终处理。项目保持[关局同刻有效](../design/raid-outcomes.md)的决定，断线读秒、维护退款和真人合作资格已由维护者确认，见[撤离规则与验收场景](../design/raid-exits.md)。
