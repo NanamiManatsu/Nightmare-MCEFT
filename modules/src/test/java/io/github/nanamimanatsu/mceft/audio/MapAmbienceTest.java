@@ -62,6 +62,44 @@ class MapAmbienceTest {
         assertTrue(weather[1] > 0);
     }
 
+    @Test void uiIsLocalAndIndependentOfWeatherPlayerGainAndWalls() {
+        var bank = SoundBank.of(Map.of("ui/bag_open", new float[]{.25f}, "gear/bag_open", new float[]{.5f},
+                "steps/wood/walk", new float[]{.125f}));
+        assertEquals(1, InventoryAudio.available(bank));
+        var own = new MapAmbience(RAIN, RoomScene.demo(), bank);
+        var remote = new MapAmbience(RAIN, RoomScene.demo(), bank);
+        own.update(0, 1, 1, 0, 0);
+        remote.update(0, -1, 1, 0, 1);
+        own.gains(0, 0);
+        own.inventory().play(InventoryAudio.Cue.OPEN);
+        own.openBag(1, 1, true);
+        assertEquals(8192, own.nextChunk()[0]);
+        assertEquals(0, energy(remote.nextChunk()));
+        own.gains(0, .5f);
+        own.openBag(2, 1, true);
+        own.step(Surface.WOOD, Gait.WALK, 1, 1, true);
+        own.inventory().play(InventoryAudio.Cue.OPEN);
+        remote.openBag(1, .5, false);
+        assertEquals(18432, own.nextChunk()[0]);
+        var other = remote.nextChunk()[0];
+        assertTrue(other > 0 && other < 8192);
+        assertEquals(0, energy(own.nextChunk()));
+        assertEquals(0, energy(remote.nextChunk()));
+    }
+
+    @Test void standaloneFeedbackHasNoLoopOrSubstitutionWhenAKeyIsMissing() {
+        var bank = SoundBank.of(Map.of("ui/drag", new float[]{.125f}, "ui/place", new float[]{-.25f}));
+        var ui = new InventoryAudio(bank);
+        assertEquals(2, InventoryAudio.available(bank));
+        ui.play(InventoryAudio.Cue.DRAG);
+        assertEquals(4096, ui.nextChunk()[0]);
+        ui.play(InventoryAudio.Cue.CLOSE);
+        assertEquals(0, energy(ui.nextChunk()));
+        ui.play(InventoryAudio.Cue.PLACE);
+        assertEquals(-8192, ui.nextChunk()[0]);
+        assertEquals(0, energy(ui.nextChunk()));
+    }
+
     @Test void chunksMatchTheUninterruptedOutdoorTakeAcrossEveryBufferBoundary() {
         var stream = rain();
         var reference = WeatherRoute.render(RAIN, 0, 2000, true, CLIPS);

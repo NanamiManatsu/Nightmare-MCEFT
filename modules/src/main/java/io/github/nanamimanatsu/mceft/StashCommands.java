@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.mceft;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import io.github.nanamimanatsu.mceft.audio.InventoryAudio.Cue;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -30,7 +31,13 @@ public final class StashCommands {
         EnvironmentCommands.tick(mc);
         AudioPreviewCommands.tick(mc);
         if (mc.player != null && mc.screen == null && Mceft.INBOX.showing() && Mceft.INBOX.view() != null) {
-            mc.setScreen(new StashScreen());
+            var screen = new StashScreen();
+            mc.setScreen(screen);
+            if (mc.screen == screen) screen.opened();
+            else Mceft.INBOX.hideScreen();
+        }
+        if (mc.screen instanceof StashScreen && Mceft.INBOX.takePlacement()) {
+            AudioPreviewCommands.ui(Cue.PLACE);
         }
     }
 

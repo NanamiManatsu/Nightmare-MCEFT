@@ -45,6 +45,13 @@ class SoundBankTest {
         assertSame(bank.clip("a", 0), SoundBank.empty().clip("b", Long.MIN_VALUE));
     }
 
+    @Test void uiAndGearSupportDirectFilesAndVariantFolders() throws IOException {
+        put("ui/place.wav", pcm(48000, 1, 5));
+        put("ui/drag/first.wav", pcm(48000, 1, 25));
+        put("gear/bag_open.wav", pcm(48000, 1, 15));
+        assertEquals(Set.of("ui/place", "ui/drag", "gear/bag_open"), SoundBank.load(root).keys());
+    }
+
     @Test void injectedClipsAreCopiedOnceAndRejectInvalidValues() {
         float[] data = {-1, 1};
         var bank = SoundBank.of(Map.of("breath/low", data));

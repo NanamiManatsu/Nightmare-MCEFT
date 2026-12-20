@@ -69,6 +69,12 @@ Set-Location modules
 
 整备界面从客户端系统读取字体。西文优先 Bahnschrift，中文优先思源黑体、Noto Sans CJK SC、微软雅黑等。没有合适字形时整条标签回退到游戏字体。字体不随模组分发，系统字体不同会影响字形和宽度。原版界面不受影响。更换字体后重启客户端。
 
+### 开包与物品整理音效
+
+执行 `/mceft enter`，再执行 `/mceft map join`。地图就绪后用 `/mceft stash` 打开整备界面。此时关闭界面会回到原来的试走，`/mceft map leave` 才退出试走。单独执行 `/mceft stash` 时，关闭界面仍会结束整备会话。试走使用现有的个人仓库，移动会写入开发档案，请用独立测试世界。
+
+地图内开包，本人听到界面反馈和一次轻微装备声。附近玩家只能听到装备声。拿起物品、放置成功、新开容器浮窗和关闭浮窗都只在本机发声。主音量影响全部声音，玩家音量控制装备声与脚步。切换设备或重载后用 `/mceft map listen` 恢复试走声音。详见[录音选择与验证](../docs/research/20-inventory-audio.md)。
+
 ## 本地音效和私用构建
 
 **下载测试包**　[含音效的完整 JAR](../artifacts/mceft-0.1.0-SNAPSHOT-private.jar) 沿用构建时的 `private` 文件名，包含启用和备用录音。仓库用 Git LFS 跟踪这份获授权的成品。使用 Git 克隆后，若文件只有几行文本，请安装 Git LFS，在仓库根目录运行以下命令。
@@ -78,7 +84,7 @@ git lfs pull --include="artifacts/mceft-0.1.0-SNAPSHOT-private.jar"
 Get-FileHash -Algorithm SHA256 -LiteralPath .\artifacts\mceft-0.1.0-SNAPSHOT-private.jar
 ```
 
-本次测试包来自[源码提交 566ce8f](https://github.com/NanamiManatsu/Nightmare-MCEFT/commit/566ce8f6b49f40c766e01f030b36ca2adab12fd4)，大小为 413,406,483 字节，SHA-256 为 `1a45a4c085ff903be928252fda422ed943e51f171b86eb92f36b0c1bd20397a2`。
+本次测试包与[开包及整理音效源码](src/main/java/io/github/nanamimanatsu/mceft/audio/InventoryAudio.java)在同一提交更新。可在仓库根目录用 `git log -1 --format=%H -- artifacts/mceft-0.1.0-SNAPSHOT-private.jar` 查询对应提交。文件大小为 413,418,399 字节，SHA-256 为 `0c749c20be3cbae1e9be109141d703fc7e0b86f5b7404a7b588c05b433154ebe`。
 
 **本地构建**　在仓库根目录的 `dev-assets/audio/active/` 放入已准备好的采样。该目录存在时，正常执行 `gradlew build` 会额外生成 `build/private/mceft-0.1.0-SNAPSHOT-private.jar`。常规包 `build/libs/` 始终不含音效。两个文件的模组 ID 相同，客户端只装一个。开发服可以使用同版常规包，服务器只同步事件。构建不会覆盖 `artifacts/` 中的测试包。素材源目录和独立映射表继续留在本机。
 
@@ -97,7 +103,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\artifacts\mceft-0.1.0-SNAPSHOT-pri
 
 | 命令 | 效果 |
 | --- | --- |
-| `/mceft audio status` | 查看载入的文件数、地表动作覆盖数、天气层、喘息及警告数 |
+| `/mceft audio status` | 查看文件数、地表动作覆盖数、天气层、喘息、整备、开包装备声和警告数 |
 | `/mceft audio weather` | 随风雨变化进出木屋 |
 | `/mceft audio outdoor` | 相同时刻与天气，全程室外 |
 | `/mceft audio normal` | 普通听感基准 |

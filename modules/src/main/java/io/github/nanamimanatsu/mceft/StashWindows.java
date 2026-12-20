@@ -68,13 +68,13 @@ final class StashWindows {
         layers.replaceAll(w -> Window.create(current.get(w.id()),height).move(w.x(),w.y(),height));
     }
 
-    void open(Entry item,int height) {
-        if (item.template().layout().grids().isEmpty()) return;
+    boolean open(Entry item,int height) {
+        if (item.template().layout().grids().isEmpty()) return false;
         moving=false;
         for (int i=0;i<layers.size();i++) {
             if (layers.get(i).id().equals(item.id())) {
                 layers.add(layers.remove(i));
-                return;
+                return false;
             }
         }
         var next=Window.create(item,height);
@@ -89,6 +89,7 @@ final class StashWindows {
                     .findFirst().orElse(next.move(last.x()+36,last.y()+30,height));
         }
         layers.add(next);
+        return true;
     }
 
     boolean press(int x,int y,int button) {

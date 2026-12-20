@@ -45,6 +45,15 @@ final class MapTrials {
     void disconnect(UUID player) { routes.values().forEach(trial -> trial.disconnect(player)); }
     void leave(Listener listener) { routes.values().forEach(trial -> trial.leave(listener)); }
 
+    void bagState(UUID player, BagChannel.State packet) {
+        for (var route : routes.values()) {
+            if (route.has(player)) {
+                route.bagState(player, packet);
+                return;
+            }
+        }
+    }
+
     void tick(long elapsedMs, MapTrial.Players players) {
         for (var trial : routes.values()) trial.tick(elapsedMs, players);
         if (elapsedMs == EnvironmentRounds.DURATION_MS) routes.clear();

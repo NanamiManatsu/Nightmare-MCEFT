@@ -2,7 +2,6 @@ package io.github.nanamimanatsu.mceft.audio;
 
 import io.github.nanamimanatsu.mceft.audio.mix.HeadphoneMixer;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
-import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 
 import java.util.Objects;
@@ -17,7 +16,7 @@ public final class ListeningRoute {
     }
     public static final int RATE = HeadphoneMixer.SAMPLE_RATE;
     public static final int SECONDS = 8;
-    private static final String STEP = StepMixer.key(Surface.CONCRETE, Gait.WALK);
+    private static final String STEP = EffectMixer.stepKey(Surface.CONCRETE, Gait.WALK);
     private static final String BREATH = "breath/low";
 
     public static short[] render(Mode mode) {

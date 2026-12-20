@@ -30,6 +30,8 @@ final class MapTrial {
         Feet feet;
         Gait action;
         long sequence;
+        long lastBagState, bagSequence;
+        boolean bagOpen, pendingOpening;
         Visit(Listener listener) { this.listener = listener; }
     }
 
@@ -69,8 +71,22 @@ final class MapTrial {
     boolean has(UUID player) { return active.containsKey(player); }
 
     void join(Listener listener) {
-        var old = active.put(listener.player(), new Visit(listener));
+        var old = active.get(listener.player());
+        if (old != null && old.listener.equals(listener)) return;
+        active.put(listener.player(), new Visit(listener));
         if (old != null && !old.listener.session().equals(listener.session())) course.disconnect(listener.player());
+    }
+
+    void bagState(UUID player, BagChannel.State packet) {
+        var visit = active.get(player);
+        if (visit == null || visit.previous == null || !packet.raid().equals(raid())
+                || !packet.session().equals(visit.listener.session())
+                || !packet.subscription().equals(visit.listener.subscription())
+                || packet.sequence() <= visit.lastBagState) return;
+        visit.lastBagState = packet.sequence();
+        // A rapid close must not erase an actual opening. Coalesce multiple openings until the next tick.
+        if (packet.open() && !visit.bagOpen) visit.pendingOpening = true;
+        visit.bagOpen = packet.open();
     }
 
     void leave(Listener listener) {
@@ -90,6 +106,7 @@ final class MapTrial {
         default StepCadence.Sample motion(Listener listener, Feet feet) { return null; }
         default Surface surface(Listener listener, List<MapLayout.Marker> overrides) { return null; }
         default void send(Listener listener, StepChannel step) {}
+        default void send(Listener listener, BagChannel.Sound sound) {}
     }
 
     private void syncPortals(Visit visit, long elapsedMs, Players players) {
@@ -110,7 +127,7 @@ final class MapTrial {
     }
 
     void tick(long elapsedMs, Players players) {
-        boolean contacts = false;
+        boolean sounds = false;
         var iterator = active.values().iterator();
         while (iterator.hasNext()) {
             Visit visit = iterator.next();
@@ -129,7 +146,7 @@ final class MapTrial {
                 visit.feet = feet;
                 var motion = players.motion(listener, feet);
                 visit.action = motion == null ? null : visit.cadence.advance(elapsedMs, motion);
-                contacts |= visit.action != null;
+                sounds |= visit.action != null || visit.pendingOpening;
             }
             // Evaluate position every tick, but only send phase changes and tenths of seconds.
             if (visit.previous != null && progress.phase() == visit.previous.phase()
@@ -140,14 +157,15 @@ final class MapTrial {
             if (state.ended()) iterator.remove();
         }
         // Dispatch after everyone has a position for this tick and finished visits have been removed.
-        if (contacts) dispatchSteps(elapsedMs, players);
+        if (sounds) dispatchSounds(elapsedMs, players);
     }
 
-    private void dispatchSteps(long ms, Players players) {
+    private void dispatchSounds(long ms, Players players) {
         for (var source : active.values()) {
-            if (source.action == null) continue;
-            var surface = players.surface(source.listener, surfaces);
-            if (surface == null) continue;
+            var surface = source.action == null ? null : players.surface(source.listener, surfaces);
+            boolean opening = source.pendingOpening;
+            source.pendingOpening = false;
+            if (surface == null && !opening) continue;
             var s = source.feet;
             for (var target : active.values()) {
                 var t = target.feet;
@@ -156,8 +174,10 @@ final class MapTrial {
                         t.x - anchor.x(), t.y - anchor.y(), t.z - anchor.z(), openness);
                 if (gain <= 0) continue;
                 var l = target.listener;
-                players.send(l, new StepChannel(l.session(), l.subscription(), raid(), ms, ++target.sequence,
-                        surface, source.action, gain, own));
+                if (surface != null) players.send(l, new StepChannel(l.session(), l.subscription(), raid(), ms,
+                        ++target.sequence, surface, source.action, gain, own));
+                if (opening) players.send(l, new BagChannel.Sound(l.session(), l.subscription(), raid(), ms,
+                        ++target.bagSequence, gain, own));
             }
         }
     }

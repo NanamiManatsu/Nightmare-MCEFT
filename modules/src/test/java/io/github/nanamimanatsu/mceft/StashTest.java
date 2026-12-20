@@ -571,6 +571,83 @@ class StashTest {
         assertThrows(IOException.class, () -> enter(b));
     }
 
+    @Test void existingSnapshotCannotOpenTheScreenBeforeConfirmation() throws IOException {
+        var view = seed(a);
+        var inbox = new StashInbox();
+        var enter = inbox.begin("enter");
+        assertTrue(inbox.accept(new StashChannel.Response(enter.request(), new StashService.Reply("opened", view))));
+        assertFalse(inbox.screenReply());
+        var open = inbox.openScreen();
+        assertFalse(inbox.showing());
+        assertTrue(inbox.accept(new StashChannel.Response(open.request(), new StashService.Reply("rejected", view))));
+        assertFalse(inbox.showing());
+        assertFalse(inbox.takePlacement());
+    }
+
+    @Test void onlyOneSuccessfulPlacementInTheVisibleSessionProducesFeedback() throws IOException {
+        var v = seed(a);
+        var inbox = new StashInbox();
+        var open = inbox.openScreen();
+        var opened = new StashChannel.Response(open.request(), new StashService.Reply("opened", v));
+        assertTrue(inbox.accept(opened));
+        assertTrue(inbox.showing());
+        assertTrue(inbox.screenReply());
+        assertFalse(inbox.takePlacement());
+        assertFalse(inbox.accept(opened));
+        var command = "equip " + item(v, "canvas_pack");
+        var request = inbox.begin(command);
+        assertFalse(inbox.takePlacement());
+        var saved = new StashChannel.Response(request.request(), send(v, command));
+        assertTrue(inbox.accept(saved));
+        assertTrue(inbox.takePlacement());
+        assertFalse(inbox.takePlacement());
+        assertFalse(inbox.accept(saved));
+        assertFalse(inbox.takePlacement());
+        for (String failure : List.of("rejected", "stale", "saved")) {
+            var retry = inbox.begin(command);
+            assertTrue(inbox.accept(new StashChannel.Response(retry.request(),
+                    new StashService.Reply(failure, inbox.view()))));
+            assertFalse(inbox.takePlacement(), failure);
+        }
+        var detached = new StashService.View(UUID.randomUUID(), inbox.view().version() + 1, v.layout(), v.items());
+        assertTrue(inbox.accept(new StashChannel.Response(inbox.begin(command).request(),
+                new StashService.Reply("saved", detached))));
+        assertFalse(inbox.takePlacement());
+    }
+
+    @Test void lateSaveAfterClosingMapOverlayDoesNotReopenPrintOrPlay() throws IOException {
+        var view = seed(a);
+        var inbox = new StashInbox();
+        assertTrue(inbox.accept(new StashChannel.Response(inbox.openScreen().request(),
+                new StashService.Reply("opened", view))));
+        var command = "equip " + item(view, "canvas_pack");
+        var pending = inbox.begin(command);
+        inbox.hideScreen();
+        assertTrue(inbox.waiting());
+        var reply = send(view, command);
+        assertTrue(inbox.accept(new StashChannel.Response(pending.request(), reply)));
+        assertTrue(inbox.screenReply());
+        assertFalse(inbox.showing());
+        assertEquals(reply.view(), inbox.view());
+        assertFalse(inbox.takePlacement());
+        assertTrue(inbox.accept(new StashChannel.Response(inbox.begin("list").request(),
+                new StashService.Reply("current", reply.view()))));
+        assertFalse(inbox.screenReply());
+    }
+
+    @Test void containerReopensOnlyAfterBeingClosed() throws IOException {
+        var v = seed(a);
+        var bag = entry(v, item(v, "canvas_pack"));
+        var windows = new StashWindows();
+        assertFalse(windows.open(entry(v, item(v, "flask")), 1080));
+        assertTrue(windows.open(bag, 1080));
+        assertTrue(windows.open(entry(v, item(v, "safe_case")), 1080));
+        assertFalse(windows.open(bag, 1080));
+        assertEquals(bag.id(), windows.front().id());
+        assertTrue(windows.close());
+        assertTrue(windows.open(bag, 1080));
+    }
+
     @Test void wireRoundTripAndLateReplies() throws IOException {
         var inbox = new StashInbox();
         var request = inbox.begin("enter");

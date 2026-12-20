@@ -5,7 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import io.github.nanamimanatsu.mceft.audio.room.RoomScene;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
-import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
+import io.github.nanamimanatsu.mceft.audio.EffectMixer;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import io.github.nanamimanatsu.mceft.environment.MapCourse.Gate;
 import io.github.nanamimanatsu.mceft.environment.MapCourse.Phase;
@@ -74,7 +74,7 @@ final class MapCommands {
             return 0;
         }
         if (!AudioPreviewCommands.hasStep(surface, gait)) {
-            source.sendFailure(Component.literal("缺少本地采样 " + StepMixer.key(surface, gait) + " · /mceft audio status"));
+            source.sendFailure(Component.literal("缺少本地采样 " + EffectMixer.stepKey(surface, gait) + " · /mceft audio status"));
             return 0;
         }
         if (!AudioPreviewCommands.step(surface, gait, Util.getMillis(), gain(surface), true)) {
@@ -147,7 +147,7 @@ final class MapCommands {
                     + (indoors ? " · 室外声传入 " + Math.round(exposure * 100) + "%" : " · 室外直听");
         }
         var last = MAP.latestSelf();
-        String contact = last == null ? "" : " · 最近落脚 " + StepMixer.key(last.surface(), last.gait())
+        String contact = last == null ? "" : " · 最近落脚 " + EffectMixer.stepKey(last.surface(), last.gait())
                 + (AudioPreviewCommands.hasStep(last.surface(), last.gait()) ? "" : "（缺少采样）");
         mc.player.displayClientMessage(Component.literal(location + " · " + directions(state) + acoustic + contact), false);
         return 1;
@@ -221,6 +221,9 @@ final class MapCommands {
 
         for (var step = MAP.pollStep(sample.elapsedMs()); step != null; step = MAP.pollStep(sample.elapsedMs())) {
             AudioPreviewCommands.step(step.surface(), step.gait(), step.sequence(), step.gain() * gain(step.surface()), step.own());
+        }
+        for (var bag = MAP.pollBag(sample.elapsedMs()); bag != null; bag = MAP.pollBag(sample.elapsedMs())) {
+            AudioPreviewCommands.openBag(bag);
         }
 
         var progress = state.progress();
