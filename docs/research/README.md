@@ -8,6 +8,8 @@
 
 **战局 AI**　[25 · 刷新、搜刮、撤离与回保](25-ai-roles.md) · [角色范围与物品归属定案](../design/raid-ai.md)
 
+**入局和结算**　[26 · 从组队到结算，哪些状态可以沿用](26-raid-flow.md) · [本服流程定案](../design/raid-flow.md)
+
 **第二轮专题**　[13 · 部位失效、动作限制与局后恢复](13-body-health.md) · [14 · 伤势联动、体力疲劳与资源归零](14-injuries-survival.md) · [身体与生存设计](../design/character-health.md)
 
 **环境声对照**　[16 · 场次时钟、天气与听者环境声](16-environment-audio.md) · [木屋与室外对照试听](../../modules/README.md)
