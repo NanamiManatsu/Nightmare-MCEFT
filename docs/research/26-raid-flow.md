@@ -1,6 +1,6 @@
 # 预研 26 · 从组队到结算，哪些状态可以沿用
 
-2026-12-20 · 第三轮 3.5 · [研究单 #91](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/91) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [流程与待定规则](../design/raid-flow.md)
+2026-12-20 · 第三轮 3.5 · [研究单 #91](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/91) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [流程与定案](../design/raid-flow.md)
 
 **同一个玩家在第 410 秒以 SCAV 加入已有场次，第 420 秒撤离。** 假设此时已经完成出口读秒，行动经验只有 10。本服按[已确认的规则](../design/raid-outcomes.md)判正常生还。参考客户端普通撤离分支如果恰好读到 420.000 秒，会判匆匆逃离。差异出在等号。重连、换身份和结算重试又分别影响不同的记录。
 
@@ -66,4 +66,4 @@
 
 沿用[预研 24 的样本与标记](24-raid-loot.md#复核口径)。D、S 指客户端 1.3.5.48982 的声明行与方法索引行。G、T 对应本地 SPT5 的全局配置和物品模板。地图行号按 `database/locations` 下同名目录的 `base.json`，配置按 `configs` 下同名 JSON，服务端按 `server-src` 下同名类定位。
 
-本轮核对静态路径和算例。没有在官服测量时序、在联机环境确认部分转移最终落盘，或验证所有经验事件的触发频率。组队提交时点、失败补偿、混堆提示和本服经验口径见[流程讨论稿](../design/raid-flow.md)。
+本轮核对静态路径和算例。没有在官服测量时序、在联机环境确认部分转移最终落盘，或验证所有经验事件的触发频率。组队提交时点、混堆提示和本服经验口径见[流程定案与验收](../design/raid-flow.md)。
