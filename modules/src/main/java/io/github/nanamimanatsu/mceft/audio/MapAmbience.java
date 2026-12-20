@@ -2,7 +2,6 @@ package io.github.nanamimanatsu.mceft.audio;
 
 import io.github.nanamimanatsu.mceft.audio.room.RoomScene;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
-import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import io.github.nanamimanatsu.mceft.environment.RaidEnvironment;
 
@@ -16,7 +15,8 @@ public final class MapAmbience {
     private final WeatherRoute.Renderer renderer;
     private final short[] pcm = new short[2 * WeatherRoute.BLOCK];
     private volatile Position latest;
-    private final StepMixer steps;
+    private final EffectMixer players;
+    private final InventoryAudio inventory;
     private volatile float weatherGain = 1, playerGain = 1;
     private double nextSecond;
 
@@ -31,7 +31,8 @@ public final class MapAmbience {
     public MapAmbience(RaidEnvironment timeline, RoomScene scene, SoundBank bank) {
         this.timeline = Objects.requireNonNull(timeline);
         renderer = new WeatherRoute.Renderer(timeline.at(0).raidId(), Integer.MAX_VALUE, scene, bank);
-        steps = new StepMixer(bank);
+        players = new EffectMixer(bank);
+        inventory = new InventoryAudio(bank);
     }
 
     public void update(long elapsedMs, double x, double y, double z) {
@@ -54,7 +55,13 @@ public final class MapAmbience {
     }
 
     public void step(Surface surface, Gait gait, long sequence, double gain, boolean own) {
-        if (playerGain > 0) steps.offer(surface, gait, sequence, gain, own);
+        if (playerGain > 0) players.offer(surface, gait, sequence, gain, own);
+    }
+
+    public InventoryAudio inventory() { return inventory; }
+
+    public void openBag(long sequence, double gain, boolean own) {
+        if (playerGain > 0) players.offer(InventoryAudio.GEAR, sequence, gain, own);
     }
 
     /** Reuse the same 20 ms array. The caller copies it into an output buffer before asking for more. */
@@ -68,7 +75,8 @@ public final class MapAmbience {
             renderer.block(pcm, offset, timeline.at(second), p.x, p.y, p.z, p.exposure);
             nextSecond = second + .01;
         }
-        steps.mix(pcm, weatherGain, playerGain);
+        players.mix(pcm, weatherGain, playerGain);
+        inventory.mix(pcm);
         return pcm;
     }
 }

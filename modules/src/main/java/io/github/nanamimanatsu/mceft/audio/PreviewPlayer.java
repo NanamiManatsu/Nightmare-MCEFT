@@ -49,6 +49,10 @@ public final class PreviewPlayer {
         start(new Request(source::nextChunk, device, true), gain, paused);
     }
 
+    public void start(InventoryAudio source, String device, float gain, boolean paused) {
+        start(new Request(source::nextChunk, device, true), gain, paused);
+    }
+
     private synchronized void start(Request next, float gain, boolean paused) {
         update(gain, paused);
         failure = null;

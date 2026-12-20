@@ -1,6 +1,7 @@
-package io.github.nanamimanatsu.mceft.audio.step;
+package io.github.nanamimanatsu.mceft.audio;
 
-import io.github.nanamimanatsu.mceft.audio.SoundBank;
+import io.github.nanamimanatsu.mceft.audio.step.Gait;
+import io.github.nanamimanatsu.mceft.audio.step.Surface;
 
 import java.util.Arrays;
 import java.util.Locale;
@@ -9,36 +10,40 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.LongSupplier;
 
 /** Client-side clip selection, audio-thread playback of the bank's read-only 48 kHz mono samples. */
-public final class StepMixer {
+public final class EffectMixer {
     private static final long MAX_AGE_NS = 180_000_000L;
     private final SoundBank bank;
     private final LongSupplier clock;
-    private final ArrayBlockingQueue<Hit> ownSteps = new ArrayBlockingQueue<>(4);
-    private final ArrayBlockingQueue<Hit> otherSteps = new ArrayBlockingQueue<>(28);
+    private final ArrayBlockingQueue<Hit> local = new ArrayBlockingQueue<>(4);
+    private final ArrayBlockingQueue<Hit> remote = new ArrayBlockingQueue<>(28);
     private final Voice[] voices = new Voice[8];
     private int active;
     private long lastMix;
 
     private record Hit(float[] clip, float gain, boolean own, long time) {}
 
-    public StepMixer(SoundBank bank) { this(bank, System::nanoTime); }
+    public EffectMixer(SoundBank bank) { this(bank, System::nanoTime); }
 
-    StepMixer(SoundBank bank, LongSupplier clock) {
+    EffectMixer(SoundBank bank, LongSupplier clock) {
         this.bank = Objects.requireNonNull(bank);
         this.clock = Objects.requireNonNull(clock);
         Arrays.setAll(voices, i -> new Voice());
     }
 
-    public static String key(Surface surface, Gait gait) {
+    public static String stepKey(Surface surface, Gait gait) {
         return "steps/" + surface.key() + "/" + gait.name().toLowerCase(Locale.ROOT);
     }
 
     public void offer(Surface surface, Gait gait, long seed, double gain, boolean own) {
-        if (!(gain >= 0 && gain <= 1)) throw new IllegalArgumentException("Invalid footstep gain");
+        offer(stepKey(surface, gait), seed, gain, own);
+    }
+
+    void offer(String key, long seed, double gain, boolean own) {
+        if (!(gain >= 0 && gain <= 1)) throw new IllegalArgumentException("Invalid effect gain");
         if (gain == 0) return;
-        float[] clip = bank.clip(key(surface, gait), seed);
+        float[] clip = bank.clip(key, seed);
         if (clip.length == 0) return;
-        var queue = own ? ownSteps : otherSteps;
+        var queue = own ? local : remote;
         var hit = new Hit(clip, (float) gain, own, clock.getAsLong());
         if (!queue.offer(hit)) {
             queue.poll();
@@ -46,33 +51,33 @@ public final class StepMixer {
         }
     }
 
-    /** Scale the weather once, then saturate the sum of all contacts once per sample. */
-    public void mix(short[] pcm, float weatherGain, float playerGain) {
-        if (!(weatherGain >= 0 && weatherGain <= 1 && playerGain >= 0 && playerGain <= 1)) {
+    /** Mix a bounded group of one-shots into the previous bus. */
+    public void mix(short[] pcm, float inputGain, float effectGain) {
+        if (!(inputGain >= 0 && inputGain <= 1 && effectGain >= 0 && effectGain <= 1)) {
             throw new IllegalArgumentException("Invalid audio bus gain");
         }
         long now = clock.getAsLong();
-        if (now - lastMix > MAX_AGE_NS || playerGain == 0) active = 0;
+        if (now - lastMix > MAX_AGE_NS || effectGain == 0) active = 0;
         lastMix = now;
-        if (playerGain == 0) {
-            ownSteps.clear();
-            otherSteps.clear();
+        if (effectGain == 0) {
+            local.clear();
+            remote.clear();
         } else {
-            drain(ownSteps, now);
-            drain(otherSteps, now);
+            drain(local, now);
+            drain(remote, now);
         }
-        if (active == 0 && weatherGain == 1) return;
+        if (active == 0 && inputGain == 1) return;
         for (int i = 0; i < pcm.length; i++) {
-            float steps = 0;
+            float sum = 0;
             for (int j = active - 1; j >= 0; j--) {
                 var voice = voices[j];
-                steps += voice.sample();
+                sum += voice.sample();
                 if (voice.index == voice.clip.length) {
                     voices[j] = voices[--active];
                     voices[active] = voice;
                 }
             }
-            int mixed = Math.round(pcm[i] * weatherGain + steps * playerGain * 32768f);
+            int mixed = Math.round(pcm[i] * inputGain + sum * effectGain * 32768f);
             pcm[i] = (short) Math.clamp(mixed, Short.MIN_VALUE, Short.MAX_VALUE);
         }
     }

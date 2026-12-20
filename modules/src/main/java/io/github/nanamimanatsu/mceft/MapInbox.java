@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToLongFunction;
 
 /** The route shares the environment subscription and never changes its clock. */
 final class MapInbox {
@@ -24,9 +25,11 @@ final class MapInbox {
     private final Set<String> fixed = new HashSet<>();
     private int revision;
     private UUID stepOwner;
-    private long lastSequence;
-    private final ArrayDeque<StepChannel> steps = new ArrayDeque<>();
+    private final SoundQueue<StepChannel> steps = new SoundQueue<>(StepChannel::elapsedMs);
     private StepChannel latestSelf;
+    private final SoundQueue<BagChannel.Sound> bags = new SoundQueue<>(BagChannel.Sound::elapsedMs);
+    private long bagSequence;
+    private boolean bagOpen;
 
     void begin(UUID subscription) { begin(subscription, ""); }
 
@@ -39,16 +42,18 @@ final class MapInbox {
         openness = Map.of();
         fixed.clear();
         revision = 0;
-        clearSteps();
+        clearSounds();
         this.subscription = subscription;
         state = null;
     }
 
-    private void clearSteps() {
+    private void clearSounds() {
         stepOwner = null;
-        lastSequence = 0;
         steps.clear();
         latestSelf = null;
+        bags.clear();
+        bagSequence = 0;
+        bagOpen = false;
     }
 
     boolean accept(UUID session, EnvironmentInbox.Reading reading, MapChannel.Layout packet) {
@@ -104,7 +109,7 @@ final class MapInbox {
             if (progress.remainingMs() > 0 && progress.remainingMs() > layout.gate(progress.exit()).holdMs()) return false;
         }
         state = packet;
-        if (state.ended()) clearSteps();
+        if (state.ended()) clearSounds();
         return true;
     }
 
@@ -113,29 +118,66 @@ final class MapInbox {
     }
     boolean ownsSteps(UUID player) { return player.equals(stepOwner) && state != null && !state.ended(); }
 
+    private boolean listening(UUID session, EnvironmentInbox.Reading reading, UUID target, UUID visit, UUID raid) {
+        return reading != null && state != null && !state.ended()
+                && target.equals(session) && target.equals(state.session()) && visit.equals(subscription)
+                && reading.subscription().equals(subscription) && raid.equals(state.raid())
+                && raid.equals(reading.weather().raidId());
+    }
+
     boolean accept(UUID session, EnvironmentInbox.Reading reading, StepChannel packet) {
-        if (reading == null || state == null || state.ended() || stepOwner == null
-                || !packet.session().equals(session) || !packet.session().equals(state.session())
-                || !packet.subscription().equals(subscription)
-                || !reading.subscription().equals(subscription) || !packet.raid().equals(state.raid())
-                || !packet.raid().equals(reading.weather().raidId()) || packet.sequence() <= lastSequence
-                || packet.elapsedMs() > reading.elapsedMs() + 1500) return false;
-        lastSequence = packet.sequence();
-        if (reading.elapsedMs() - packet.elapsedMs() > 350) return false;
+        if (stepOwner == null || !listening(session, reading, packet.session(), packet.subscription(), packet.raid())
+                || !steps.offer(packet, packet.sequence(), reading.elapsedMs())) return false;
         if (packet.own()) latestSelf = packet;
-        if (steps.size() == 32) steps.removeFirst();
-        steps.addLast(packet);
         return true;
     }
 
     StepChannel latestSelf() { return latestSelf; }
+    StepChannel pollStep(long now) { return steps.poll(now); }
 
-    StepChannel pollStep(long now) {
-        StepChannel step;
-        while ((step = steps.pollFirst()) != null) {
-            if (now - step.elapsedMs() <= 350) return step;
+    BagChannel.State bagState(boolean open) {
+        if (state == null || state.ended() || open == bagOpen) return null;
+        bagOpen = open;
+        return new BagChannel.State(state.session(), subscription, state.raid(), ++bagSequence, open);
+    }
+
+    boolean accept(UUID session, EnvironmentInbox.Reading reading, BagChannel.Sound packet) {
+        return listening(session, reading, packet.session(), packet.subscription(), packet.raid())
+                && bags.offer(packet, packet.sequence(), reading.elapsedMs());
+    }
+
+    BagChannel.Sound pollBag(long now) { return bags.poll(now); }
+
+    /** Each channel has its own recipient sequence. Both use the same map clock and latency budget. */
+    private static final class SoundQueue<T> {
+        private final ArrayDeque<T> pending = new ArrayDeque<>();
+        private final ToLongFunction<T> time;
+        private long lastSequence;
+
+        SoundQueue(ToLongFunction<T> time) { this.time = time; }
+
+        boolean offer(T packet, long sequence, long now) {
+            long sent = time.applyAsLong(packet);
+            if (sequence <= lastSequence || sent > now + 1500) return false;
+            lastSequence = sequence;
+            if (now - sent > 350) return false;
+            if (pending.size() == 32) pending.removeFirst();
+            pending.addLast(packet);
+            return true;
         }
-        return null;
+
+        T poll(long now) {
+            T packet;
+            while ((packet = pending.pollFirst()) != null) {
+                if (now - time.applyAsLong(packet) <= 350) return packet;
+            }
+            return null;
+        }
+
+        void clear() {
+            pending.clear();
+            lastSequence = 0;
+        }
     }
 
     UUID subscription() { return subscription; }

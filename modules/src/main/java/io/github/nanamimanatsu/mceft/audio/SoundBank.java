@@ -83,7 +83,8 @@ public final class SoundBank {
         if (slash < 0) return stem;
         // A direct file at a known key depth, or a directory of arbitrarily named variants.
         int depth = stem.startsWith("steps/") ? 3
-                : stem.startsWith("weather/") || stem.startsWith("breath/") ? 2 : 1;
+                : stem.startsWith("weather/") || stem.startsWith("breath/")
+                || stem.startsWith("gear/") || stem.startsWith("ui/") ? 2 : 1;
         return stem.split("/", -1).length == depth ? stem : stem.substring(0, slash);
     }
 

@@ -2,6 +2,8 @@ package io.github.nanamimanatsu.mceft;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.logging.LogUtils;
+import io.github.nanamimanatsu.mceft.audio.InventoryAudio;
+import io.github.nanamimanatsu.mceft.audio.InventoryAudio.Cue;
 import io.github.nanamimanatsu.mceft.audio.ListeningRoute;
 import io.github.nanamimanatsu.mceft.audio.ListeningRoute.Mode;
 import io.github.nanamimanatsu.mceft.audio.SoundBank;
@@ -10,7 +12,7 @@ import io.github.nanamimanatsu.mceft.audio.PreviewPlayer;
 import io.github.nanamimanatsu.mceft.audio.WeatherRoute;
 import io.github.nanamimanatsu.mceft.audio.output.OpenAlOutput;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
-import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
+import io.github.nanamimanatsu.mceft.audio.EffectMixer;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
@@ -32,6 +34,7 @@ final class AudioPreviewCommands {
     private static UUID session;
     private static boolean synced;
     private static MapAmbience ambience;
+    private static InventoryAudio inventory;
     private static String device;
     private static SoundSource category;
     private static SoundBank bank = SoundBank.empty();
@@ -59,7 +62,7 @@ final class AudioPreviewCommands {
     }
 
     static boolean hasStep(Surface surface, Gait gait) {
-        return bank.has(StepMixer.key(surface, gait));
+        return bank.has(EffectMixer.stepKey(surface, gait));
     }
 
     static String status() {
@@ -70,6 +73,8 @@ final class AudioPreviewCommands {
         }
         return bank.count() + " 个文件 · 脚步 " + steps + "/" + (Surface.values().length - 1) * Gait.values().length
                 + " 组 · 环境 " + WeatherRoute.layerCount(bank) + " 层 · 喘息 " + (bank.has("breath/low") ? "有" : "缺")
+                + " · 整备 " + InventoryAudio.available(bank) + "/" + Cue.values().length
+                + " · 开包装备声 " + (bank.has(InventoryAudio.GEAR) ? "有" : "缺")
                 + (bank.warnings().isEmpty() ? "" : " · " + bank.warnings().size() + " 条警告，见日志");
     }
 
@@ -133,16 +138,19 @@ final class AudioPreviewCommands {
                        MapChannel.Anchor anchor, double exposure) {
         boolean weather = WeatherRoute.layerCount(bank) > 0;
         boolean steps = bank.keys().stream().anyMatch(key -> key.startsWith("steps/"));
+        boolean gear = bank.has(InventoryAudio.GEAR);
+        boolean empty = !steps && !weather && !gear && InventoryAudio.available(bank) == 0;
         mc.player.displayClientMessage(Component.literal("地图音效 · " + status()
-                + (!steps && !weather ? HELP : " · 缺少的采样静音")), false);
-        if (!steps && !weather) {
+                + (empty ? HELP : " · 缺少的采样静音")), false);
+        if (empty) {
             stop();
             return;
         }
         prepare(mc, token, true, SoundSource.MASTER);
         ambience = new MapAmbience(reading.timeline(), Mceft.MAP.layout().scene(), bank);
-        if (steps && mc.options.getSoundSourceVolume(SoundSource.PLAYERS) == 0)
-            mc.player.displayClientMessage(Component.literal("MCEFT 脚步已静音，请检查玩家音量"), false);
+        inventory = ambience.inventory();
+        if ((steps || gear) && mc.options.getSoundSourceVolume(SoundSource.PLAYERS) == 0)
+            mc.player.displayClientMessage(Component.literal("MCEFT 脚步和装备声已静音，请检查玩家音量"), false);
         if (weather && mc.options.getSoundSourceVolume(SoundSource.WEATHER) == 0)
             mc.player.displayClientMessage(Component.literal("MCEFT 环境已静音，请检查天气音量"), false);
         position(mc, reading.elapsedMs(), anchor, exposure);
@@ -164,12 +172,38 @@ final class AudioPreviewCommands {
         return true;
     }
 
+    static void openBag(BagChannel.Sound sound) {
+        if (ambience != null && PLAYER.active()) {
+            ambience.openBag(sound.sequence(), sound.gain(), sound.own());
+        }
+    }
+
+    static void openInventory(Minecraft mc, UUID token, boolean onMap) {
+        if (!onMap && InventoryAudio.available(bank) > 0) {
+            prepare(mc, token, false, SoundSource.MASTER);
+            inventory = new InventoryAudio(bank);
+            inventory.play(Cue.OPEN);
+            PLAYER.start(inventory, device, volume(mc), mc.isPaused());
+        } else if (onMap) {
+            ui(Cue.OPEN);
+        }
+    }
+
+    static void ui(Cue cue) {
+        if (inventory != null && PLAYER.active()) inventory.play(cue);
+    }
+
+    static void closeInventory() {
+        if (inventory != null && ambience == null) stop();
+    }
+
     static void stopMap() {
         if (ambience != null) stop();
     }
 
     private static void prepare(Minecraft mc, UUID token, boolean fromRound, SoundSource source) {
         ambience = null;
+        inventory = null;
         session = token;
         synced = fromRound;
         device = mc.options.soundDevice().get();
@@ -202,6 +236,7 @@ final class AudioPreviewCommands {
         if (!PLAYER.active()) {
             var failure = PLAYER.takeFailure();
             ambience = null;
+            inventory = null;
             session = null;
             synced = false;
             if (failure != null) {
@@ -214,6 +249,7 @@ final class AudioPreviewCommands {
     static void stop() {
         PLAYER.stop();
         ambience = null;
+        inventory = null;
         session = null;
         synced = false;
         device = null;
@@ -221,7 +257,7 @@ final class AudioPreviewCommands {
 
     private static float volume(Minecraft mc) {
         float master = mc.options.getSoundSourceVolume(SoundSource.MASTER);
-        return ambience == null ? master * mc.options.getSoundSourceVolume(category) : master;
+        return category == SoundSource.MASTER ? master : master * mc.options.getSoundSourceVolume(category);
     }
 
     private AudioPreviewCommands() {}

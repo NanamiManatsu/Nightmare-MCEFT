@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.mceft;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import io.github.nanamimanatsu.mceft.audio.InventoryAudio.Cue;
 import io.github.nanamimanatsu.mceft.domain.Placement;
 import io.github.nanamimanatsu.mceft.storage.StashService;
 import io.github.nanamimanatsu.mceft.StashWindows.GridPreview;
@@ -53,9 +54,29 @@ final class StashScreen extends Screen {
     private View last;
     private List<Entry> items = List.of();
     private boolean customFrame;
+    private UUID mapSubscription;
     private int iconGeneration = -1;
 
     StashScreen() { super(Component.literal("物资整备")); }
+
+    // Called once after setScreen succeeds. init() also runs on resize and resource reload.
+    void opened() {
+        mapSubscription = Mceft.MAP.subscription();
+        if (mapSubscription != null) notifyBag(true);
+        AudioPreviewCommands.openInventory(minecraft, Mceft.INBOX.view().session(), mapSubscription != null);
+    }
+
+    private void notifyBag(boolean open) {
+        var connection = minecraft.getConnection();
+        if (connection == null || !connection.getConnection().isConnected()
+                || !connection.hasChannel(BagChannel.State.TYPE) || !connection.hasChannel(BagChannel.Sound.TYPE)) return;
+        var state = Mceft.MAP.bagState(open);
+        if (state != null) PacketDistributor.sendToServer(state);
+    }
+
+    private void openContainer(Entry entry) {
+        if (windows.open(entry,layout.height())) AudioPreviewCommands.ui(Cue.CONTAINER);
+    }
 
     @Override protected void init() {
         firstClick=null;
@@ -77,13 +98,23 @@ final class StashScreen extends Screen {
         if (held != null || quickClick!=null) { cancelDrag(); return; }
         if (menu != null) { menu = null; return; }
         if (selected != null) selected = null;
-        else if (!windows.close()) super.onClose();
+        else if (windows.close()) AudioPreviewCommands.ui(Cue.CLOSE);
+        else super.onClose();
         firstClick=null;
     }
 
     @Override public void removed() {
         labels.clear();
         StashIcons.clear();
+        if (mapSubscription != null) {
+            if (mapSubscription.equals(Mceft.MAP.subscription())) {
+                notifyBag(false);
+                AudioPreviewCommands.ui(Cue.CLOSE);
+            }
+            Mceft.INBOX.hideScreen();
+            return;
+        }
+        AudioPreviewCommands.closeInventory();
         if (Mceft.INBOX.showing() && Mceft.INBOX.view() != null && minecraft.getConnection() != null
                 && minecraft.getConnection().getConnection().isConnected()) {
             PacketDistributor.sendToServer(Mceft.INBOX.begin("leave"));
@@ -162,6 +193,7 @@ final class StashScreen extends Screen {
     }
 
     private void prepareDrag() {
+        if (!dragging) AudioPreviewCommands.ui(Cue.DRAG);
         dragging = true;
         firstClick = null;
         insertions.clear();
@@ -321,7 +353,7 @@ final class StashScreen extends Screen {
                 menu = null;
                 switch (action) {
                     case INSPECT -> selected=current.item().id();
-                    case OPEN -> windows.open(current.item(),layout.height());
+                    case OPEN -> openContainer(current.item());
                     case USE -> draft=StashAmount.use(current.item(),x,y,layout.height());
                     case EQUIP, UNEQUIP -> toggle(current.item());
                 }
@@ -336,7 +368,7 @@ final class StashScreen extends Screen {
                 last.items().stream().filter(i -> i.id().equals(selected) && !i.template().layout().grids().isEmpty())
                         .findFirst().ifPresent(i -> {
                             selected=null;
-                            windows.open(i,layout.height());
+                            openContainer(i);
                         });
                 return true;
             }
@@ -350,7 +382,9 @@ final class StashScreen extends Screen {
             if (button == 0 && x >= closeX && x < closeX+32 && y >= closeY && y < closeY+26) onClose();
             return true;
         }
+        int count = windows.layers().size();
         if (windows.press(x,y,button)) {
+            if (windows.layers().size() < count) AudioPreviewCommands.ui(Cue.CLOSE);
             firstClick=null;
             return true;
         }
@@ -405,7 +439,7 @@ final class StashScreen extends Screen {
         var click = new Click(hit.id(), net.minecraft.Util.getMillis());
         switch (click.action(previous,!hit.template().layout().grids().isEmpty())) {
             case SELECT -> firstClick = click;
-            case OPEN -> windows.open(hit,layout.height());
+            case OPEN -> openContainer(hit);
             case INSPECT -> selected = hit.id();
         }
         return true;

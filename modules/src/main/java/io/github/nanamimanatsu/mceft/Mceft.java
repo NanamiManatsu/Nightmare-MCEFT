@@ -85,6 +85,17 @@ public final class Mceft {
             var view = INBOX.view();
             if (view != null) MAP.accept(view.session(), ENVIRONMENT.read(view.session(), Util.getMillis()), packet);
         });
+        map.playToServer(BagChannel.State.TYPE, BagChannel.State.CODEC, (packet, context) -> {
+            var player = context.player();
+            if (trials != null && stashes != null && context.listener().hasChannel(BagChannel.Sound.TYPE)
+                    && stashes.hasSession(player.getUUID(), packet.session())) {
+                trials.bagState(player.getUUID(), packet);
+            }
+        });
+        map.playToClient(BagChannel.Sound.TYPE, BagChannel.Sound.CODEC, (packet, context) -> {
+            var view = INBOX.view();
+            if (view != null) MAP.accept(view.session(), ENVIRONMENT.read(view.session(), Util.getMillis()), packet);
+        });
         var environment = event.registrar("1").optional();
         environment.playToServer(EnvironmentChannel.Request.TYPE, EnvironmentChannel.Request.CODEC,
                 (packet, context) -> subscribe(packet, context, null));
@@ -95,7 +106,7 @@ public final class Mceft {
         var registrar = event.registrar("3").optional();
         registrar.playToServer(StashChannel.Request.TYPE, StashChannel.Request.CODEC, this::request);
         registrar.playToClient(StashChannel.Response.TYPE, StashChannel.Response.CODEC, (packet, context) -> {
-            if (!INBOX.accept(packet) || INBOX.showing() || packet.reply().status().equals("closed")) return;
+            if (!INBOX.accept(packet) || INBOX.screenReply() || packet.reply().status().equals("closed")) return;
             var reply = packet.reply();
             var view = reply.view();
             var player = context.player();
@@ -185,6 +196,13 @@ public final class Mceft {
                     var player = connected(listener);
                     if (player != null && player.connection.hasChannel(StepChannel.TYPE)) {
                         PacketDistributor.sendToPlayer(player, step);
+                    }
+                }
+
+                @Override public void send(EnvironmentRounds.Listener listener, BagChannel.Sound sound) {
+                    var player = connected(listener);
+                    if (player != null && player.connection.hasChannel(BagChannel.Sound.TYPE)) {
+                        PacketDistributor.sendToPlayer(player, sound);
                     }
                 }
 
