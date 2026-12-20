@@ -1,5 +1,7 @@
 # 技术预研
 
+**第四轮专题**　[27 · 物品状态、装备预设与仓库整理](27-stash-rules.md) · [本服定案与 Armory 联动](../design/stash-rules.md)
+
 **第三轮专题**　[15 · 声音管线、房间与耳机混音](15-audio-pipeline.md) · [21 · 关包声、双耳定位与战局近聊](21-listener-feedback.md) · [战局声音与听觉](../design/raid-audio.md) · [声音管线决策](../decisions/007-audio-pipeline.md) · [独立静音验证](../../tests/README.md)
 
 **场次环境**　[22 · 选图时段、并行战局预报与特殊地图](22-raid-weather.md)
