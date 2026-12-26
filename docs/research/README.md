@@ -30,6 +30,14 @@
 
 记录可复核的观察、来源位置和待验证问题。区分参考工程的行为与本项目的设计建议。
 
+[12 · 自由观察、镜头起伏与转头同步](12-freelook-camera.md) · [分视角动画与验收](../design/character-presentation.md)
+
+[11 · 技能、负重与身体体力](11-skills-load-stamina.md) · [属性与成长设计](../design/character-attributes.md)
+
+[10 · 移动惯性与姿态衔接](10-inertia-posture.md) · [过渡动作与验收场景](../design/player-motion.md)
+
+[09 · 人物改键、速度上限与姿态](09-motion-controls.md) · [第一轮人物设计](../design/player-motion.md)
+
 [08 · Fence 信誉从哪里来](08-fence-standing.md) · [多来源信誉与验收](../design/scav-profile.md)
 
 [07 · 玩家 SCAV 的档案与信誉](07-scav-profile.md) · [成长与冷却讨论稿](../design/scav-profile.md)

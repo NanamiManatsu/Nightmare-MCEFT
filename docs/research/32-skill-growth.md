@@ -6,11 +6,11 @@
 
 ## 复核范围
 
-沿用[预研 11](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/47a064e1812ecc11784308e46c6e6b1d9b58eacf/docs/research/11-skills-load-stamina.md)的本地 1.3.5.48982 客户端与 SPT5 样本。D 是 dump.cs 的声明行，S 是 script.json 的方法索引行，涉及判断和先后顺序时结合配套客户端静态核对。G 指 globals.json 的 config，K 指其中的 SkillsSettings。SHA-256 前 12 位为客户端 `48fb50838455`、全局配置 `ce6e131f862d`、初始档 `e2cde0b04d39`、inventory 配置 `f6b35c2dff56`。工具提示、配置字段、实际调用分开记录。未用在线服或运行时抓包验证。
+沿用[预研 11](11-skills-load-stamina.md)的本地 1.3.5.48982 客户端与 SPT5 样本。D 是 dump.cs 的声明行，S 是 script.json 的方法索引行，涉及判断和先后顺序时结合配套客户端静态核对。G 指 globals.json 的 config，K 指其中的 SkillsSettings。SHA-256 前 12 位为客户端 `48fb50838455`、全局配置 `ce6e131f862d`、初始档 `e2cde0b04d39`、inventory 配置 `f6b35c2dff56`。工具提示、配置字段、实际调用分开记录。未用在线服或运行时抓包验证。
 
 ## 走一段路会练什么
 
-先按[第一轮计重规则](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/47a064e1812ecc11784308e46c6e6b1d9b58eacf/docs/design/character-attributes.md)计算本次重量 w。令 L 为有效力量等级，r、a 为当前健康效果的乘数和额外公斤数。普通修正为 `T(x) = x × (1 + 0.006 × min(50, L)) × r + a`。有效力量超过 50 时还要重算计重槽，不能只把比例截到 30%。以下假定区间两端递增。
+先按[第一轮计重规则](../design/character-attributes.md)计算本次重量 w。令 L 为有效力量等级，r、a 为当前健康效果的乘数和额外公斤数。普通修正为 `T(x) = x × (1 + 0.006 × min(50, L)) × r + a`。有效力量超过 50 时还要重算计重槽，不能只把比例截到 30%。以下假定区间两端递增。
 
 - 基础超重程度 `b = clamp((w − T(26)) / (T(77) − T(26)), 0, 1)`。b 等于 0 练耐力，严格大于 0 练力量。样本里另有取值 0.65 的 SkillEnduranceWeightThreshold，所查两条移动路径都未用它作分界。
 - 走路耗体使用 T(45) 到 T(86) 的另一组区间。移动、惯性和跳跃也各有自己的参数，不能从耐力条涨跌推断正在练哪项技能。
@@ -67,7 +67,7 @@ D 293244–293269、295145–295199，S 295967、295973、296015，ProfileHelper
 
 **跨过第九级时有一处差别。** 客户端 S 295967 达到每级 100 点后直接加入余量。服务端 ProfileHelper 607–635 只在进入方法时检查是否已到 9 级，若从低级一次跨过 10 级，后面仍按增长的分母算。例从 8 级整给 300 训练点，客户端口径先用 90 到 9 级，再用 100 到 10 级，最后 110 得到 1,110 存档进度。按服务端这一处循环只到 1,100。建议所有入口都逐级封顶，单笔大额和拆笔在相同训练点下等价。
 
-力量、耐力、体力与精英效果详见[预研 11](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/47a064e1812ecc11784308e46c6e6b1d9b58eacf/docs/research/11-skills-load-stamina.md)。普通耐力每级给身体体力上限与基础恢复各加 1%，跳跃消耗减 0.6%。有效等级超过 50 时改用上限 +70%、恢复 +75%，跳跃消耗仍减 30%。惯性和速度有各自曲线。
+力量、耐力、体力与精英效果详见[预研 11](11-skills-load-stamina.md)。普通耐力每级给身体体力上限与基础恢复各加 1%，跳跃消耗减 0.6%。有效等级超过 50 时改用上限 +70%、恢复 +75%，跳跃消耗仍减 30%。惯性和速度有各自曲线。
 
 ## 技能与成长来源
 

@@ -17,7 +17,7 @@
 
 **按键隔离的难点。** 对应版本 KeyboardHandler 405–485 中，界面可先消费事件。在无界面的普通按键路径中，映射可能先更新，再发送按键通知。InputEvent.Key 209–214 不可取消。[按键上下文](https://docs.neoforged.net/docs/1.21.1/misc/keymappings/)能约束配合的绑定，无法保证其他模组都走同一条路径。
 
-建议优先与主项目约定模式内停用其动作，服务端对主项目能力一并拒绝生效。对直接轮询的模组单列适配与回归。局内由 MCEFT 按阶段启用白名单，保留退出、必要的系统操作与无障碍功能。禁止全局覆盖键位或改写其他模组配置。输入优先级沿用[第一轮讨论](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/47a064e1812ecc11784308e46c6e6b1d9b58eacf/docs/design/player-motion.md)，未定细节见 [#62](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/62)。
+建议优先与主项目约定模式内停用其动作，服务端对主项目能力一并拒绝生效。对直接轮询的模组单列适配与回归。局内由 MCEFT 按阶段启用白名单，保留退出、必要的系统操作与无障碍功能。禁止全局覆盖键位或改写其他模组配置。输入优先级沿用[第一轮讨论](../design/player-motion.md)，共键与失焦规则已确认，实机另验，见 [#62](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/62)。
 
 ### 玩家在每个阶段应能确认什么
 

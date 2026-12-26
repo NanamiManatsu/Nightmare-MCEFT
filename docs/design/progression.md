@@ -6,7 +6,7 @@
 
 ## 已确认的基础
 
-[PMC 和 SCAV](scav-profile.md#已确认的角色规则)使用同一套成长规则，分别保存技能。换一名 SCAV 的外观和装备不重置成长。服务端确认的升级立即作用于本局后续动作，按身份在结算时只写回一次。[第一轮角色属性](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/47a064e1812ecc11784308e46c6e6b1d9b58eacf/docs/design/character-attributes.md)已确认临时跨级可以触发精英效果，永久资格只看实际成长。[第三轮](raid-flow.md#已确认的三项规则)已确认本次行动经验至少 200 或场次已过至少 420 秒，可按正常生还处理。掉线继续留场，处理方式见[战局结果](raid-outcomes.md)。
+[PMC 和 SCAV](scav-profile.md#已确认的角色规则)使用同一套成长规则，分别保存技能。换一名 SCAV 的外观和装备不重置成长。服务端确认的升级立即作用于本局后续动作，按身份在结算时只写回一次。[第一轮角色属性](character-attributes.md)已确认临时跨级可以触发精英效果，永久资格只看实际成长。[第三轮](raid-flow.md#已确认的三项规则)已确认本次行动经验至少 200 或场次已过至少 420 秒，可按正常生还处理。掉线继续留场，处理方式见[战局结果](raid-outcomes.md)。
 
 ## 第五轮确认的角色进度规则
 
