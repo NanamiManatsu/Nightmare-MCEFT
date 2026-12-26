@@ -2,7 +2,7 @@
 
 存放集成测试与多人验收场景。使用合成数据，避免提交真实玩家档案。
 
-[第六轮候选验收路线](../docs/architecture/raid-verification.md)列出新增的空场、两局换手和故障恢复场景。[独立存储试验](../docs/research/35-shared-storage.md)未接入模组，不能作为下列联机用例的通过记录。
+[第六轮验收路线](../docs/architecture/raid-verification.md)列出新增的空场、两局换手和故障恢复场景。[独立存储试验](../docs/research/35-shared-storage.md)未接入模组，不能作为下列联机用例的通过记录。
 
 ## 独立 OpenAL 上下文
 

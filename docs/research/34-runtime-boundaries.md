@@ -6,7 +6,7 @@
 
 ## 在哪里核对
 
-- 项目以 [5d5b0ff](https://github.com/NanamiManatsu/Nightmare-MCEFT/tree/5d5b0ffa8ce0b651270d4807a9e7ef11fba2d28c) 为基线。下列源码链接方便找入口，行号以该版本为准。另查前五轮的待合入研究，版本见[系统总表](../architecture/systems.md)。只读对照独立 Armory 的本地提交 `a640d29a60c9`，不要求访问另一仓库才能理解结论。
+- 项目以 [5d5b0ff](https://github.com/NanamiManatsu/Nightmare-MCEFT/tree/5d5b0ffa8ce0b651270d4807a9e7ef11fba2d28c) 为基线。下列源码链接方便找入口，行号以该版本为准。另查前五轮的研究记录与工作分支，版本见[系统总表](../architecture/systems.md)。只读对照独立 Armory 的本地提交 `a640d29a60c9`，不要求访问另一仓库才能理解结论。
 - Minecraft 1.21.1、NeoForge 21.1.265、Java 21 目标。核对本地 NeoForm `1.21.1-20240808.144430` 的 patchUserDev 源码输出与对应 NeoForge 源码包，SHA-256 前 16 位分别为 `3947cc9e2aa33b39`、`f38638f235c1c645`。以下平台类名和行号供同环境复核，未将源码入库。
 - 参考行为另看维护者提供的 SPT5 本地服务端。LocationLifecycleService 64–89、300–377 在开局时按会话取档和生成物资，结束时分角色处理结果并保存。SaveServer 65–75、221–245 遍历档案、按会话加锁并写个人文件。两个文件 SHA-256 前 12 位为 `53d466358475`、`46f8a44a3952`。这些路径说明了保存时机，无法证明多名真人、共享地面和市场的一次提交能靠逐档保存完成。也不能把其中的局内外全局刷新间隔切换照搬到多人服。
 

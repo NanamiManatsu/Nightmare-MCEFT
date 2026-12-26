@@ -1,6 +1,6 @@
 # 第六轮 · 从整合包到连续两局的验收路线
 
-2026-12-26 · 6.4、6.5 建议 · [清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [跟踪 #101](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/101) · [已有验证](../../tests/README.md)
+2026-12-26 · 6.4、6.5 · 验证顺序已确认，实机待验 · [清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [跟踪 #101](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/101) · [已有验证](../../tests/README.md)
 
 只读复查了客户端包和源码。下面的联机与故障场景均待实现后验证。日常用单客户端。只有双人争用、观察者、另一局和未参局隔离才需要第二个客户端。
 

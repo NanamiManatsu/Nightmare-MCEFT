@@ -57,4 +57,4 @@ MCEFT 是「魔法少女的暗梦无归」下属的硬核搜打撤小游戏。�
 
 [计划维护](design/raid-outcomes.md#计划维护收局)将战局剩余时间限制在 10 分钟内，不延长短局，到期仍在场且存活的玩家自动正常生还。突发宕机则暂停战局，从最近有效存档接续。
 
-第六轮提出先验证[同图两个场地](decisions/008-raid-instances.md)和[本机共享存储](decisions/009-shared-storage.md)。正式数据库、服务器规模、地图数量和第三方模组清单均未确定。后续决策写入[技术决策目录](decisions/)，任务与验收进度以[路线图](ROADMAP.md)和对应 Issue 为准。
+第六轮已确认先验证[同图两个场地](decisions/008-raid-instances.md)和[本机共享存储](decisions/009-shared-storage.md)。正式数据库、服务器规模、地图数量和第三方模组清单均未确定。后续决策写入[技术决策目录](decisions/)，任务与验收进度以[路线图](ROADMAP.md)和对应 Issue 为准。
