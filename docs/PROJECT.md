@@ -1,6 +1,6 @@
 # MCEFT 项目方案
 
-2026-12-14 · [系统总表与开发顺序](architecture/systems.md) · [模块边界](decisions/006-system-boundaries.md) · [整备仓库与动态容器](decisions/005-stash-ui.md)
+2026-12-26 · [系统总表与开发顺序](architecture/systems.md) · [模块边界](decisions/006-system-boundaries.md) · [整备仓库与动态容器](decisions/005-stash-ui.md)
 
 MCEFT 是「魔法少女的暗梦无归」下属的硬核搜打撤小游戏。玩家要决定带多少物资出发、有限的背包空间留给什么，以及何时放弃继续搜索，带着已有收获撤离。当前已分别验证模拟玩家之间的物品转移与结算、独立开发服上的单人整备。两名真实玩家从整备进入同一局并带出物资的流程仍待接通。
 
@@ -47,7 +47,7 @@ MCEFT 是「魔法少女的暗梦无归」下属的硬核搜打撤小游戏。�
 2. **验证结算与恢复。** 服务端校验操作，把归属变更和结算记录一起保存。按参局记录识别重试，重复请求返回首次结果。先验证上述场景，再覆盖同时拾取、非法嵌套、丢失响应、提交前崩溃和战局隔离。
 3. **接入真实客户端。** 先验证一人参局、一人留在主项目时的界面与经济隔离，再用两名参局玩家复跑背包场景。验收步骤见[系统架构](architecture/)和[路线图](ROADMAP.md)。
 
-物品归属、战局和结算由项目自研。主项目提供的入口和身份接口需要对接。[联调清单 #52](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/52) 以魔暗正式包 1.0.0 的隔离副本为当前验证目标。2026-12-15 静态核对到 19 个顶层 JAR 和 1 个资源包，平台版本仍为 Minecraft 1.21.1、NeoForge 21.1.265、Java 21。服务端清单、实际加载、分发许可与兼容性仍需核对。可并行开展[共享战局与空手动作验证](architecture/systems.md)。
+物品归属、战局和结算由项目自研。主项目提供的入口和身份接口需要对接。[联调清单 #52](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/52) 以魔暗正式包 1.0.0 的隔离副本为当前验证目标。2026-12-26 [只读复核](architecture/raid-verification.md)仍有 19 个顶层 JAR 和 1 个资源包，平台版本仍为 Minecraft 1.21.1、NeoForge 21.1.265、Java 21。服务端清单、实际加载、分发许可与兼容性仍需核对。可并行开展[共享战局与空手动作验证](architecture/systems.md)。
 
 ## 已确定的结算方向
 
@@ -57,4 +57,4 @@ MCEFT 是「魔法少女的暗梦无归」下属的硬核搜打撤小游戏。�
 
 [计划维护](design/raid-outcomes.md#计划维护收局)将战局剩余时间限制在 10 分钟内，不延长短局，到期仍在场且存活的玩家自动正常生还。突发宕机则暂停战局，从最近有效存档接续。
 
-正式数据库、服务器规模、地图数量和第三方模组清单均未确定。后续决策写入[技术决策目录](decisions/)，任务与验收进度以[路线图](ROADMAP.md)和对应 Issue 为准。
+第六轮提出先验证[同图两个场地](decisions/008-raid-instances.md)和[本机共享存储](decisions/009-shared-storage.md)。正式数据库、服务器规模、地图数量和第三方模组清单均未确定。后续决策写入[技术决策目录](decisions/)，任务与验收进度以[路线图](ROADMAP.md)和对应 Issue 为准。

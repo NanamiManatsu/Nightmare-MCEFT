@@ -32,6 +32,8 @@
 
 [05 · 重连、撤离转移与失败结算](05-raid-outcomes.md) · [玩法规则](../design/raid-outcomes.md)
 
+**第六轮工程研究**　[34 · 场次、平台与登录边界](34-runtime-boundaries.md) · [35 · 背包换手和中断恢复试验](35-shared-storage.md) · [两局验收](../architecture/raid-verification.md)
+
 **全局入口**　[04 · 从玩家输入到第二局的系统依赖](04-system-survey.md) · [系统总表与开发顺序](../architecture/systems.md)
 
 - [01 · 物品、战局与档案](01-inventory-raid.md)
