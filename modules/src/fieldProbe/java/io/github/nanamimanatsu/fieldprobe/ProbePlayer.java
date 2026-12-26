@@ -1,0 +1,66 @@
+package io.github.nanamimanatsu.fieldprobe;
+
+import com.mojang.authlib.GameProfile;
+import io.netty.channel.Channel;
+import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.network.Connection;
+import net.minecraft.network.PacketListener;
+import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.ProtocolInfo;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Runs the server's real placement and removal paths. Outbound packets stop before network serialization. */
+final class ProbePlayer extends Connection implements AutoCloseable {
+    private final EmbeddedChannel transport = new EmbeddedChannel();
+    private final List<Packet<?>> sent = new ArrayList<>();
+    private PacketListener listener;
+    final ServerPlayer player;
+
+    ProbePlayer(MinecraftServer server, GameProfile profile) {
+        super(PacketFlow.SERVERBOUND);
+        var cookie = CommonListenerCookie.createInitial(profile, false);
+        player = new ServerPlayer(server, server.overworld(), profile, cookie.clientInformation());
+        server.getPlayerList().placeNewPlayer(this, player, cookie);
+    }
+
+    @Override public Channel channel() { return transport; }
+    @Override public boolean isMemoryConnection() { return true; }
+    @Override public boolean isConnected() { return transport.isOpen(); }
+    @Override public PacketListener getPacketListener() { return listener; }
+
+    @Override public <T extends PacketListener> void setupInboundProtocol(ProtocolInfo<T> protocol, T handler) {
+        listener = handler;
+    }
+
+    @Override public void send(Packet<?> packet, PacketSendListener callback, boolean flush) {
+        sent.add(packet);
+        if (callback != null) callback.onSuccess();
+    }
+
+    void clearPackets() { sent.clear(); }
+
+    boolean saw(Class<?> type) { return sent.stream().anyMatch(type::isInstance); }
+
+    boolean listed(GameProfile other) {
+        return sent.stream().filter(ClientboundPlayerInfoUpdatePacket.class::isInstance)
+                .map(ClientboundPlayerInfoUpdatePacket.class::cast)
+                .flatMap(packet -> packet.entries().stream()).anyMatch(e -> e.profileId().equals(other.getId()));
+    }
+
+    <T> T first(Class<T> type) {
+        return sent.stream().filter(type::isInstance).map(type::cast).findFirst().orElseThrow();
+    }
+
+    @Override public void close() {
+        player.server.getPlayerList().remove(player);
+        transport.finishAndReleaseAll();
+    }
+}

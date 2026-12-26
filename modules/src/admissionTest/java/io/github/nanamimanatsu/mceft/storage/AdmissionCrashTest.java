@@ -14,7 +14,7 @@ import static io.github.nanamimanatsu.mceft.storage.Admission.Reason.NOT_READY;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AdmissionCrashTest extends AdmissionFixture {
-    private static final int CRASH = 73;
+    static final int CRASH = 73;
 
     /** Runs only in a child JVM. No finally blocks, close(), or shutdown hooks at the chosen cut. */
     public static void main(String[] args) throws Exception {
@@ -36,14 +36,11 @@ class AdmissionCrashTest extends AdmissionFixture {
         throw new AssertionError("Missed crash probe " + stop);
     }
 
-    private void interruptAt(Cut cut) throws Exception {
-        try (var store = open()) {
-            seed(store);
-        }
+    static void crashChild(Class<?> main, Path file, Cut cut) throws Exception {
         var java = ProcessHandle.current().info().command().orElseThrow();
-        var log = dir.resolve("child.log");
+        var log = file.resolveSibling("child.log");
         var child = new ProcessBuilder(java, "-cp", System.getProperty("mceft.admission.classpath"),
-                getClass().getName(), file.toString(), cut.name())
+                main.getName(), file.toString(), cut.name())
                 .redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
             assertTrue(child.waitFor(25, TimeUnit.SECONDS), "Crash probe timed out");
@@ -52,6 +49,13 @@ class AdmissionCrashTest extends AdmissionFixture {
             if (child.isAlive()) child.destroyForcibly().waitFor();
         }
         assertTrue(Files.size(Path.of(file + "-wal")) > 0, "Expected an unclosed WAL");
+    }
+
+    private void interruptAt(Cut cut) throws Exception {
+        try (var store = open()) {
+            seed(store);
+        }
+        crashChild(getClass(), file, cut);
         boolean committed = cut == Cut.AFTER_COMMIT;
         census(committed);
         Receipt original;

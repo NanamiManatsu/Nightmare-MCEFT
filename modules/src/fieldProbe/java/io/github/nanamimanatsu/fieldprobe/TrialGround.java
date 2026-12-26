@@ -1,0 +1,221 @@
+package io.github.nanamimanatsu.fieldprobe;
+
+import io.github.nanamimanatsu.mceft.environment.MapLayout;
+import io.github.nanamimanatsu.mceft.storage.FieldRun;
+import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
+import io.github.nanamimanatsu.mceft.storage.FieldStore;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
+
+import java.util.*;
+
+import static io.github.nanamimanatsu.fieldprobe.FieldProbe.*;
+import static io.github.nanamimanatsu.mceft.storage.FieldRun.Outcome.ALIVE;
+import static io.github.nanamimanatsu.mceft.storage.FieldRun.Phase.*;
+import static io.github.nanamimanatsu.mceft.storage.FieldTemplate.*;
+
+/** Projection and census of the entire managed volume. Only these test dimensions are writable. */
+final class TrialGround {
+    private static final TicketType<ChunkPos> INSPECT = TicketType.create("field_inspect", Comparator.comparingLong(ChunkPos::toLong));
+    private static final ChunkPos CHUNK = new ChunkPos(0, 0);
+    private final FieldStore fields;
+    private final FieldTickets tickets;
+    final ServerLevel level;
+    final String site;
+    final BlockPos door, window, crate, guard;
+
+    TrialGround(ServerLevel level, FieldStore fields, FieldTickets tickets) {
+        this.level = level;
+        this.fields = fields;
+        this.tickets = tickets;
+        site = level.dimension().location().toString();
+        var layout = DEPOT.bind(site);
+        door = corner(layout, "front");
+        window = corner(layout, "glass");
+        crate = corner(layout, "crate");
+        guard = corner(layout, "guard");
+        // A synchronous getChunk alone expires before the persistent entity sections arrive.
+        level.getChunkSource().addRegionTicket(INSPECT, CHUNK, 2, CHUNK);
+    }
+
+    private static BlockPos corner(MapLayout map, String id) {
+        var box = map.zones().stream().filter(z -> z.id().equals(id)).findFirst().orElseThrow().box();
+        return new BlockPos(box.x0(), box.y0(), box.z0());
+    }
+
+    FieldRun read() { return await(fields.inspect(site)); }
+    boolean loaded() { return level.areEntitiesLoaded(CHUNK.toLong()); }
+    void endInspection() { level.getChunkSource().removeRegionTicket(INSPECT, CHUNK, 2, CHUNK); }
+
+    private void requireCurrent(FieldRun run) {
+        check(run.equals(read()) && loaded(), "stale batch or unloaded field");
+    }
+
+    private Iterable<BlockPos> volume() {
+        return BlockPos.betweenClosed(AREA.x0(), AREA.y0() - 1, AREA.z0(), AREA.x1() - 1, AREA.y1() - 1, AREA.z1() - 1);
+    }
+
+    private BlockState expected(BlockPos p, Scene scene) {
+        if (p.getY() < AREA.y0()) return Blocks.STONE.defaultBlockState();
+        if (p.equals(door) || p.equals(door.above())) {
+            return Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.OPEN, scene != null && scene.open())
+                    .setValue(DoorBlock.HALF, p.equals(door) ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER);
+        }
+        if (p.equals(window)) return (scene != null && scene.broken() ? Blocks.AIR : Blocks.GLASS).defaultBlockState();
+        if (p.equals(crate)) return Blocks.BARREL.defaultBlockState();
+        return (p.getX() == door.getX() ? Blocks.STONE_BRICKS : Blocks.AIR).defaultBlockState();
+    }
+
+    private void place(BlockPos p, Scene scene) {
+        level.setBlock(p, expected(p, scene), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+    }
+
+    private BarrelBlockEntity barrel() { return (BarrelBlockEntity) level.getBlockEntity(crate); }
+
+    private static ItemStack sample(Scene scene) {
+        if (scene == null || scene.taken()) return ItemStack.EMPTY;
+        var item = new ItemStack(Items.AMETHYST_SHARD);
+        item.set(DataComponents.CUSTOM_NAME, Component.literal(scene.loot().toString()));
+        return item;
+    }
+
+    private boolean matches(Scene scene) {
+        if (!loaded()) return false;
+        for (var p : volume()) if (level.getBlockState(p) != expected(p, scene)) return false;
+        var barrel = barrel();
+        if (barrel == null || !ItemStack.matches(barrel.getItem(0), sample(scene))) return false;
+        for (int i = 1; i < barrel.getContainerSize(); i++) if (!barrel.getItem(i).isEmpty()) return false;
+        return true;
+    }
+
+    private List<Entity> actors() {
+        var result = new ArrayList<Entity>();
+        level.getAllEntities().forEach(result::add);
+        return result;
+    }
+
+    boolean clean() {
+        return matches(null) && actors().isEmpty() && level.players().isEmpty() && !ForcedChunkManager.hasForcedChunks(level);
+    }
+
+    void initialize() {
+        var initial = read();
+        check(initial.phase() == FREE && loaded() && actors().isEmpty(), "field not fresh");
+        for (var p : volume()) check(level.isEmptyBlock(p), "unexpected terrain in fresh world");
+        for (var p : volume()) place(p, null);
+        check(clean(), "initial baseline");
+        await(fields.verify(initial.stamp(), true));
+    }
+
+    void prepare(FieldRun allocation) {
+        requireCurrent(allocation);
+        check(allocation.phase() == PREPARING && clean(), "unclean reservation");
+        tickets.hold(level, allocation);
+        check(tickets.holds(level, allocation) && matches(null), "field preflight");
+        await(fields.verify(allocation.stamp(), true));
+    }
+
+    private static String tag(FieldRun run) { return "trial." + run.key().raid(); }
+
+    private Villager spawn(FieldRun run, UUID id, Point at) {
+        var entity = new Villager(EntityType.VILLAGER, level);
+        entity.setUUID(id);
+        entity.setNoAi(true);
+        entity.setSilent(true);
+        entity.setNoGravity(true);
+        entity.setPersistenceRequired();
+        entity.addTag(tag(run));
+        entity.moveTo(at.x(), at.y(), at.z(), 0, 0);
+        check(level.addFreshEntity(entity), "duplicate field actor");
+        return entity;
+    }
+
+    Villager actor(UUID id) { return (Villager) Objects.requireNonNull(level.getEntity(id), "Missing actor"); }
+
+    private Point sentry() { return new Point(guard.getX() + 0.5, guard.getY(), guard.getZ() + 0.5); }
+
+    void project(FieldRun run) {
+        requireCurrent(run);
+        check(run.phase() == RUNNING && tickets.holds(level, run), "missing running ticket");
+        var scene = run.scene();
+        for (var p : List.of(door, door.above(), window)) place(p, scene);
+        barrel().setItem(0, sample(scene));
+        barrel().setChanged();
+        if (level.getEntity(scene.sentry()) == null) spawn(run, scene.sentry(), sentry());
+        for (var b : scene.bodies()) {
+            var entity = level.getEntity(b.participation());
+            if (b.outcome() != ALIVE) {
+                if (entity != null && entity.getTags().contains(tag(run))) entity.discard();
+                continue;
+            }
+            var actor = entity == null ? spawn(run, b.participation(), b.position()) : actor(b.participation());
+            check(actor.getTags().contains(tag(run)), "wrong actor owner");
+            actor.setPos(b.position().x(), b.position().y(), b.position().z());
+            actor.setHealth(b.health());
+        }
+        verify(run);
+    }
+
+    private boolean actorMatches(FieldRun run, UUID id, Point at, int health) {
+        return level.getEntity(id) instanceof Villager v && v.getTags().contains(tag(run)) && v.isAlive()
+                && v.getHealth() == health && v.distanceToSqr(at.x(), at.y(), at.z()) < 1e-6;
+    }
+
+    void verify(FieldRun run) {
+        requireCurrent(run);
+        var scene = run.scene();
+        boolean ok = tickets.holds(level, run) && matches(scene) && actorMatches(run, scene.sentry(), sentry(), 20);
+        int expected = 1;
+        for (var b : scene.bodies()) {
+            if (b.outcome() == ALIVE) {
+                expected++;
+                ok &= actorMatches(run, b.participation(), b.position(), b.health());
+            } else ok &= level.getEntity(b.participation()) == null;
+        }
+        ok &= actors().size() == expected;
+        await(fields.verify(run.stamp(), ok));
+        check(ok, "field differs from committed scene " + site);
+    }
+
+    FieldRun hit(FieldRun run, UUID id, int damage) {
+        requireCurrent(run);
+        var body = actor(id);
+        check(body.getTags().contains(tag(run)) && body.hurt(level.damageSources().generic(), damage),
+                "offline hit did not reach body");
+        int lost = run.scene().body(id).health() - (int) body.getHealth();
+        check(lost == damage, "unexpected damage to fixture");
+        var position = new Point(body.getX(), body.getY(), body.getZ());
+        var next = await(fields.sample(run.stamp(), id, position, lost));
+        project(next);
+        return next;
+    }
+
+    FieldRun reset(FieldRun request) {
+        requireCurrent(request);
+        check(request.phase() == CLEANING, "cleanup not authorized");
+        for (var entity : actors()) if (entity.getTags().contains(tag(request))) entity.discard();
+        for (var p : List.of(door, door.above(), window)) place(p, null);
+        if (level.getBlockEntity(crate) instanceof BarrelBlockEntity barrel) {
+            barrel.clearContent();
+            barrel.setChanged();
+        }
+        boolean ok = tickets.release(level, request) && clean();
+        return await(fields.finishCleanup(request.stamp(), ok));
+    }
+}
