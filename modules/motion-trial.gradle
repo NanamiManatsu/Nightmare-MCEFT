@@ -1,0 +1,69 @@
+// B is a local, single-player experiment. These sources never join the installed mod or normal client.
+sourceSets {
+    motion {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+    depot {
+        compileClasspath += sourceSets.motion.output + sourceSets.motion.compileClasspath
+    }
+    motionTest {
+        compileClasspath += sourceSets.motion.output + sourceSets.depot.output + sourceSets.test.compileClasspath
+        runtimeClasspath += output + sourceSets.motion.output + sourceSets.depot.output + sourceSets.test.runtimeClasspath
+    }
+}
+def tests = tasks.register('motionTest', Test) {
+    group = 'verification'
+    description = 'Checks solo movement, depot geometry and input focus without a game instance.'
+    testClassesDirs = sourceSets.motionTest.output.classesDirs
+    classpath = sourceSets.motionTest.runtimeClasspath
+    useJUnitPlatform()
+}
+check.dependsOn tests
+
+def label = providers.gradleProperty('motionCase').getOrElse(Long.toString(System.currentTimeMillis()))
+if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/)) throw new GradleException('Invalid motionCase')
+def work = layout.buildDirectory.dir("motion-trials/case-${label}").get().asFile
+runs {
+    motionClient {
+        runType 'client'
+        workingDirectory work
+        modSources.add('mceft', sourceSets.main)
+        modSources.add('mceft', sourceSets.motion)
+        modSources.add('mceft_depot', sourceSets.depot)
+    }
+}
+tasks.matching { it.name == 'runMotionClient' }.configureEach {
+    boolean scripted = providers.gradleProperty('motionCheck').getOrElse('false').toBoolean()
+    systemProperty 'mceft.depot', work.absolutePath
+    systemProperty 'mceft.depot.check', Boolean.toString(scripted)
+    systemProperty 'mceft.devAudio', file('../dev-assets/audio/active').absolutePath
+    def result = new File(work, 'route.ok')
+    doFirst {
+        if (workingDir.canonicalFile != work.canonicalFile || work.canonicalFile != work.absoluteFile
+                || new File(work, 'saves').exists() || new File(work, 'options.txt').exists() || result.exists()) {
+            throw new GradleException('Select a fresh motionCase. The depot only runs in a new development world.')
+        }
+        work.mkdirs()
+        // Pausing the integrated server on Alt+Tab would expire the 5 s map heartbeat.
+        // DepotControls stops the actor independently of the trial clock.
+        new File(work, 'options.txt').text = """version:3955
+onboardAccessibility:false
+tutorialStep:none
+pauseOnLostFocus:false
+autoJump:false
+lang:zh_cn
+renderDistance:5
+simulationDistance:5
+guiScale:2
+maxFps:60
+enableVsync:false
+overrideWidth:1280
+overrideHeight:800
+"""
+    }
+    doLast {
+        if (scripted && (!result.isFile() || result.text.trim() != 'passed')) {
+            throw new GradleException("Motion verification incomplete. See ${work}/logs/latest.log")
+        }
+    }
+}

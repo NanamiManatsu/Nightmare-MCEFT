@@ -69,6 +69,7 @@ runs {
 }
 
 apply from: 'field-probe.gradle'
+apply from: 'motion-trial.gradle'
 
 // Keep the development server local without replacing an existing configuration.
 tasks.matching { it.name == 'runServer' }.configureEach {
@@ -111,6 +112,8 @@ def verifyModJar = tasks.register('verifyModJar') {
             }
             if (zip.entries().any { entry ->
                 entry.name.startsWith('org/sqlite/') || entry.name.contains('mceft_fields') ||
+                        entry.name.contains('mceft_depot') || entry.name.contains('/nanamimanatsu/depot/') ||
+                        entry.name.contains('/mceft/motion/') || entry.name.contains('/mceft/DepotBridge') ||
                         entry.name.contains('/fieldprobe/') || entry.name.contains('/mceft/FieldWire') ||
                         entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Field(Run|Template|Store|Ledger)).*\.class/ ||
                         entry.name ==~ /mceft\/(admission|field)-v[0-9]+\.sql/

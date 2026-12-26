@@ -2,7 +2,7 @@
 
 2026-12-26 · 6.4、6.5 · 验证顺序已确认，实机待验 · [清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [跟踪 #101](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/101) · [已有验证](../../tests/README.md)
 
-第 0 步已用独立 Java 进程和合成档案做过[建局与中断验证](../../tests/raid-admission.md)。[A2 隔离开发服](../../tests/raid-fields.md)已核对同坐标两局、两次重启、重登首包及旧批次拦截。客户端包只做静态复查。真人联机、重登画面与听感、个人结算仍待实测。日常用单客户端。只有双人争用、观察者、另一局和未参局隔离才需要第二个客户端。
+第 0 步已用独立 Java 进程和合成档案做过[建局与中断验证](../../tests/raid-admission.md)。[A2 隔离开发服](../../tests/raid-fields.md)已核对同坐标两局、两次重启、重登首包及旧批次拦截。[B 单人路线](../../tests/solo-movement.md)使用一个独立开发客户端和内置服务端。主项目整合包只做静态复查。真人联机、重登画面与听感、个人结算仍待实测。日常用单客户端。只有双人争用、观察者、另一局和未参局隔离才需要第二个客户端。
 
 ## 6.4　正式包和输入
 
