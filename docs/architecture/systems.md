@@ -6,13 +6,13 @@
 
 ## 六轮结论如何接在一起
 
-工程静态复核基线为 5d5b0ff。第五轮文档已随 [PR #100](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/100) 合入。讨论、开发与实机回归分别见[总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59)。
+工程复核基线为 `5d5b0ff`。文档已合入[输入与负重 #63](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/63)、[交易、收件和藏身处 #96](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/96)、[成长 #100](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/100) 和[场地与存档 #102](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/102)。设计结论见[总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59)，开发、自动化和实机结果分列在 [M3 清单 #103](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/103)。
 
 | 轮次 | 交给下一步的约束 | 仍需验证或确认 |
 | --- | --- | --- |
 | 1 · [输入、姿态和成长](../design/player-motion.md) | 模式独立按键、动态负重、实际可达姿态和视角需共用当前角色状态 | 复测共键换弹、超重拾取和整合包按键冲突，见 [#62](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/62) |
 | 2 · [健康与消耗](../design/character-health.md) | 伤势、体力和分步使用与参局绑定，已生效的消耗不能撤回 | 同一操作跨断线、结束与重启只应用一次 |
-| 3 · [战局与结算](../design/raid-flow.md) | 整队入场，按人结算，断线留场。声音、AI、物资和天气按场次隔离 | 试走改为多场、多人恢复，实际听感与[开包反馈分支](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/84)另验 |
+| 3 · [战局与结算](../design/raid-flow.md) | 整队入场，按人结算，断线留场。声音、AI 与物资按场次隔离。普通地图[共享预报](../research/22-raid-weather.md)，特殊天气只覆盖指定场次 | 试走改为多场、多人恢复，实际听感与[开包反馈分支](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/84)另验 |
 | 4 · [物品](../design/stash-rules.md)和[交易](../design/trade.md) | 同一实物只能有一个去向。以模拟买家为主，上架后前 60 秒只允许真人购买，任务、回保、收件和生产共用归属规则 | 复测支付保护、个人限购、Fence 共享库存与信誉分档、市场准入及挂单余量，见 [#95](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/95)。武器耐久和预设联动另验 |
 | 5 · [长期成长](../design/progression.md) | 79 级累计表，PMC 和 SCAV 分别成长。首鉴只奖励操作者。任务协作不共享战绩。长期档轮换挑战和榜单 | [训练与专精](../design/skill-growth.md)、跨期与实际迁移另验 |
 | 6 · [主服和场次](raid-runtime.md)、[共享存档](raid-transactions.md) | 先用两份独立档案验证[共同提交](../decisions/009-shared-storage.md)，单人动作可并行。验证[同图两个场地](../decisions/008-raid-instances.md)后再测[连续两局](raid-verification.md) | 验证顺序已确认。实施、双端运行、主服接入与正式容量待验 |
@@ -42,7 +42,7 @@
 | 物品与内容目录 | 开发服 | 模板修订、实例 ID、质量、堆叠和余量。由服务端加载定义 | 旧实例保留修订。资源包缺图时可以回退，物品不消失 |
 | 仓库、装备、预设 | 开发服 | 网格、父子关系、装备槽。胸挂、背包、安全箱可用。预设及部分栏位仍是预览 | 在整合包复验跨窗、快捷转移、取消拆分和已装备背包内单击，见 [#35](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/35) |
 | 会话、同步与可见范围 | 开发服 | 区分连接、整备会话、场次、参局和一次操作。按接收者构造视图 | 乙能看见甲的公开姿态，收不到甲的私人仓库或自己尚未发现的物品内容 |
-| 存档、迁移与回执 | 原型 | 由服务端管理版本、提交与恢复。依赖[原型检查点](../decisions/004-checkpoint.md)和待定的共享存储方案，参见 S11 | 用临时目录导入两份合成档案。中途失败可重试，旧档不损坏，已提交结果不重复写入 |
+| 存档、迁移与回执 | 原型 | 由服务端管理版本、提交与恢复。依赖[原型检查点](../decisions/004-checkpoint.md)，[M3 试验本地 SQLite 单库和单写队列](../decisions/009-shared-storage.md)，生产迁移另验 | 用临时目录导入两份合成档案。中途失败可重试，旧档不损坏，已提交结果不重复写入 |
 
 ### B　角色控制与感官
 
