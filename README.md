@@ -22,7 +22,7 @@
 | [artifacts/](artifacts/) | [含音效的测试包](artifacts/mceft-0.1.0-SNAPSHOT-private.jar) · [下载和校验](modules/README.md#本地音效和私用构建) |
 | [content/](content/) | 游戏内容 |
 | [tools/](tools/) | 开发工具 |
-| [tests/](tests/) | 跨模块测试 |
+| [tests/](tests/) | 跨模块测试 · [两份整备档共同建局](tests/raid-admission.md) |
 
 ## 从这里开始
 

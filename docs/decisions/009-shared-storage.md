@@ -1,6 +1,6 @@
 # 009 · 多人战局与库存共同提交
 
-2026-12-26 · M3 验证方向已确认，实施待排期 · [研究 #101](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/101)
+2026-12-26 · M3 A1 已完成无客户端验证，正式采用待评估 · [研究 #101](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/101)
 
 ## 问题
 
@@ -14,4 +14,6 @@ M3 先用两份合成整备档验证服务端本机 SQLite 单库和一条有界
 
 ## 采用前的验证条件
 
-[事务方案](../architecture/raid-transactions.md)必须通过 Java 21 双端加载、写入拥塞、两人争用、恢复、重复结算、跨局换手和无损迁移验证。已跑的 SQLite 试验只检查合成数据。未选 JDBC 版本、未决定正式数据库、未迁移任何服务器。
+[A1 独立验证](../../tests/raid-admission.md)使用 Java 21 和 Xerial SQLite JDBC 3.55.0.0，实读 SQLite 3.55.0。两份合成档案已验证整队提交、队列拥塞、同账号争用和进程恢复。驱动只在试验运行时加载。
+
+[事务方案](../architecture/raid-transactions.md)仍需通过双端加载、场内拾取、重复离场结算、跨局换手、写入压力、备份恢复和无损迁移验证。未选定生产数据库或驱动分发方式，未迁移任何服务器。

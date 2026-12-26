@@ -16,6 +16,10 @@ Set-Location modules
 
 查看 `build/libs/mceft-0.1.0-SNAPSHOT.jar`。构建时 `verifyModJar` 检查入口类、模组描述文件、ID 和版本。Gradle 的 `test` 任务执行 JUnit 5 库存模型测试。
 
+## M3 A1 无客户端建局
+
+在 `modules/` 下执行 `.\gradlew.bat admissionTest --rerun`。此任务用临时档案和本机 SQLite 验证两人共同建局、中断恢复与原回执，已接入 `check`。初次运行需下载 JDBC 驱动。代码在 [admission](src/admission/)，用例在 [admissionTest](src/admissionTest/)，均独立于运行模组。现有存档和客户端无须更换。详见[验证记录与故障复跑](../tests/raid-admission.md)。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。
