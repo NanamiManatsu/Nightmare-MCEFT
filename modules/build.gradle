@@ -13,17 +13,48 @@ repositories {
     maven { url = 'https://maven.cleanroommc.com' }
 }
 
+// The dedicated-server storage experiment has no client, NeoForge runtime or published variant.
+sourceSets {
+    admission {}
+    admissionTest {}
+}
+configurations {
+    admissionTestImplementation.extendsFrom admissionImplementation
+    admissionTestRuntimeOnly.extendsFrom admissionRuntimeOnly
+}
+
 dependencies {
     implementation "net.neoforged:neoforge:${neoForgeVersion}"
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.4'
     implementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+
+    admissionImplementation sourceSets.main.output
+    admissionImplementation 'com.google.code.gson:gson:2.10.1'
+    admissionRuntimeOnly 'org.xerial:sqlite-jdbc:3.55.0.0'
+    admissionTestImplementation sourceSets.admission.output
+    admissionTestImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.4'
+    admissionTestRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.11.4'
+    admissionTestRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
 }
 
 test {
     useJUnitPlatform()
 }
+
+def admissionTests = tasks.register('admissionTest', Test) {
+    description = 'Checks joint PMC admission and SQLite process recovery without a game instance.'
+    group = 'verification'
+    testClassesDirs = sourceSets.admissionTest.output.classesDirs
+    classpath = sourceSets.admissionTest.runtimeClasspath
+    useJUnitPlatform()
+    doFirst {
+        // Fork the crash probe with the same small runtime, outside Gradle's test worker.
+        systemProperty 'mceft.admission.classpath', classpath.asPath
+    }
+}
+check.dependsOn admissionTests
 
 runs {
     client {}
