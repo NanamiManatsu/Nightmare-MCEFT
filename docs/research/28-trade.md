@@ -1,6 +1,6 @@
 # 预研 28 · 商人报价、跳蚤市场与信誉
 
-2026-12-20 · 第四轮 4.2 · [研究单 #95](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/95) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [本服讨论稿](../design/trade.md)
+2026-12-26 · 第四轮 4.2 · [研究单 #95](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/95) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [本服讨论稿](../design/trade.md)
 
 **同一瓶水，为什么标价 15,530 卢布，手册上只有 2,450？** 前者是治疗师的一条现金报价，后者是估值依据。SCAV 撤离时直接卖给 Fence 还要考虑剩余量、收购系数和信誉。玩家在跳蚤市场填写的要价又是另一笔数。用一个价格字段会混淆四个场景。
 
@@ -59,6 +59,31 @@ globals.json 的 RagFair 开启分类等级要求，全局最低 15 级，未要
 2. **有效期与撤回。** RagfairOfferGenerator 219–229 的玩家单持续 12 小时。RagfairController 714–738 按 sell.expireSeconds 把剩余时间缩到最多 71 秒。剩 10 秒时不会补到 71 秒。续期另计费，见 747–775。
 3. **两种成交。** RagfairController 531–554 和 RagfairSellHelper 24–102 会根据估值、品质与要价预排模拟成交。RagfairOfferHelper 324–350、385–396 按成交分摊金额每 100,000 卢布加 0.02 信誉。TradeController 149–175 里直接购买玩家单走另一条完成路径，同处未见相同加分。模拟卖出不能证明本服有真实买家。
 4. **物品和款项。** TradeController 126–161、TradeHelper 154–161 与两处 purchasesAreFoundInRaid 配置指向购买不带勾。RagfairOfferHelper 442–499 按已售数量结款，QuestMessageHelper 99–105 与 quest.json 显示领取默认 48 小时，特殊版本 72 小时。RagfairOfferService 209–277 的未售退回分支每单扣 0.03 信誉，按剩余量退货。RagfairServerHelper 99–101 取退货领取期 72 小时。三个时间不能混用。
+
+## 模拟买家如何决定购买
+
+本服已确定[模拟买家为主、真人为辅](../design/trade.md#模拟买家和真人共用挂单)。下列数值来自样本，仅描述卖家挂单后的需求。模拟卖家、商人货单和战局中的 AI PMC 是独立问题。
+
+**先看要价参照什么。** RagfairController 263–316 默认取同模板、货币报价且排除商人的在售单价均值。整包要价先折到单件。没有报价时取价格表，再缺则查手册。存在报价却全部被过滤时，这个方法返回 −1。少人服若直接照用，几条虚高挂单就能拉高参考价，缺价时也不能把 −1 继续送入四次方。
+
+**再看一批能否抽中。** 设 A 为经过模板或装配修正的参考单价，P 为要价，q 为成色系数。RagfairController 423–438、479–493、524–544 已把参考价乘以 q，RagfairSellHelper 24–38 又将基础判定值乘以 q。普通按件报价的整数判定值为 `50 × q × (1.24 × A × q ÷ P)⁴`，四舍六入、恰好一半取偶，限制在 0 至 100。整包比较双方总价。ItemHelper 497–590 对医疗和饮品读取剩余比例，对组合物有单独处理。以本地 ragfair.json 的 sell.chance 为准。
+
+| 相对参考价的要价 | 100% 成色 | 80% 成色 | 50% 成色 |
+| --- | ---: | ---: | ---: |
+| 100% | 100 | 39 | 4 |
+| 125% | 48 | 16 | 2 |
+| 150% | 23 | 8 | 1 |
+| 200% | 7 | 2 | 0 |
+
+表中为每批判定值。RandomUtil 38–52、142–146 的判定分支实际从 1 至 99 抽整数与阈值比较，不能把中间值直接当作实测成交率。还要考虑分批、到期、真人购买和服务器检查时机。本服建议以百分数语义抽样，0 永不命中，100 必中。
+
+**为何不能每轮重新抽。** 以本服建议的 7% 单批概率为例。若相同一批货每次检查都独立重抽，20 次内至少成交一次的概率将升到 `1 − 0.93²⁰ ≈ 76.6%`。此时价格相同，检查越勤越容易成交。建议上架时保存每批结果，之后只执行已到时的购买。
+
+**什么时候买、买多少。** RagfairSellHelper 48–102 从尚未分批的件数中随机取 1 至剩余件数，整包则一次取完。每批只判一次。抽中的批次记入计划，按先后顺序累加等待时间。未抽中只减少待抽数量，未售的货仍在架上。样本 sell.time 最小 0、最大 1 分钟，等待上界随判定值升高而缩短，抽到 0 秒改为 1 秒。满成色按参考价挂出时，第一笔计划时间仅比上架晚 1 秒。
+
+RagfairCallbacks 27–36、RagfairController 47–56 和 RagfairOfferHelper 324–350 按档案扫描，每轮每单最多处理首个到时批次。ragfair.json 和 LocationLifecycleService 84–85、310–311 给出局外 8 秒、局内 60 秒两个检查间隔，不能把计划时间直接当作到账时间。RagfairOfferService 136–156 可从已加载的档案恢复挂单。停服期间逐笔补算和多人同抢的正确性还要另验。
+
+**为何需要共用剩余数量。** 真人购买路径在 TradeController 149–175，模拟路径在 RagfairOfferHelper 324–350。两者都走 RagfairOfferHelper 442–499 的结款逻辑。整包或刚好卖完会移除挂单，否则减数量。这里未确认真人买走后会同步缩减之后的所有模拟批次。退回余量另见 RagfairOfferService 237–277、299–310。按 [本服验收算例](../design/trade.md#模拟买家和真人共用挂单)，订单最多只卖出原始数量。
 
 ## Fence 信誉具体影响什么
 
