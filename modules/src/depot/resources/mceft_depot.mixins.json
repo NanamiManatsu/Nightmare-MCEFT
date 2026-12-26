@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.nanamimanatsu.depot.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "AudioMixin", "BagMixin", "CameraMixin", "FocusMixin", "KeyboardMixin", "LocalPlayerMixin",
+    "MouseMixin", "PlayerMixin", "StashMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

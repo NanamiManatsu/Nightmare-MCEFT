@@ -1,0 +1,437 @@
+package io.github.nanamimanatsu.depot;
+
+import io.github.nanamimanatsu.mceft.DepotBridge;
+import io.github.nanamimanatsu.mceft.DepotBridge.Visit;
+import io.github.nanamimanatsu.mceft.environment.MapCourse.Phase;
+import io.github.nanamimanatsu.mceft.motion.Loadout;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.world.item.Items;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
+import static io.github.nanamimanatsu.depot.DepotRoute.*;
+import static org.lwjgl.glfw.GLFW.*;
+
+/** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
+final class DepotCheck {
+    private enum Stage { READY, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
+        FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
+    private static String shot;
+    private final DepotSession run;
+    private final Set<String> surfaces = new HashSet<>();
+    private final Set<String> gaits = new HashSet<>();
+    private final StringBuilder trace = new StringBuilder(
+            "tick\tstage\tforward\tright\tblocked\tactions\tx\ty\tz\tdistance\tposture\tcollider\teye\tlean\tpace\tsprint\tstamina\tgrams\tstrength\tphase\tremaining_ms\tdoor\tstep\tsurface\tcamera_y"
+            + "\ttarget_h\tobstructed\ttarget_lean\tselected_pace\twalk_limit\tblocks_s\tground\tgait\tstep_ms\tmap_ms\tcamera_z\troll\tfine_axis\n");
+    private Stage stage = Stage.READY;
+    private int since, lastTick, bagStage, lastClick;
+    private long lastPlayed;
+    private int acceptedSteps, dispatches;
+    private long firstHold = -1, sequence;
+    private boolean stepUp, denied, sprint, openDoor, focusChecked, completed;
+    private double stoppedAt, beforeWalk, afterWalk, heldLean;
+
+    DepotCheck(DepotSession run) { this.run = run; }
+
+    private void next(Stage target) {
+        stage = target;
+        since = run.frame.tick();
+        Depot.message = target.name();
+    }
+
+    private static void key(int code, int action) {
+        var mc = Minecraft.getInstance();
+        mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), code, 0, action, 0);
+    }
+
+    void playback(long number, boolean accepted) {
+        require(number > lastPlayed, "duplicate audio event " + number);
+        lastPlayed = number;
+        dispatches++;
+        if (accepted) acceptedSteps++; // The preview was active. Device audibility is a separate check.
+    }
+
+    static void beforeEntry(Minecraft mc) {
+        mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+        mc.player.getInventory().selected = 2;
+    }
+
+    // The first visit exercises an early exit while W is held, before the nine complete routes.
+    void interruptWalk() {
+        if (stage == Stage.READY) {
+            key(GLFW_KEY_W, GLFW_PRESS);
+            tap(GLFW_KEY_C);
+            next(Stage.WALK);
+        } else if (run.frame.body().height() == 0 && run.frame.distance() > .5) {
+            tap(GLFW_KEY_F8);
+            key(GLFW_KEY_W, GLFW_RELEASE);
+            require(run.cancelled, "F8 did not release the route");
+            completed = true;
+            Depot.LOG.info("Depot interrupted a moving crouch with F8");
+        }
+    }
+
+    static void tap(int code) {
+        key(code, GLFW_PRESS);
+        key(code, GLFW_RELEASE);
+    }
+
+    private static void wheel(double delta) {
+        var mc = Minecraft.getInstance();
+        ((DepotWheel) mc.mouseHandler).depot$wheel(mc.getWindow().getWindow(), 0, delta);
+    }
+
+    private void require(boolean ok, String what) {
+        if (!ok) throw new IllegalStateException(run.route + " " + stage + " " + what + " · " + run.frame);
+    }
+
+    private void record(Minecraft mc, Visit visit, DepotSession.Frame frame) {
+        var state = frame.body();
+        denied |= state.obstructed();
+        stepUp |= frame.feet().y >= Y + .49;
+        sprint |= state.sprint();
+        openDoor |= visit.door() > 0;
+        require(!frame.inWall(), "body intersects blocks");
+        require(Math.abs(frame.collider() - (1.35 + .45 * state.height())) < 1e-5, "collider");
+        require(Math.abs(frame.eye() - (frame.collider() - .18)) < 1e-5, "eye");
+        if (visit.step() != null) {
+            var step = visit.step();
+            require(step.sequence() >= sequence, "stale step");
+            sequence = step.sequence();
+            surfaces.add(step.floor());
+            gaits.add(step.gait());
+        }
+        if (visit.phase() == Phase.COUNTDOWN) {
+            if (firstHold < 0) {
+                firstHold = visit.millis();
+                require(visit.remaining() == run.route.holdMs(), "wrong route hold");
+            }
+            require(visit.remaining() + visit.millis() - firstHold == run.route.holdMs(), "timer drift");
+        }
+        var pos = frame.feet();
+        var input = frame.input();
+        var camera = mc.gameRenderer.getMainCamera();
+        var step = visit.step();
+        trace.append(String.format(Locale.ROOT,
+                "%d\t%s\t%d\t%d\t%b\t%s\t%.4f\t%.4f\t%.4f\t%.4f\t%.3f\t%.4f\t%.4f\t%.3f\t%.3f\t%b\t%.5f\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%.4f"
+                        + "\t%.3f\t%b\t%.3f\t%.5f\t%.5f\t%.4f\t%b\t%s\t%d\t%d\t%.4f\t%.2f\t%d%n",
+                frame.tick(), stage, input.forward(), input.right(), input.blocked(), input.actions(),
+                pos.x, pos.y, pos.z, frame.distance(), state.height(), frame.collider(), frame.eye(), state.lean(),
+                state.walkSpeed(), state.sprint(), state.stamina(), frame.carry().grams(), frame.carry().strength(),
+                visit.phase(), visit.remaining(), visit.door(), sequence, step == null ? "-" : step.floor(),
+                camera.getPosition().y, state.targetHeight(), state.obstructed(), state.targetLean(),
+                state.selectedPace(), frame.carry().walkLimit(), frame.horizontalSpeed(), frame.ground(),
+                step == null ? "-" : step.gait(), step == null ? -1 : step.millis(), visit.millis(),
+                camera.getPosition().z, camera.getRoll(), input.fineLean()));
+    }
+
+    void step(Minecraft mc, Visit visit) {
+        var frame = run.frame;
+        if (frame.tick() == lastTick) return;
+        lastTick = frame.tick();
+        record(mc, visit, frame);
+        var body = frame.body();
+        var route = run.route;
+        int age = frame.tick() - since;
+        double x = frame.feet().x;
+        require(age < 240 || stage == Stage.HOLD, "no progress");
+        switch (stage) {
+            case READY -> {
+                if (age < 22 || mc.screen != null) return;
+                require(frame.carry().grams() == (route.targetKg > 0 ? route.targetKg * 1000 : route == PACK ? 930 : 0),
+                        "wrong equipped weight");
+                require(mc.options.getCameraType() == CameraType.FIRST_PERSON
+                        && mc.player.getInventory().selected == 2, "view or selected slot");
+                require(route == ITEM ? mc.player.getMainHandItem().is(Items.STICK) : mc.player.getMainHandItem().isEmpty(),
+                        "held item");
+                require(visit.phase() == Phase.TRAVELLING, "spawn");
+                mc.gui.getChat().clearMessages(false);
+                require(frame.ground(), "feet not on a loaded support");
+                if (route.hall()) wheel(-2);
+                if (route == EMPTY) shot = "entrance";
+                beforeWalk = body.stamina();
+                key(GLFW_KEY_W, GLFW_PRESS);
+                next(Stage.WALK);
+            }
+            case WALK -> {
+                if (route == FLAT && !focusChecked && x > 2.1) {
+                    key(GLFW_KEY_C, GLFW_PRESS);
+                    DepotControls.focus(false);
+                    next(Stage.FOCUS);
+                } else if (!route.hall()) {
+                    if (route == WEST ? x < 1.1 : x > 12.35) {
+                        afterWalk = body.stamina();
+                        key(GLFW_KEY_W, GLFW_RELEASE);
+                        next(Stage.HOLD);
+                    }
+                } else if (x > 4.15) {
+                    require(Math.abs(body.walkSpeed() - .525) < 1e-6, "wheel speed");
+                    tap(GLFW_KEY_TAB);
+                    next(Stage.BAG);
+                }
+            }
+            case FOCUS -> {
+                if (age < 5) return;
+                require(body.stopped() && frame.input().blocked(), "focus loss did not stop the player");
+                stoppedAt = x;
+                DepotControls.focus(true);
+                key(GLFW_KEY_C, GLFW_RELEASE);
+                key(GLFW_KEY_W, GLFW_REPEAT);
+                next(Stage.RESUME);
+            }
+            case RESUME -> {
+                if (age < 5) return;
+                require(x == stoppedAt && body.height() == 1 && !frame.input().blocked(), "stale input on refocus");
+                focusChecked = true;
+                key(GLFW_KEY_W, GLFW_RELEASE);
+                key(GLFW_KEY_W, GLFW_PRESS);
+                next(Stage.WALK);
+            }
+            case BAG -> {
+                if (!frame.input().blocked()) return;
+                require(mc.screen != null && body.stopped(), "open bag did not stop");
+                if (stoppedAt == 0) {
+                    stoppedAt = x;
+                    key(GLFW_KEY_D, GLFW_PRESS);
+                    wheel(1);
+                    if (route == PACK) shot = "bag";
+                }
+                require(x == stoppedAt, "sliding with bag");
+                if (age >= 12 && exerciseBag(mc, frame)) {
+                    tap(GLFW_KEY_TAB);
+                    key(GLFW_KEY_W, GLFW_REPEAT);
+                    next(Stage.CLOSED);
+                }
+            }
+            case CLOSED -> {
+                require(mc.screen == null && x == stoppedAt && frame.input().right() == 0, "held direction replay");
+                require(Math.abs(body.walkSpeed() - .525) < 1e-6, "bag scroll leaked");
+                if (age >= 8) {
+                    key(GLFW_KEY_W, GLFW_RELEASE);
+                    key(GLFW_KEY_D, GLFW_RELEASE);
+                    key(GLFW_KEY_C, GLFW_PRESS);
+                    wheel(-7);
+                    key(GLFW_KEY_C, GLFW_RELEASE);
+                    next(Stage.DOWN);
+                }
+            }
+            case DOWN -> {
+                if (body.height() > 0) return;
+                require(body.icon() == 0 && Math.abs(body.walkSpeed() - .525) < 1e-6, "crouch chord");
+                key(GLFW_KEY_W, GLFW_PRESS);
+                next(Stage.LOW);
+            }
+            case LOW -> {
+                if (x > 6.5) {
+                    key(GLFW_KEY_W, GLFW_RELEASE);
+                    tap(GLFW_KEY_C);
+                    next(Stage.DENIED);
+                }
+            }
+            case DENIED -> {
+                require(body.height() == 0, "stood under ceiling");
+                if (age >= 12) {
+                    require(mc.player.getEyeHeight() < 1.2 && mc.player.getBbHeight() < 1.5, "client height");
+                    require(mc.gameRenderer.getMainCamera().getPosition().y < Y + 1.45, "camera crossed ceiling");
+                    if (route == EMPTY) shot = "underpass";
+                    key(GLFW_KEY_W, GLFW_PRESS);
+                    next(Stage.CLEAR);
+                }
+            }
+            case CLEAR -> {
+                if (x > 8.52) {
+                    require(body.height() == 0, "automatic stand after obstruction");
+                    key(GLFW_KEY_W, GLFW_RELEASE);
+                    tap(GLFW_KEY_C);
+                    next(Stage.STAND);
+                }
+            }
+            case STAND -> {
+                if (age >= 10 && body.height() == 1) {
+                    stoppedAt = x;
+                    key(GLFW_KEY_LEFT_ALT, GLFW_PRESS);
+                    key(GLFW_KEY_A, GLFW_PRESS);
+                    next(Stage.FINE_LEFT);
+                }
+            }
+            case FINE_LEFT -> {
+                if (body.lean() <= -.2) {
+                    key(GLFW_KEY_LEFT_ALT, GLFW_RELEASE);
+                    next(Stage.FINE_HOLD);
+                }
+            }
+            case FINE_HOLD -> {
+                require(x == stoppedAt && frame.feet().z == .5, "strafe leaked from Alt+A");
+                if (age >= 3 && heldLean == 0) heldLean = body.lean();
+                if (age >= 8) {
+                    require(heldLean == body.lean() && heldLean > -.5, "fine lean did not hold");
+                    var camera = mc.gameRenderer.getMainCamera();
+                    require(Math.abs(camera.getRoll() - heldLean * 8) < .1, "intermediate camera roll");
+                    key(GLFW_KEY_A, GLFW_RELEASE);
+                    key(GLFW_KEY_LEFT_ALT, GLFW_PRESS);
+                    key(GLFW_KEY_D, GLFW_PRESS);
+                    next(Stage.FINE_BACK);
+                }
+            }
+            case FINE_BACK -> {
+                require(x == stoppedAt && frame.feet().z == .5, "strafe leaked from Alt+D");
+                if (body.lean() >= -.12) {
+                    require(body.lean() < 0 && body.lean() > heldLean, "fine lean did not reverse");
+                    key(GLFW_KEY_D, GLFW_RELEASE);
+                    key(GLFW_KEY_LEFT_ALT, GLFW_RELEASE);
+                    tap(GLFW_KEY_Q);
+                    next(Stage.FINE_CENTER);
+                }
+            }
+            case FINE_CENTER -> {
+                if (age >= 6) {
+                    require(body.lean() == 0 && frame.feet().z == .5, "fine lean did not reset");
+                    tap(GLFW_KEY_Q);
+                    next(Stage.LEFT);
+                }
+            }
+            case LEFT -> {
+                if (age >= 10) {
+                    require(body.lean() < -.9, "left lean");
+                    var camera = mc.gameRenderer.getMainCamera();
+                    require(camera.getPosition().z < .32 && camera.getRoll() < -4, "camera did not lean left");
+                    if (route == ITEM && shot == null) shot = "held-lean";
+                    tap(GLFW_KEY_E);
+                    next(Stage.RIGHT);
+                }
+            }
+            case RIGHT -> {
+                if (age >= 14) {
+                    require(body.lean() > .9, "right lean");
+                    var camera = mc.gameRenderer.getMainCamera();
+                    require(camera.getPosition().z > .68 && camera.getRoll() > 4, "camera did not lean right");
+                    tap(GLFW_KEY_E);
+                    next(Stage.CENTER);
+                }
+            }
+            case CENTER -> {
+                if (age >= 9) {
+                    var camera = mc.gameRenderer.getMainCamera();
+                    require(body.lean() == 0 && Math.abs(camera.getPosition().z - .5) < .06
+                            && Math.abs(camera.getRoll()) < .01, "recenter");
+                    key(GLFW_KEY_W, GLFW_PRESS);
+                    tap(GLFW_KEY_LEFT_SHIFT);
+                    next(Stage.RUN);
+                }
+            }
+            case RUN -> {
+                if (x > 12.12) {
+                    key(GLFW_KEY_W, GLFW_RELEASE);
+                    next(Stage.HOLD);
+                }
+            }
+            case HOLD -> {
+                if (age >= 12) require(body.stopped() && !body.sprint(), "did not stop in exit");
+                if (age >= 30 && route == PACK && shot == null && age < 32) shot = "exit";
+            }
+        }
+    }
+
+    private boolean exerciseBag(Minecraft mc, DepotSession.Frame frame) {
+        if (DepotBridge.waiting() || frame.tick() - lastClick < 4) return false;
+        var view = DepotBridge.view();
+        var bag = Loadout.item(view, "mceft:canvas_pack");
+        var cell = Loadout.item(view, "mceft:cell");
+        if (run.route == EMPTY) {
+            // A single click must leave Tab free to close the entire screen.
+            DepotBridge.click(Loadout.item(view, "mceft:flask"), 0, false);
+            return true;
+        }
+        lastClick = frame.tick();
+        if (run.route == ITEM) {
+            if (bagStage++ == 0) {
+                DepotBridge.click(bag, 0, false);
+                DepotBridge.click(bag, 0, false);
+                shot = "container";
+                return false;
+            }
+            tap(GLFW_KEY_TAB);
+            require(mc.screen != null && frame.input().blocked(), "child window closed the bag");
+            DepotBridge.click(bag, 1, false);
+            tap(GLFW_KEY_TAB);
+            require(mc.screen != null, "right-click menu lost bag");
+            return true;
+        }
+        // Move the actual battery via the grid and back. The held W must stay quarantined throughout.
+        if (bagStage == 0) {
+            DepotBridge.click(cell, 0, true);
+            bagStage++;
+            return false;
+        }
+        if (bagStage == 1) {
+            require(cell.container() == null && frame.carry().grams() == 750, "bag -> stash");
+            DepotBridge.click(cell, 0, true);
+            bagStage++;
+            return false;
+        }
+        require(run.expected.equals(Loadout.from(view)) && frame.carry().grams() == 930, "stash -> bag");
+        DepotBridge.click(cell, 0, false);
+        Depot.LOG.info("Depot bag weight verified 930 -> 750 -> 930 g, original cell 72%");
+        return true;
+    }
+
+    void finish(Visit visit) throws IOException {
+        saveTrace();
+        long held = visit.millis() - firstHold;
+        require(firstHold >= 0 && held >= run.route.holdMs() && visit.phase() == Phase.EXTRACTED, "exit");
+        require(stage == Stage.HOLD && run.frame.distance() >= 11 && sequence > 2, "insufficient travel or steps");
+        require(surfaces.contains("concrete"), "no stone step");
+        require(lastPlayed == sequence && dispatches == sequence, "missing local step dispatch");
+        Depot.LOG.info("Depot audio {} · {} dispatched, {} accepted", run.route, lastPlayed, acceptedSteps);
+        if (run.route.hall()) {
+            require(denied && openDoor && stepUp && sprint, "incomplete hall");
+            require(surfaces.contains("wood") && gaits.contains("CROUCH"), "missing wood/crouch contact");
+        }
+        if (run.route == HEAVY_14) require(afterWalk < beforeWalk, "49 kg should drain");
+        if (run.route == HEAVY_15) require(afterWalk > beforeWalk, "49 kg should recover");
+        if (run.route == LIGHT_12 || run.route == LIGHT_13) {
+            require(run.frame.carry().heavy() == (run.route == LIGHT_12), "28 kg threshold");
+        }
+        require(run.expected.equals(Loadout.from(DepotBridge.view())), "changed loadout");
+        completed = true;
+        Depot.LOG.info("Depot checked {} · {} ms · {} contacts · {} · {} · {} -> {}", run.route, held,
+                sequence, surfaces, gaits, beforeWalk, run.route.hall() ? run.frame.body().stamina() : afterWalk);
+    }
+
+    void saveTrace() throws IOException {
+        Files.writeString(Depot.WORK.resolve(run.route.name() + ".tsv"), trace);
+    }
+
+    static void capture(RenderFrameEvent.Post event) {
+        if (shot == null) return;
+        try (var image = Screenshot.takeScreenshot(Minecraft.getInstance().getMainRenderTarget())) {
+            image.writeToFile(Depot.WORK.resolve(shot + ".png"));
+            shot = null;
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+    }
+
+    boolean restored(Minecraft mc) {
+        require(completed && Depot.route == run.route, "replay interrupted");
+        if (!run.released || DepotBridge.waiting() || !mc.player.getMainHandItem().isEmpty()) return false;
+        require(mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK
+                && mc.player.getInventory().selected == 2, "camera or hotbar not restored");
+        if (DepotControls.owns(mc.player) || Math.abs(mc.player.getBbHeight() - 1.8) > 1e-5) {
+            throw new IllegalStateException("Vanilla dimensions not restored");
+        }
+        key(GLFW_KEY_W, GLFW_PRESS);
+        if (!mc.options.keyUp.isDown()) throw new IllegalStateException("Vanilla input still masked");
+        key(GLFW_KEY_W, GLFW_RELEASE);
+        Depot.LOG.info("Depot restored {} · camera, slot, dimensions and vanilla W", run.name);
+        return true;
+    }
+}

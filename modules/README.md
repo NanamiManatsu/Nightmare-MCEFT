@@ -24,6 +24,12 @@ Set-Location modules
 
 在 [A2 验收记录](../tests/raid-fields.md)查看复跑命令和实测边界。单台本机专用服依次执行 `prepare`、`recover`、`audit`，每阶段自动停服。独立目录为 `build/field-trials/case-<编号>/`。仅 [runFieldServer](field-probe.gradle) 加载两个维度、[服务器夹具](src/fieldProbe/)、[消息编解码检查](src/fieldWire/)和 SQLite 驱动。普通 `runServer`、客户端及发布 JAR 保留原入口和存档。
 
+## M3 B 单人动作路线
+
+在 `modules/` 下执行 `.\gradlew.bat motionTest --rerun` 只跑规则测试。执行 `.\gradlew.bat runMotionClient` 进入单人路线，加 `-PmotionCheck=true` 自动跑九轮。每次只开一个客户端，使用新的开发世界。详见[按键、回放与结果](../tests/solo-movement.md)。
+
+[人物规则](src/motion/)、[试验场](src/depot/)与[测试](src/motionTest/)由[独立任务](motion-trial.gradle)管理。正常客户端、服务端和两个 JAR 都不加载试验场，无须更新玩家文件。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。
