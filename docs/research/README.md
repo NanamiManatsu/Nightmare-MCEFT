@@ -8,6 +8,12 @@
 
 **第四轮专题**　[27 · 物品状态、装备预设与仓库整理](27-stash-rules.md) · [本服定案与 Armory 联动](../design/stash-rules.md)
 
+**商人与玩家交易**　[28 · 商人报价、跳蚤市场与信誉](28-trade.md) · [模拟买家的定价与分批](28-trade.md#模拟买家如何决定购买) · [本服交易设计](../design/trade.md)
+
+**任务与收件**　[29 · 任务交付、回保与邮件领取](29-quests-mail.md) · [货款与退货期限](29-quests-mail.md#货款退货与任务附件) · [本服交付与领取规则](../design/quests-mail.md)
+
+**藏身处与经济**　[30 · 建设、生产与小服收支](30-hideout.md) · [模拟成交与未售库存](30-hideout.md#模拟买家能否长期买走产物) · [本服藏身处规则](../design/hideout.md)
+
 **第三轮专题**　[15 · 声音管线、房间与耳机混音](15-audio-pipeline.md) · [21 · 关包声、双耳定位与战局近聊](21-listener-feedback.md) · [战局声音与听觉](../design/raid-audio.md) · [声音管线决策](../decisions/007-audio-pipeline.md) · [独立静音验证](../../tests/README.md)
 
 **场次环境**　[22 · 选图时段、并行战局预报与特殊地图](22-raid-weather.md)

@@ -47,7 +47,7 @@
 | 场次结束 | 逐件核对已带出、已消费、已埋藏、遗留及投保资格。冻结应返清单和等待起点，保留原实例去向 | 同局真人、SCAV 或 AI 已带出的原件不回保。回保项与投递批次去重。未领邮件和整理中的实物不能再留在地面 |
 | 局外操作 | 成交与余量、任务交付、收件、生产批次和费用按各自业务编号保存 | 真人与模拟买家争同一余量。信件过期不删除已移入整理区的实物。工位产物满仓继续留在工位 |
 
-依据为[战局结果](../design/raid-outcomes.md)、[AI 归属](../design/raid-ai.md)、[任务、回保与收件](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/424457e3d184a28613ef049699da9a191ee5cf1b/docs/design/quests-mail.md)、[藏身处](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/424457e3d184a28613ef049699da9a191ee5cf1b/docs/design/hideout.md)和[长期档](../design/social-seasons.md)。第四轮任务和藏身处引用 [PR #96](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/96) 的固定版本。
+依据为[战局结果](../design/raid-outcomes.md)、[AI 归属](../design/raid-ai.md)、[任务、回保与收件](../design/quests-mail.md)、[藏身处](../design/hideout.md)和[长期档](../design/social-seasons.md)。第四轮的交易与领取规则见 [PR #96](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/96)。
 
 ### 停服与时钟
 

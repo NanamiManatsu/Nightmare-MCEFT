@@ -6,14 +6,14 @@
 
 ## 六轮结论如何接在一起
 
-工程静态复核基线为 5d5b0ff。第五轮文档已随 [PR #100](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/100) 合入。第四轮交易暂引研究分支的固定版本。讨论、开发与实机回归分别见[总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59)。
+工程静态复核基线为 5d5b0ff。第五轮文档已随 [PR #100](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/100) 合入。讨论、开发与实机回归分别见[总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59)。
 
 | 轮次 | 交给下一步的约束 | 仍需验证或确认 |
 | --- | --- | --- |
 | 1 · [输入、姿态和成长](../design/player-motion.md) | 模式独立按键、动态负重、实际可达姿态和视角需共用当前角色状态 | 复测共键换弹、超重拾取和整合包按键冲突，见 [#62](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/62) |
 | 2 · [健康与消耗](../design/character-health.md) | 伤势、体力和分步使用与参局绑定，已生效的消耗不能撤回 | 同一操作跨断线、结束与重启只应用一次 |
 | 3 · [战局与结算](../design/raid-flow.md) | 整队入场，按人结算，断线留场。声音、AI、物资和天气按场次隔离 | 试走改为多场、多人恢复，实际听感与[开包反馈分支](https://github.com/NanamiManatsu/Nightmare-MCEFT/pull/84)另验 |
-| 4 · [物品](../design/stash-rules.md)和[交易](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/424457e3d184a28613ef049699da9a191ee5cf1b/docs/design/trade.md) | 同一实物只能有一个去向。以模拟买家为主，上架后前 60 秒只允许真人购买，任务、回保、收件和生产共用归属规则 | 实物支付、商人限制、市场准入、挂单数与期限、Fence 分档待确认，见 [#95](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/95)。武器耐久和预设联动另验 |
+| 4 · [物品](../design/stash-rules.md)和[交易](../design/trade.md) | 同一实物只能有一个去向。以模拟买家为主，上架后前 60 秒只允许真人购买，任务、回保、收件和生产共用归属规则 | 复测支付保护、个人限购、Fence 共享库存与信誉分档、市场准入及挂单余量，见 [#95](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/95)。武器耐久和预设联动另验 |
 | 5 · [长期成长](../design/progression.md) | 79 级累计表，PMC 和 SCAV 分别成长。首鉴只奖励操作者。任务协作不共享战绩。长期档轮换挑战和榜单 | [训练与专精](../design/skill-growth.md)、跨期与实际迁移另验 |
 | 6 · [主服和场次](raid-runtime.md)、[共享存档](raid-transactions.md) | 先用两份独立档案验证[共同提交](../decisions/009-shared-storage.md)，单人动作可并行。验证[同图两个场地](../decisions/008-raid-instances.md)后再测[连续两局](raid-verification.md) | 验证顺序已确认。实施、双端运行、主服接入与正式容量待验 |
 
@@ -78,7 +78,7 @@
 
 | 系统 | 当前 | 负责的状态与依赖 | 最小验收 |
 | --- | --- | --- | --- |
-| 余额、商人与交易 | 预研 S8 | 独立余额、价格、买卖和信誉。依赖物品归属和支付一起提交 | 库存不足或满仓时钱物一致。主项目余额始终不变 |
+| 余额、商人与交易 | 预研 S8 | 实物货币，普通商人按个人限购，仅 Fence 共享商人库存。玩家市场 15 级起按品类和单品检查 | 库存不足或满仓时钱物一致。主项目余额始终不变 |
 | 任务、技能与成就 | 预研 S6、S8 | [SCAV 与 PMC 共用技能公式，进度分开保存](../design/scav-profile.md)。信誉分值待确认 | 同一次撤离重复查询不重复增加经验。任务只差 2 件时提交 5 件，实际只扣 2 件 |
 | 市场、保险与邮件 | 预研 S9 | 无勾物品可上架。任务埋藏成功的实例不回保。其余按地图、物品位置和最终去向判断。符合条件且无人带出的物品必定返还。按批次管理收件期限 | 同一实例在寄售期间不能带入战局或重复领取，断线重试不重复发放 |
 | 藏身处与生产 | 预研 S10 | 区域等级、投入、生产进度、工具返还、离线计时 | 满仓可重试领取，重启不重复结算经过时间 |
