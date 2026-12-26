@@ -4,6 +4,8 @@
 
 **商人与玩家交易**　[28 · 商人报价、跳蚤市场与信誉](28-trade.md) · [模拟买家的定价与分批](28-trade.md#模拟买家如何决定购买) · [本服交易讨论稿](../design/trade.md)
 
+**任务与收件**　[29 · 任务交付、回保与邮件领取](29-quests-mail.md) · [货款与退货期限](29-quests-mail.md#货款退货与任务附件) · [本服交付与领取讨论稿](../design/quests-mail.md)
+
 **第三轮专题**　[15 · 声音管线、房间与耳机混音](15-audio-pipeline.md) · [21 · 关包声、双耳定位与战局近聊](21-listener-feedback.md) · [战局声音与听觉](../design/raid-audio.md) · [声音管线决策](../decisions/007-audio-pipeline.md) · [独立静音验证](../../tests/README.md)
 
 **场次环境**　[22 · 选图时段、并行战局预报与特殊地图](22-raid-weather.md)
