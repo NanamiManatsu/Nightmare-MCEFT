@@ -1,14 +1,14 @@
 # 技能训练与角色能力
 
-2026-12-26 · 第五轮 5.2 讨论稿 · [静态依据和复算](../research/32-skill-growth.md) · [角色进度](progression.md) · [研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99)
+2026-12-26 · 第五轮 5.2 设计方向已确认 · [静态依据和复算](../research/32-skill-growth.md) · [角色进度](progression.md) · [研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99)
 
 玩家背着 28 kg 跑动，原来练力量。力量升到 13 级，当前超重线变成 28.028 kg，接下来开始练耐力。换重背包后又开始练力量，继续用本局已经累积的力量训练效率。界面应该能解释这两次变化。
 
-## 已定原则与本轮建议
+## 已确认的技能成长规则
 
-[第一轮](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/47a064e1812ecc11784308e46c6e6b1d9b58eacf/docs/design/character-attributes.md)已确认两种身份独立成长，升级即时作用于后续动作，临时加成可以跨过精英门槛。永久成长在对应参局结算时只保存一次。消耗品用量也会影响重量。[第二轮](character-health.md)已确定体力疲劳与跨局清理。以下具体成长节奏与开放顺序待确认。
+[第一轮](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/47a064e1812ecc11784308e46c6e6b1d9b58eacf/docs/design/character-attributes.md)已确认两种身份独立成长，升级即时作用于后续动作，临时加成可以跨过精英门槛。永久成长在对应参局结算时只保存一次。消耗品用量也会影响重量。[第二轮](character-health.md)已确定体力疲劳与跨局清理。本轮确认动态负重分流、疲劳对训练的修正、低等级加速、当局递减与停练恢复，保留与 Armory 按武器组联动的分工。技能开放顺序、逐项精英效果、采样节拍和联动接口待单独验证。
 
-| 编号 | 建议 | 玩法影响 |
+| 编号 | 成长规则 | 玩法影响 |
 | --- | --- | --- |
 | 5.2.1 训练曲线 | 保留样本的低级加速、开场 1.3 倍、同技能当局递减和停练超过 200 秒恢复常速。保留进度小数，离线不掉永久等级 | 刚开始培养较快，同一局反复刷一项收益下降。死亡与迷失仍结算已经确认的动作 |
 | 5.2.2 动作来源 | 按样本的超重分界、水平距离和疲劳层数训练。技能页按 35 项玩家候选技能规划，随对应系统开放 | 同一件物品换槽、换装备、药效到期和升一级都可能改变后续训练。暂未接入的技能不显示虚假收益 |

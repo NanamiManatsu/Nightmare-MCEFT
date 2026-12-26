@@ -1,6 +1,6 @@
 # 预研 33 · 小队任务进度、转生与档案迁移
 
-2026-12-26 · 第五轮 5.3、5.4 · [本服讨论稿](../design/social-seasons.md) · [研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59)
+2026-12-26 · 第五轮 5.3、5.4 · [本服规则](../design/social-seasons.md) · [研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99) · [总清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59)
 
 **甲击杀一个目标，乙的任务能不能加一，要检查乙当前那一条条件。** 样本先按事件类型开放，再按具体计数条件排除。任务名称、队长状态和同一支小队都不足以直接判定。转生也有类似的读数陷阱，第一阶技能配置填 0.9，服务端实际保留约 10%。
 

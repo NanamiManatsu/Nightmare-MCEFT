@@ -1,12 +1,12 @@
 # 玩法设计
 
-记录玩家操作、状态变化与边界情况。第五轮长期成长的待确认项汇总在[研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99)。
+记录玩家操作、状态变化与边界情况。第五轮 5.1 至 5.4 的方向已确认，证据和后续验收见[研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99)。
 
 [等级、任务线、图鉴与成就](progression.md) · 第五轮 5.1。区分账号共享、PMC 与 SCAV 各自保存的进度。
 
 [技能训练与角色能力](skill-growth.md) · 第五轮 5.2。核对移动训练、疲劳、当局效率、低级加速与临时精英。
 
-[好友、小队任务与长期存档](social-seasons.md) · 第五轮 5.3、5.4。讨论协作资格、赛季、转生与版本迁移。
+[好友、小队任务与长期存档](social-seasons.md) · 第五轮 5.3、5.4。只共享合格的任务计数。长期档轮换挑战和榜单，首版不开转生。
 
 [装备预设与仓库整理](stash-rules.md) · 第四轮 4.1。物品与容器、整理与保护已定案。装备预设联动 Armory，区分只读预览与后续实物换装。
 

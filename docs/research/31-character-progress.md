@@ -1,6 +1,6 @@
 # 预研 31 · 角色等级、任务线、图鉴与成就
 
-2026-12-26 · 第五轮 5.1 · [研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99) · [长期成长讨论稿](../design/progression.md)
+2026-12-26 · 第五轮 5.1 · [研究单 #99](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/99) · [长期成长规则](../design/progression.md)
 
 **第 419 秒撤离，行动经验 199。** 本服判匆匆逃离。按本地普通档、没有额外加成的算例，结算为 `(199 + 200) × 0.5`，截去小数后记 199 点。多做一件事恰好达到 200，按本服已定的达标条件变为正常生还，记 `(200 + 300) × 1.5 = 750` 点。判断结局的那 200 点不能再加上结算奖励或任务经验。
 

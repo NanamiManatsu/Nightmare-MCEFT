@@ -1,10 +1,10 @@
 # 技术预研
 
-**第五轮专题**　[31 · 等级、任务线、图鉴与成就](31-character-progress.md) · [角色进度建议](../design/progression.md)
+**第五轮专题**　[31 · 等级、任务线、图鉴与成就](31-character-progress.md) · [角色进度规则](../design/progression.md)
 
-**技能与负重**　[32 · 训练效率和成长来源](32-skill-growth.md) · [体力疲劳和技能递减](32-skill-growth.md#两种疲劳的作用方向不同) · [技能训练建议](../design/skill-growth.md)
+**技能与负重**　[32 · 训练效率和成长来源](32-skill-growth.md) · [体力疲劳和技能递减](32-skill-growth.md#两种疲劳的作用方向不同) · [技能训练规则](../design/skill-growth.md)
 
-**协作与档案**　[33 · 小队共享、转生与档案迁移](33-social-seasons.md) · [社交与赛季建议](../design/social-seasons.md)
+**协作与档案**　[33 · 小队共享、转生与档案迁移](33-social-seasons.md) · [社交与赛季规则](../design/social-seasons.md)
 
 **第四轮专题**　[27 · 物品状态、装备预设与仓库整理](27-stash-rules.md) · [本服定案与 Armory 联动](../design/stash-rules.md)
 
