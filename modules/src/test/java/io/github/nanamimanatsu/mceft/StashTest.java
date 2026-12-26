@@ -514,6 +514,20 @@ class StashTest {
         assertEquals(moved.version(), restored.version());
     }
 
+    @Test void environmentAccessRequiresTheConnectedPlayersCurrentSession() throws IOException {
+        var first = enter(a);
+        assertTrue(service.hasSession(a, first.session()));
+        assertFalse(service.hasSession(UUID.randomUUID(), first.session()));
+        assertFalse(service.hasSession(a, UUID.randomUUID()));
+        service.disconnect(a);
+        assertFalse(service.hasSession(a, first.session()));
+        var second = enter(a);
+        assertNotEquals(first.session(), second.session());
+        assertNull(send(first, "leave").view());
+        assertTrue(service.hasSession(a, second.session()));
+        assertFalse(service.hasSession(a, first.session()));
+    }
+
     @Test void rotateSplitAndMerge() throws IOException {
         var v = seed(a);
         var bag = item(v, "canvas_pack");

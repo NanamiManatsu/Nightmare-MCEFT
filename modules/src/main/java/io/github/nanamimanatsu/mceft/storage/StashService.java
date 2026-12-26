@@ -75,6 +75,11 @@ public final class StashService implements AutoCloseable {
         return new Session(UUID.randomUUID(), store, s.profiles().getFirst());
     }
 
+    public boolean hasSession(UUID player, UUID token) {
+        var session = active.get(player);
+        return session != null && session.token.equals(token);
+    }
+
     public Reply handle(UUID player, boolean operator, UUID token, long version, String command) throws IOException {
         var session = active.get(player);
         if ("enter".equals(command)) {

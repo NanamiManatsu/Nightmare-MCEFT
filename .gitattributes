@@ -2,3 +2,4 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.jar binary
+artifacts/mceft-0.1.0-SNAPSHOT-private.jar filter=lfs diff=lfs merge=lfs -text

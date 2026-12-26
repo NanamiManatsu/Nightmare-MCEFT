@@ -1,5 +1,33 @@
 # 技术预研
 
+**第五轮专题**　[31 · 等级、任务线、图鉴与成就](31-character-progress.md) · [角色进度规则](../design/progression.md)
+
+**技能与负重**　[32 · 训练效率和成长来源](32-skill-growth.md) · [体力疲劳和技能递减](32-skill-growth.md#两种疲劳的作用方向不同) · [技能训练规则](../design/skill-growth.md)
+
+**协作与档案**　[33 · 小队共享、转生与档案迁移](33-social-seasons.md) · [社交与赛季规则](../design/social-seasons.md)
+
+**第四轮专题**　[27 · 物品状态、装备预设与仓库整理](27-stash-rules.md) · [本服定案与 Armory 联动](../design/stash-rules.md)
+
+**第三轮专题**　[15 · 声音管线、房间与耳机混音](15-audio-pipeline.md) · [21 · 关包声、双耳定位与战局近聊](21-listener-feedback.md) · [战局声音与听觉](../design/raid-audio.md) · [声音管线决策](../decisions/007-audio-pipeline.md) · [独立静音验证](../../tests/README.md)
+
+**场次环境**　[22 · 选图时段、并行战局预报与特殊地图](22-raid-weather.md)
+
+**战局物资**　[24 · 战局物资、搜索进度与丢弃限制](24-raid-loot.md) · [多人规则与验收](../design/raid-loot.md)
+
+**战局 AI**　[25 · 刷新、搜刮、撤离与回保](25-ai-roles.md) · [角色范围与物品归属定案](../design/raid-ai.md)
+
+**入局和结算**　[26 · 从组队到结算，哪些状态可以沿用](26-raid-flow.md) · [本服流程定案](../design/raid-flow.md)
+
+**第二轮专题**　[13 · 部位失效、动作限制与局后恢复](13-body-health.md) · [14 · 伤势联动、体力疲劳与资源归零](14-injuries-survival.md) · [身体与生存设计](../design/character-health.md)
+
+**环境声对照**　[16 · 场次时钟、天气与听者环境声](16-environment-audio.md) · [木屋与室外对照试听](../../modules/README.md)
+
+**出生与撤离**　[17 · 个人撤离与房间边界](17-map-exits.md) · [23 · 玩家出生与撤离资格](23-spawn-and-exits.md) · [撤离规则与验收](../design/raid-exits.md) · [路线测试](../../tests/README.md)
+
+**房间听感**　[18 · 门窗、破损与室外声传入](18-room-portals.md) · [标注和试走](../../modules/map-editor.md)
+
+**移动声音**　[19 · 实际接触、传播与本地录音](19-steps-and-recordings.md) · [试走验证](../../tests/README.md#实际脚步与本地采样)
+
 记录可复核的观察、来源位置和待验证问题。区分参考工程的行为与本项目的设计建议。
 
 [12 · 自由观察、镜头起伏与转头同步](12-freelook-camera.md) · [分视角动画与验收](../design/character-presentation.md)
@@ -17,6 +45,8 @@
 [06 · 玩家 SCAV 何时能加入已有战局](06-scav-entry.md) · [匹配设计](../design/matchmaking.md)
 
 [05 · 重连、撤离转移与失败结算](05-raid-outcomes.md) · [玩法规则](../design/raid-outcomes.md)
+
+**第六轮工程研究**　[34 · 场次、平台与登录边界](34-runtime-boundaries.md) · [35 · 背包换手和中断恢复试验](35-shared-storage.md) · [两局验收](../architecture/raid-verification.md)
 
 **全局入口**　[04 · 从玩家输入到第二局的系统依赖](04-system-survey.md) · [系统总表与开发顺序](../architecture/systems.md)
 

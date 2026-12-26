@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.nanamimanatsu.mceft.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["StepMixin", "LandingMixin", "StepBroadcastMixin"],
+  "injectors": {"defaultRequire": 1}
+}

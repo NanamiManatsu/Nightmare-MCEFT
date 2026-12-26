@@ -8,6 +8,9 @@ version="${version}"
 displayName="Nightmare-MCEFT"
 description="Nightmare extraction minigame"
 
+[[mixins]]
+config="mceft.mixins.json"
+
 [[dependencies.mceft]]
 modId="neoforge"
 type="required"

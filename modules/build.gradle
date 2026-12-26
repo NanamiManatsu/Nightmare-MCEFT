@@ -66,6 +66,9 @@ def verifyModJar = tasks.register('verifyModJar') {
     inputs.property('neoForgeVersion', neoForgeVersion)
     doLast {
         new java.util.zip.ZipFile(modJar.get().asFile).withCloseable { zip ->
+            if (zip.entries().any { it.name.toLowerCase(Locale.ROOT) ==~ /.*(\.wav|\.ogg|sounds\.tsv)/ }) {
+                throw new GradleException('Local audio must not be packaged in the mod')
+            }
             def metadata = zip.getEntry('META-INF/neoforge.mods.toml')
             if (!zip.getEntry('mceft/items.json')) {
                 throw new GradleException('Missing built-in MCEFT templates')
@@ -84,3 +87,32 @@ def verifyModJar = tasks.register('verifyModJar') {
     }
 }
 check.dependsOn verifyModJar
+
+// Keep private recordings out of processResources, the standard JAR and all publication variants.
+def localAudio = file('../dev-assets/audio')
+if (localAudio.isDirectory()) {
+    def active = new File(localAudio, 'active')
+    tasks.matching { it.name == 'runClient' }.configureEach {
+        systemProperty 'mceft.devAudio', active.absolutePath
+    }
+    def privateMod = tasks.register('privateJar', Jar) {
+        dependsOn verifyModJar
+        archiveClassifier = 'private'
+        destinationDirectory = layout.buildDirectory.dir('private')
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+        from(sourceSets.main.output)
+        into('mceft/audio') {
+            from(localAudio)
+            include 'active/**/*.wav', 'active/**/*.ogg', 'active/sounds.tsv',
+                    'reserve/**/*.wav', 'reserve/**/*.ogg', 'index.tsv'
+        }
+        doFirst {
+            if (!active.isDirectory() || fileTree(active).matching { include '**/*.wav', '**/*.ogg' }.isEmpty()) {
+                throw new GradleException('Missing active recordings for the local private JAR')
+            }
+        }
+    }
+    tasks.named('build').configure { dependsOn privateMod }
+}

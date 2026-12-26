@@ -1,0 +1,39 @@
+package io.github.nanamimanatsu.mceft;
+
+import io.github.nanamimanatsu.mceft.audio.step.Gait;
+import io.github.nanamimanatsu.mceft.audio.step.Surface;
+import io.github.nanamimanatsu.mceft.environment.EnvironmentRounds;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+
+import java.util.Objects;
+import java.util.UUID;
+
+/** One recipient's authorized sound. No actor identifiers, coordinates or client-authored contacts. */
+record StepChannel(UUID session, UUID subscription, UUID raid, long elapsedMs, long sequence,
+                   Surface surface, Gait gait, float gain, boolean own) implements CustomPacketPayload {
+    static final Type<StepChannel> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Mceft.ID, "step"));
+    static final StreamCodec<FriendlyByteBuf, StepChannel> CODEC = StreamCodec.of((buf, step) -> {
+        buf.writeUUID(step.session);
+        buf.writeUUID(step.subscription);
+        buf.writeUUID(step.raid);
+        buf.writeVarLong(step.elapsedMs);
+        buf.writeVarLong(step.sequence);
+        buf.writeEnum(step.surface);
+        buf.writeEnum(step.gait);
+        buf.writeFloat(step.gain);
+        buf.writeBoolean(step.own);
+    }, buf -> new StepChannel(buf.readUUID(), buf.readUUID(), buf.readUUID(), buf.readVarLong(), buf.readVarLong(),
+            buf.readEnum(Surface.class), buf.readEnum(Gait.class), buf.readFloat(), buf.readBoolean()));
+
+    StepChannel {
+        Objects.requireNonNull(surface);
+        Objects.requireNonNull(gait);
+        if (elapsedMs < 0 || elapsedMs > EnvironmentRounds.DURATION_MS || sequence < 1
+                || !(gain > 0 && gain <= 1) || own && gain != 1) throw new IllegalArgumentException("Invalid contact");
+    }
+
+    @Override public Type<StepChannel> type() { return TYPE; }
+}
