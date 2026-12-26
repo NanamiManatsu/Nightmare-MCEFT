@@ -1,6 +1,7 @@
 # 系统架构
 
 - [系统总表与开发顺序](systems.md) · 按[决策 006](../decisions/006-system-boundaries.md)划分职责，列出依赖和验收条件
+- [第六轮 · 场地、角色与主项目隔离](raid-runtime.md) · [背包换手和恢复](raid-transactions.md) · [正式包与两局验收](raid-verification.md)。验证方向和顺序已确认，尚未实现
 - [M1 模型 · 物品归属、放置与结算](m1-inventory.md) · 两名模拟玩家已验证操作、结算与恢复
 - [M2 整备仓库与同步](m2-stash.md) · 命令入口、会话隔离和持久化
 

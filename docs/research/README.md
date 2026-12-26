@@ -1,8 +1,14 @@
 # 技术预研
 
+**第五轮专题**　[31 · 等级、任务线、图鉴与成就](31-character-progress.md) · [角色进度规则](../design/progression.md)
+
+**技能与负重**　[32 · 训练效率和成长来源](32-skill-growth.md) · [体力疲劳和技能递减](32-skill-growth.md#两种疲劳的作用方向不同) · [技能训练规则](../design/skill-growth.md)
+
+**协作与档案**　[33 · 小队共享、转生与档案迁移](33-social-seasons.md) · [社交与赛季规则](../design/social-seasons.md)
+
 **第四轮专题**　[27 · 物品状态、装备预设与仓库整理](27-stash-rules.md) · [本服定案与 Armory 联动](../design/stash-rules.md)
 
-**商人与玩家交易**　[28 · 商人报价、跳蚤市场与信誉](28-trade.md) · [模拟买家的定价与分批](28-trade.md#模拟买家如何决定购买) · [本服交易讨论稿](../design/trade.md)
+**商人与玩家交易**　[28 · 商人报价、跳蚤市场与信誉](28-trade.md) · [模拟买家的定价与分批](28-trade.md#模拟买家如何决定购买) · [本服交易设计](../design/trade.md)
 
 **任务与收件**　[29 · 任务交付、回保与邮件领取](29-quests-mail.md) · [货款与退货期限](29-quests-mail.md#货款退货与任务附件) · [本服交付与领取规则](../design/quests-mail.md)
 
@@ -30,6 +36,14 @@
 
 记录可复核的观察、来源位置和待验证问题。区分参考工程的行为与本项目的设计建议。
 
+[12 · 自由观察、镜头起伏与转头同步](12-freelook-camera.md) · [分视角动画与验收](../design/character-presentation.md)
+
+[11 · 技能、负重与身体体力](11-skills-load-stamina.md) · [属性与成长设计](../design/character-attributes.md)
+
+[10 · 移动惯性与姿态衔接](10-inertia-posture.md) · [过渡动作与验收场景](../design/player-motion.md)
+
+[09 · 人物改键、速度上限与姿态](09-motion-controls.md) · [第一轮人物设计](../design/player-motion.md)
+
 [08 · Fence 信誉从哪里来](08-fence-standing.md) · [多来源信誉与验收](../design/scav-profile.md)
 
 [07 · 玩家 SCAV 的档案与信誉](07-scav-profile.md) · [成长与冷却讨论稿](../design/scav-profile.md)
@@ -37,6 +51,8 @@
 [06 · 玩家 SCAV 何时能加入已有战局](06-scav-entry.md) · [匹配设计](../design/matchmaking.md)
 
 [05 · 重连、撤离转移与失败结算](05-raid-outcomes.md) · [玩法规则](../design/raid-outcomes.md)
+
+**第六轮工程研究**　[34 · 场次、平台与登录边界](34-runtime-boundaries.md) · [35 · 背包换手和中断恢复试验](35-shared-storage.md) · [两局验收](../architecture/raid-verification.md)
 
 **全局入口**　[04 · 从玩家输入到第二局的系统依赖](04-system-survey.md) · [系统总表与开发顺序](../architecture/systems.md)
 

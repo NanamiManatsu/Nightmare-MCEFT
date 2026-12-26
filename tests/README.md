@@ -2,6 +2,8 @@
 
 存放集成测试与多人验收场景。使用合成数据，避免提交真实玩家档案。
 
+[第六轮验收路线](../docs/architecture/raid-verification.md)列出新增的空场、两局换手和故障恢复场景。[独立存储试验](../docs/research/35-shared-storage.md)未接入模组，不能作为下列联机用例的通过记录。
+
 ## 独立 OpenAL 上下文
 
 [静音验证](audio/OpenAlIsolationProbe.java)只在单独的 Java 进程中执行。进程级上下文模拟主游戏，自有线程用另一设备句柄打开同名默认输出，绑定线程本地上下文。两个音源都循环播放全零采样，不读取麦克风，不修改系统音量，不打印设备名。
