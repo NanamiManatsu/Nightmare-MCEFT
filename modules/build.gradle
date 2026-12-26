@@ -13,10 +13,17 @@ repositories {
     maven { url = 'https://maven.cleanroommc.com' }
 }
 
-// The dedicated-server storage experiment has no client, NeoForge runtime or published variant.
+// Admission stays headless. Only the opt-in A2 server loads the field adapters and trial dimensions.
 sourceSets {
     admission {}
     admissionTest {}
+    // Trial-only bridge to the existing package-private MCEFT message codecs.
+    fieldWire {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath + sourceSets.admission.output
+    }
+    fieldProbe {
+        compileClasspath += sourceSets.fieldWire.compileClasspath + sourceSets.fieldWire.output
+    }
 }
 configurations {
     admissionTestImplementation.extendsFrom admissionImplementation
@@ -44,7 +51,7 @@ test {
 }
 
 def admissionTests = tasks.register('admissionTest', Test) {
-    description = 'Checks joint PMC admission and SQLite process recovery without a game instance.'
+    description = 'Checks team admission, field isolation and SQLite recovery without a game instance.'
     group = 'verification'
     testClassesDirs = sourceSets.admissionTest.output.classesDirs
     classpath = sourceSets.admissionTest.runtimeClasspath
@@ -54,12 +61,14 @@ def admissionTests = tasks.register('admissionTest', Test) {
         systemProperty 'mceft.admission.classpath', classpath.asPath
     }
 }
-check.dependsOn admissionTests
+check.dependsOn admissionTests, tasks.named('fieldProbeClasses')
 
 runs {
     client {}
     server { arguments.add('--nogui') }
 }
+
+apply from: 'field-probe.gradle'
 
 // Keep the development server local without replacing an existing configuration.
 tasks.matching { it.name == 'runServer' }.configureEach {
@@ -100,6 +109,12 @@ def verifyModJar = tasks.register('verifyModJar') {
             if (zip.entries().any { it.name.toLowerCase(Locale.ROOT) ==~ /.*(\.wav|\.ogg|sounds\.tsv)/ }) {
                 throw new GradleException('Local audio must not be packaged in the mod')
             }
+            if (zip.entries().any { entry ->
+                entry.name.startsWith('org/sqlite/') || entry.name.contains('mceft_fields') ||
+                        entry.name.contains('/fieldprobe/') || entry.name.contains('/mceft/FieldWire') ||
+                        entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Field(Run|Template|Store|Ledger)).*\.class/ ||
+                        entry.name ==~ /mceft\/(admission|field)-v[0-9]+\.sql/
+            }) throw new GradleException('Development trial data must not be packaged in the mod')
             def metadata = zip.getEntry('META-INF/neoforge.mods.toml')
             if (!zip.getEntry('mceft/items.json')) {
                 throw new GradleException('Missing built-in MCEFT templates')

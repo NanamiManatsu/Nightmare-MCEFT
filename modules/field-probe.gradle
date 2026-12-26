@@ -1,0 +1,66 @@
+// Development only. No field dimensions, player hooks or JDBC driver in normal runs or JARs.
+def label = providers.gradleProperty('fieldCase').orElse('local').get()
+if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/)) throw new GradleException('Invalid fieldCase')
+def work = layout.buildDirectory.dir("field-trials/case-${label}").get().asFile
+runs {
+    fieldServer {
+        runType 'server'
+        workingDirectory work
+        arguments.add('--nogui')
+        modSources.add('mceft', sourceSets.main)
+        modSources.add('mceft', sourceSets.admission)
+        modSources.add('mceft', sourceSets.fieldWire)
+        modSources.add('mceft_fields', sourceSets.fieldProbe)
+        dependencies { runtime 'org.xerial:sqlite-jdbc:3.55.0.0' }
+    }
+}
+
+tasks.matching { it.name == 'runFieldServer' }.configureEach {
+    def step = providers.gradleProperty('fieldStep').orElse('prepare').get()
+    def previous = [prepare: null, recover: 'prepare', audit: 'recover']
+    if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
+    def passed = new File(work, step + '.ok')
+    systemProperty 'mceft.field.step', step
+    standardInput = System.in
+    systemProperty 'mceft.field.server', work.absolutePath
+    doFirst {
+        if (workingDir.canonicalFile != work.canonicalFile) throw new GradleException('Wrong trial folder')
+        work.mkdirs()
+        def world = new File(work, 'trial')
+        if (work.canonicalFile != work.absoluteFile || world.canonicalFile != world.absoluteFile || passed.exists()
+                || (step == 'prepare' ? world.exists() || new File(work, 'fields.sqlite').exists()
+                : !world.isDirectory() || !new File(work, previous[step] + '.ok').isFile())) {
+            throw new GradleException('Use a fresh fieldCase and run prepare, recover, audit in order')
+        }
+        def neo = new File(work, 'config/neoforge-server.toml')
+        if (!neo.exists()) {
+            neo.parentFile.mkdirs()
+            neo.text = 'advertiseDedicatedServerToLan = false\n'
+        }
+        def config = new File(work, 'server.properties')
+        if (!config.exists()) {
+            config.text = '''server-ip=127.0.0.1
+server-port=0
+level-name=trial
+level-type=minecraft:flat
+generator-settings={"layers":[{"block":"minecraft:bedrock","height":1}],"biome":"minecraft:the_void","structures":{}}
+online-mode=true
+white-list=true
+spawn-protection=0
+simulation-distance=3
+view-distance=3
+generate-structures=false
+'''
+        }
+        def props = new Properties()
+        config.withInputStream { props.load(it) }
+        if (props['server-ip'] != '127.0.0.1' || props['level-name'] != 'trial' ||
+                props['server-port'] != '0' || props['white-list'] != 'true' || props['online-mode'] != 'true' ||
+                props['enable-query'] == 'true' || props['enable-rcon'] == 'true') {
+            throw new GradleException('Refusing non-isolated field configuration')
+        }
+    }
+    doLast {
+        if (!passed.isFile() || passed.text.trim() != step) throw new GradleException("Field server failed ${step}")
+    }
+}

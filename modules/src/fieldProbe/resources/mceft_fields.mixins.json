@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.nanamimanatsu.fieldprobe.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["FieldPlayerDataMixin", "FieldRosterMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

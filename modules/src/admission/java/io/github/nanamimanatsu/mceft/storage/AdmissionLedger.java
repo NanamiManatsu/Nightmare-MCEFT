@@ -68,7 +68,7 @@ final class AdmissionLedger {
         return saved;
     }
 
-    private Optional<Receipt> current(UUID player) throws SQLException {
+    Optional<Receipt> current(UUID player) throws SQLException {
         return sql.find("""
                 SELECT a.request, a.raid, p.id, p.carried, a.ground
                 FROM participants p JOIN admissions a ON a.raid=p.raid WHERE p.player=?
@@ -100,11 +100,12 @@ final class AdmissionLedger {
         }
     }
 
-    void cancel(Plan plan, boolean pending) throws SQLException {
+    void cancel(Plan plan, boolean pending, FieldRun reservation) throws SQLException {
         sql.transaction(() -> {
             var prior = decision(plan);
             if (prior.isEmpty()) {
                 if (!pending) throw reject(NOT_READY);
+                if (reservation != null) FieldLedger.save(sql, reservation, reservation.cleaning());
                 sql.update("INSERT INTO admissions(request,plan) VALUES (?,?)", plan.request(), JSON.toJson(plan));
             } else if (!prior.get().cancelled()) {
                 throw reject(ALREADY_ACTIVE);
@@ -113,10 +114,12 @@ final class AdmissionLedger {
         });
     }
 
-    Receipt admit(Plan plan) throws SQLException {
+    Receipt admit(Plan plan) throws SQLException { return admit(plan, null); }
+
+    Receipt admit(Plan plan, FieldRun reservation) throws SQLException {
         var receipt = sql.transaction(() -> {
             requireAvailable(plan);
-            UUID raid = UUID.randomUUID();
+            UUID raid = reservation == null ? UUID.randomUUID() : reservation.key().raid();
             RootId ground = inventory.createRoot(0);
             sql.update("INSERT INTO admissions(request,plan,raid,ground) VALUES (?,?,?,?)",
                     plan.request(), JSON.toJson(plan), raid, ground.value());
@@ -128,6 +131,10 @@ final class AdmissionLedger {
             }
             audit();
             var result = result(plan.leader().player(), plan).orElseThrow();
+            if (reservation != null) {
+                var partner = result(plan.partner().player(), plan).orElseThrow();
+                FieldLedger.save(sql, reservation, reservation.start(result.participation(), partner.participation()));
+            }
             probe.accept(Cut.BEFORE_COMMIT);
             return result;
         });

@@ -27,6 +27,10 @@ final class AdmissionSql implements AutoCloseable {
     }
 
     AdmissionSql(Path file, boolean create) throws SQLException, IOException {
+        this(file, create, false);
+    }
+
+    AdmissionSql(Path file, boolean create, boolean fields) throws SQLException, IOException {
         // Reserve a new name exactly once. Opening an absent or empty save must fail closed.
         if (create) Files.createFile(file);
         if (!Files.isRegularFile(file)) throw new IOException("Admission file is missing");
@@ -39,12 +43,12 @@ final class AdmissionSql implements AutoCloseable {
             int version = integer("PRAGMA user_version");
             int application = integer("PRAGMA application_id");
             if (create ? version != 0 || application != 0 || integer("SELECT count(*) FROM sqlite_schema") != 0
-                    : version != 1 || application != APPLICATION_ID) {
-                throw new SQLException("Not an A1 database or unsupported schema version");
+                    : version != (fields ? 2 : 1) || application != APPLICATION_ID) {
+                throw new SQLException("Wrong trial database or unsupported schema version");
             }
             expect("PRAGMA journal_mode=WAL", "PRAGMA journal_mode", "wal");
             expect("PRAGMA synchronous=FULL", "PRAGMA synchronous", "2");
-            if (create) createSchema();
+            if (create) createSchema(fields);
             if (!one("PRAGMA integrity_check", rs -> rs.getString(1)).equals("ok")
                     || !list("PRAGMA foreign_key_check", rs -> rs.getString(1)).isEmpty()) {
                 throw new SQLException("Failed admission database integrity check");
@@ -62,16 +66,21 @@ final class AdmissionSql implements AutoCloseable {
         }
     }
 
-    private void createSchema() throws SQLException, IOException {
-        try (var in = AdmissionSql.class.getResourceAsStream("/mceft/admission-v1.sql")) {
-            if (in == null) throw new IOException("Missing admission schema");
-            String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            transaction(() -> {
-                execute("PRAGMA application_id=" + APPLICATION_ID);
-                for (var command : sql.split(";")) if (!command.isBlank()) execute(command);
-                return null;
-            });
+    private static String schema(String name) throws IOException {
+        try (var in = AdmissionSql.class.getResourceAsStream("/mceft/" + name + ".sql")) {
+            if (in == null) throw new IOException("Missing trial schema: " + name);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    private void createSchema(boolean fields) throws SQLException, IOException {
+        String sql = schema("admission-v1") + (fields ? schema("field-v2") : "");
+        transaction(() -> {
+            execute("PRAGMA application_id=" + APPLICATION_ID);
+            for (var command : sql.split(";")) if (!command.isBlank()) execute(command);
+            if (fields) FieldLedger.pin(this);
+            return null;
+        });
     }
 
     private void execute(String sql) throws SQLException {

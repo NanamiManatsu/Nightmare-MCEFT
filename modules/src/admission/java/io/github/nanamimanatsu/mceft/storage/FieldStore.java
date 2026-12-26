@@ -1,0 +1,246 @@
+package io.github.nanamimanatsu.mceft.storage;
+
+import io.github.nanamimanatsu.mceft.environment.MapLayout;
+import io.github.nanamimanatsu.mceft.storage.Admission.*;
+import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
+import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
+
+import java.sql.SQLException;
+import java.util.*;
+import java.util.concurrent.CompletionStage;
+import java.util.function.UnaryOperator;
+
+import static io.github.nanamimanatsu.mceft.storage.Admission.Reason.*;
+import static io.github.nanamimanatsu.mceft.storage.Admission.reject;
+import static io.github.nanamimanatsu.mceft.storage.FieldRun.Phase.*;
+import static io.github.nanamimanatsu.mceft.storage.FieldTemplate.*;
+
+/** Server-only field coordinator. Nothing here registers a network payload or exposes arbitrary world edits. */
+public final class FieldStore {
+    public record Live(Weather weather, MapLayout map) {}
+    public record Presence(Stamp stamp, Body self, long elapsedMs, Optional<Live> live) {
+        public boolean controls() { return live.isPresent(); }
+    }
+
+    public record Listener(UUID connection, UUID subscription, Key key) {}
+
+    private final Map<UUID, Listener> subscriptions = new HashMap<>();
+    private final AdmissionStore store;
+    private final AdmissionSql sql;
+    private final AdmissionLedger admissions;
+    private final FieldLedger ledger;
+    private final LinkedHashSet<Plan> queue = new LinkedHashSet<>();
+    // A process restart invalidates every physical check, even for previously retired batches.
+    private final Map<String, Key> verified = new HashMap<>();
+
+    FieldStore(AdmissionStore store, AdmissionSql sql, AdmissionLedger admissions) throws SQLException {
+        this.store = store;
+        this.sql = sql;
+        this.admissions = admissions;
+        ledger = new FieldLedger(sql, admissions);
+    }
+
+    public CompletionStage<FieldRun> inspect(String site) {
+        return store.submit(() -> ledger.latest(site));
+    }
+
+    /** The server has checked the actual dimension, baseline, tickets and projection for this snapshot. */
+    public CompletionStage<Void> verify(Stamp stamp, boolean matches) {
+        return store.submit(() -> {
+            var run = ledger.current(stamp);
+            var site = run.key().dimension();
+            if (matches && run.phase() != ISOLATED && run.phase() != CLEANING) verified.put(site, run.key());
+            else {
+                verified.remove(site);
+                subscriptions.values().removeIf(l -> l.key().dimension().equals(site));
+            }
+            return null;
+        });
+    }
+
+    private boolean verified(Key key) { return key.equals(verified.get(key.dimension())); }
+
+    private FieldRun checked(Stamp stamp) throws SQLException {
+        var run = ledger.current(stamp);
+        if (!verified(run.key())) throw reject(FIELD_UNVERIFIED);
+        return run;
+    }
+
+    /** FIFO, polled by the host. Waiting neither spends equipment nor evicts an offline team. */
+    public CompletionStage<Optional<FieldRun>> reserve(Session leader, Plan plan) {
+        return store.submit(() -> {
+            if (!DEPOT.map().equals(plan.map())) throw reject(WRONG_TEMPLATE);
+            store.requireTeam(leader, plan);
+            var prior = ledger.assignment(plan);
+            if (prior.isPresent()) return prior;
+            queue.add(plan);
+            if (!plan.equals(queue.getFirst())) return Optional.empty();
+            for (String name : SITES) {
+                var site = ledger.latest(name);
+                if (!site.available() || !verified(site.key())) continue;
+                var reservation = sql.transaction(() -> ledger.allocate(site, plan));
+                verified.remove(name);
+                queue.remove(plan);
+                return Optional.of(reservation);
+            }
+            return Optional.empty();
+        });
+    }
+
+    boolean original(Plan plan, Stamp stamp) throws SQLException {
+        return stamp.sequence() == 0 && ledger.assignment(plan).orElseThrow().key().equals(stamp.key());
+    }
+
+    FieldRun pending(Plan plan) throws SQLException {
+        return ledger.assignment(plan).filter(r -> r.phase() == PREPARING).orElse(null);
+    }
+
+    void dequeue(Plan plan) { queue.remove(plan); }
+
+    FieldRun prepared(Plan plan, Stamp stamp) throws SQLException {
+        if (stamp == null) throw reject(FIELD_UNVERIFIED);
+        var run = checked(stamp);
+        run.require(PREPARING);
+        if (!run.plan().equals(plan)) throw reject(STALE_FIELD);
+        return run;
+    }
+
+    public CompletionStage<Receipt> commit(Session leader, Plan plan, Stamp stamp) {
+        return store.commit(leader, plan, Objects.requireNonNull(stamp));
+    }
+
+    /** Reconnect by authenticated identity, never by a client-supplied dimension. */
+    public CompletionStage<Optional<Presence>> presence(Session session) {
+        return store.submit(() -> {
+            var receipt = admissions.current(store.player(session));
+            if (receipt.isEmpty()) return Optional.empty();
+            var r = receipt.get();
+            var run = ledger.lookup(r.raid());
+            var body = run.scene().body(r.participation());
+            Optional<Live> live = Optional.empty();
+            if (body.outcome() == Outcome.ALIVE) {
+                if (!verified(run.key())) throw reject(FIELD_UNVERIFIED);
+                live = Optional.of(new Live(run.scene().weather(), DEPOT.bind(run.key().dimension()).forPlayers()));
+            }
+            return Optional.of(new Presence(run.stamp(), body, run.scene().elapsedMs(), live));
+        });
+    }
+
+    void unsubscribe(UUID player) { subscriptions.remove(player); }
+
+    /** Each subscription is bound to one authenticated connection and one allocation, never a dimension alone. */
+    public CompletionStage<Listener> subscribe(Session session, Key source) {
+        return store.submit(() -> {
+            UUID player = store.player(session);
+            var run = ledger.latest(source.dimension());
+            if (!run.key().equals(source)) throw reject(STALE_FIELD);
+            if (!verified(source)) throw reject(FIELD_UNVERIFIED);
+            run.require(RUNNING);
+            run.plan().requireMember(player);
+            int index = run.plan().leader().player().equals(player) ? 0 : 1;
+            if (run.scene().bodies().get(index).outcome() != Outcome.ALIVE) throw reject(FORBIDDEN);
+            var listener = new Listener(session.id, UUID.randomUUID(), source);
+            subscriptions.put(player, listener);
+            return listener;
+        });
+    }
+
+    private List<Listener> recipients(FieldRun run) {
+        if (run.phase() != RUNNING || !verified(run.key())) return List.of();
+        var recipients = new ArrayList<Listener>();
+        for (int i = 0; i < 2; i++) {
+            var player = run.plan().members().get(i).player();
+            var session = store.connection(player);
+            var listener = subscriptions.get(player);
+            if (session != null && listener != null && session.id.equals(listener.connection())
+                    && listener.key().equals(run.key()) && run.scene().bodies().get(i).outcome() == Outcome.ALIVE) {
+                recipients.add(listener);
+            }
+        }
+        return List.copyOf(recipients);
+    }
+
+    public CompletionStage<List<Listener>> listeners(Key source) {
+        return store.submit(() -> {
+            var run = ledger.latest(source.dimension());
+            return run.key().equals(source) ? recipients(run) : List.of();
+        });
+    }
+
+    /** Re-check delayed deliveries after a reconnect, resubscription, newer sample or site reuse. */
+    public CompletionStage<Boolean> accepts(Stamp stamp, Listener original) {
+        return store.submit(() -> {
+            var run = ledger.latest(stamp.key().dimension());
+            return run.stamp().equals(stamp) && recipients(run).contains(original);
+        });
+    }
+
+    private CompletionStage<FieldRun> change(Stamp stamp, UnaryOperator<FieldRun> operation) {
+        return store.submit(() -> {
+            var next = sql.transaction(() -> {
+                var run = checked(stamp);
+                return FieldLedger.save(sql, run, operation.apply(run));
+            });
+            for (int i = 0; i < 2; i++) {
+                if (next.scene().bodies().get(i).outcome() != Outcome.ALIVE) {
+                    unsubscribe(next.plan().members().get(i).player());
+                }
+            }
+            return next;
+        });
+    }
+
+    /** Already collision-checked host input for this connection. The caller never chooses the body. */
+    public CompletionStage<FieldRun> move(Session session, Stamp stamp, Point point) {
+        return change(stamp, run -> {
+            run.require(RUNNING);
+            var player = store.player(session);
+            run.plan().requireMember(player);
+            int index = run.plan().leader().player().equals(player) ? 0 : 1;
+            return run.sample(run.scene().bodies().get(index).participation(), point, 0);
+        });
+    }
+
+    /** Physics and damage, including an offline body. Only the simulation submits these samples. */
+    public CompletionStage<FieldRun> sample(Stamp stamp, UUID participation, Point point, int damage) {
+        return change(stamp, run -> run.sample(participation, point, damage));
+    }
+
+    public CompletionStage<FieldRun> advance(Stamp stamp, long elapsedMs) {
+        return change(stamp, run -> run.advance(elapsedMs));
+    }
+
+    public CompletionStage<FieldRun> environment(Stamp stamp, Weather weather, boolean open, boolean broken, boolean take) {
+        return change(stamp, run -> run.change(weather, open, broken, take));
+    }
+
+    /** Acknowledge only this trial's terminal body summary. A1 inventory is still held for a later settlement. */
+    public CompletionStage<FieldRun> acknowledge(Stamp stamp, UUID participation) {
+        return change(stamp, run -> run.acknowledge(participation));
+    }
+
+    public CompletionStage<FieldRun> beginCleanup(Stamp stamp) {
+        return store.submit(() -> sql.transaction(() -> {
+            var run = ledger.current(stamp);
+            if (run.phase() != ISOLATED) {
+                run.require(SEALED);
+                if (!verified(run.key())) throw reject(FIELD_UNVERIFIED);
+            }
+            return FieldLedger.save(sql, run, run.cleaning());
+        }));
+    }
+
+    /** A failed reset stays fenced. Only the current attempt can attest that the site is empty. */
+    public CompletionStage<FieldRun> finishCleanup(Stamp stamp, boolean clean) {
+        return store.submit(() -> {
+            var finished = sql.transaction(() -> {
+                var run = ledger.current(stamp);
+                return FieldLedger.save(sql, run, run.cleaned(clean));
+            });
+            var key = stamp.key();
+            if (clean) verified.put(key.dimension(), key);
+            else verified.remove(key.dimension());
+            return finished;
+        });
+    }
+}

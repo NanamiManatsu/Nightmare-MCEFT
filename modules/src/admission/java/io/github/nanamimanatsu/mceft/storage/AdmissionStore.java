@@ -13,15 +13,17 @@ import java.util.function.Consumer;
 import static io.github.nanamimanatsu.mceft.storage.Admission.Reason.*;
 import static io.github.nanamimanatsu.mceft.storage.Admission.reject;
 
-/** Headless A1 service. Only the authenticated server host opens connections and assembles plans. */
+/** A1 service with optional A2 field allocation. Only the authenticated server host opens connections and assembles plans. */
 public final class AdmissionStore implements AutoCloseable {
     public static final class Session {
         private final UUID player;
+        final UUID id = UUID.randomUUID();
         private Session(UUID player) { this.player = player; }
     }
 
     private final AdmissionSql sql;
     private final AdmissionLedger ledger;
+    private final FieldStore fields;
     private final ThreadPoolExecutor writer;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Plan> confirmed = new HashMap<>();
@@ -36,10 +38,29 @@ public final class AdmissionStore implements AutoCloseable {
 
     AdmissionStore(Path file, ItemCatalog catalog, int capacity, boolean create, Consumer<AdmissionLedger.Cut> probe)
             throws SQLException, IOException {
+        this(file, catalog, capacity, create, probe, false);
+    }
+
+    public static AdmissionStore createFields(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, ignored -> {}, true);
+    }
+
+    public static AdmissionStore openFields(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, ignored -> {}, true);
+    }
+
+    public FieldStore fields() {
+        if (fields == null) throw new IllegalStateException("No field pool in this store");
+        return fields;
+    }
+
+    AdmissionStore(Path file, ItemCatalog catalog, int capacity, boolean create, Consumer<AdmissionLedger.Cut> probe,
+                   boolean withFields) throws SQLException, IOException {
         var backlog = new ArrayBlockingQueue<Runnable>(capacity);
-        sql = new AdmissionSql(file, create);
+        sql = new AdmissionSql(file, create, withFields);
         try {
             ledger = new AdmissionLedger(sql, Objects.requireNonNull(catalog), Objects.requireNonNull(probe));
+            fields = withFields ? new FieldStore(this, sql, ledger) : null;
             writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, backlog,
                     Thread.ofPlatform().name("mceft-admission").factory());
         } catch (SQLException | RuntimeException failure) {
@@ -49,7 +70,7 @@ public final class AdmissionStore implements AutoCloseable {
     }
 
     // The host handles completions asynchronously on its own thread. No caller-runs fallback.
-    private <T> CompletionStage<T> submit(AdmissionSql.Work<T> work) {
+    <T> CompletionStage<T> submit(AdmissionSql.Work<T> work) {
         var future = new CompletableFuture<T>();
         try {
             writer.execute(() -> {
@@ -79,25 +100,35 @@ public final class AdmissionStore implements AutoCloseable {
         return submit(() -> {
             ledger.requirePlayer(authenticatedPlayer);
             var next = new Session(authenticatedPlayer);
-            if (sessions.put(authenticatedPlayer, next) != null) withdraw(authenticatedPlayer);
+            if (sessions.containsKey(authenticatedPlayer)) withdraw(authenticatedPlayer);
+            sessions.put(authenticatedPlayer, next);
             return next;
         });
     }
 
-    private UUID player(Session session) {
+    Session connection(UUID player) { return sessions.get(player); }
+
+    UUID player(Session session) {
         if (session == null || sessions.get(session.player) != session) throw reject(STALE_CONNECTION);
         return session.player;
     }
 
-    private void withdraw(UUID player) {
+    private void withdraw(UUID player) throws SQLException {
+        if (fields != null) fields.unsubscribe(player);
+        var pending = confirmed.values().stream().filter(p -> p.includes(player)).findFirst();
+        if (pending.isPresent() && fields != null) {
+            var reservation = fields.pending(pending.get());
+            if (reservation != null) ledger.cancel(pending.get(), true, reservation);
+            fields.dequeue(pending.get());
+        }
         confirmed.values().removeIf(p -> p.includes(player));
     }
 
     public CompletionStage<Void> disconnect(Session session) {
         return submit(() -> {
             UUID player = player(session);
-            sessions.remove(player);
             withdraw(player);
+            sessions.remove(player);
             return null;
         });
     }
@@ -117,6 +148,7 @@ public final class AdmissionStore implements AutoCloseable {
             UUID player = player(session);
             plan.requireMember(player);
             checkRequest(plan);
+            if (fields != null && !plan.map().equals(FieldTemplate.DEPOT.map())) throw reject(WRONG_TEMPLATE);
             if (ledger.result(player, plan).isPresent()) throw reject(ALREADY_ACTIVE);
             ledger.requireAvailable(plan);
             for (var pending : confirmed.values()) {
@@ -135,29 +167,55 @@ public final class AdmissionStore implements AutoCloseable {
         return submit(() -> {
             plan.requireMember(player(session));
             checkRequest(plan);
-            ledger.cancel(plan, confirmed.containsValue(plan));
+            ledger.cancel(plan, confirmed.containsValue(plan), fields == null ? null : fields.pending(plan));
+            if (fields != null) fields.dequeue(plan);
             confirmed.values().removeIf(plan::equals);
             return null;
         });
     }
 
-    public CompletionStage<Receipt> commit(Session session, Plan plan) {
-        return submit(() -> {
-            UUID leader = player(session);
-            if (!plan.leader().player().equals(leader)) throw reject(FORBIDDEN);
-            checkRequest(plan);
-            var prior = ledger.result(leader, plan);
-            if (prior.isPresent()) return prior.get();
+    Optional<Receipt> requireTeam(Session session, Plan plan) throws SQLException {
+        UUID leader = player(session);
+        if (!plan.leader().player().equals(leader)) throw reject(FORBIDDEN);
+        checkRequest(plan);
+        var prior = ledger.result(leader, plan);
+        if (prior.isEmpty()) {
             for (var member : plan.members()) {
                 if (!plan.equals(confirmed.get(member.player()))) {
                     ledger.requireAvailable(plan);
                     throw reject(NOT_READY);
                 }
             }
+        }
+        return prior;
+    }
+
+    public CompletionStage<Receipt> commit(Session session, Plan plan) {
+        return commit(session, plan, null);
+    }
+
+    CompletionStage<Receipt> commit(Session session, Plan plan, FieldRun.Stamp stamp) {
+        return submit(() -> {
+            var prior = requireTeam(session, plan);
+            if (prior.isPresent()) {
+                if (stamp != null && !fields.original(plan, stamp)) throw reject(STALE_FIELD);
+                return prior.get();
+            }
+            var reservation = fields == null ? null : fields.prepared(plan, stamp);
             try {
-                return ledger.admit(plan);
-            } finally {
+                var result = ledger.admit(plan, reservation);
                 confirmed.values().removeIf(plan::equals);
+                return result;
+            } catch (SQLException | RuntimeException failure) {
+                // A failed attempt may also be a lost response after COMMIT. Never undo that admission.
+                try {
+                    if (fields != null && fields.pending(plan) != null) ledger.cancel(plan, true, reservation);
+                    confirmed.values().removeIf(plan::equals);
+                } catch (SQLException | RuntimeException secondary) {
+                    // Keep ownership of the reservation until a retry, explicit abort or recovery.
+                    failure.addSuppressed(secondary);
+                }
+                throw failure;
             }
         });
     }

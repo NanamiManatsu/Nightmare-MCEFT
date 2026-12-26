@@ -20,6 +20,10 @@ Set-Location modules
 
 在 `modules/` 下执行 `.\gradlew.bat admissionTest --rerun`。此任务用临时档案和本机 SQLite 验证两人共同建局、中断恢复与原回执，已接入 `check`。初次运行需下载 JDBC 驱动。代码在 [admission](src/admission/)，用例在 [admissionTest](src/admissionTest/)，均独立于运行模组。现有存档和客户端无须更换。详见[验证记录与故障复跑](../tests/raid-admission.md)。
 
+## M3 A2 同图双场地
+
+在 [A2 验收记录](../tests/raid-fields.md)查看复跑命令和实测边界。单台本机专用服依次执行 `prepare`、`recover`、`audit`，每阶段自动停服。独立目录为 `build/field-trials/case-<编号>/`。仅 [runFieldServer](field-probe.gradle) 加载两个维度、[服务器夹具](src/fieldProbe/)、[消息编解码检查](src/fieldWire/)和 SQLite 驱动。普通 `runServer`、客户端及发布 JAR 保留原入口和存档。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。
