@@ -28,33 +28,3 @@ CREATE TABLE scav_items (
     fate TEXT NOT NULL CHECK(fate IN ('CARRIED_OUT','ON_BODY','LOST')),
     PRIMARY KEY(actor,item)
 ) STRICT;
-
--- The source, forced sorting tray and inaccessible archive store actual items, not copies.
-CREATE TABLE handoffs (
-    actor TEXT PRIMARY KEY REFERENCES scav_results,
-    player TEXT NOT NULL REFERENCES profiles,
-    source TEXT NOT NULL UNIQUE REFERENCES roots,
-    tray TEXT NOT NULL UNIQUE REFERENCES roots,
-    archive TEXT NOT NULL UNIQUE REFERENCES roots,
-    revision INTEGER NOT NULL CHECK(revision >= 0),
-    complete INTEGER NOT NULL CHECK(complete IN (0,1))
-) STRICT;
-
-CREATE UNIQUE INDEX one_pending_handoff ON handoffs(player) WHERE complete=0;
-CREATE TABLE handoff_log (
-    request TEXT PRIMARY KEY,
-    actor TEXT NOT NULL REFERENCES handoffs,
-    revision INTEGER NOT NULL CHECK(revision > 0),
-    command TEXT NOT NULL,
-    result TEXT NOT NULL,
-    UNIQUE(actor,revision)
-) STRICT;
-
-CREATE TABLE scav_payment (
-    actor TEXT PRIMARY KEY REFERENCES handoffs,
-    amount INTEGER NOT NULL CHECK(amount > 0),
-    sent INTEGER NOT NULL CHECK(sent > 0),
-    expires INTEGER NOT NULL CHECK(expires > sent),
-    claimed INTEGER CHECK(claimed IS NULL OR (claimed >= sent AND claimed < expires))
-) STRICT;
-PRAGMA user_version = 5;

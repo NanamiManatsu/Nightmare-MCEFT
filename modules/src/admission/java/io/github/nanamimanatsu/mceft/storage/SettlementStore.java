@@ -85,6 +85,7 @@ public final class SettlementStore {
             var receipt = admissions.current(member.player()).orElseThrow(() -> new SQLException("Inactive body"));
             if (!body.participation().equals(receipt.participation())) throw new SQLException("Wrong active body");
             ledger.finish(receipt, member, body, next.completionMs(body), () -> probe(Cut.MOVED_ITEMS));
+            if (sql.insured()) admissions.insurance.finish(body.participation());
             if (!changed) probe(Cut.FIRST_RESULT);
             changed = true;
         }
@@ -94,6 +95,10 @@ public final class SettlementStore {
                 store.scavs().finish(next, scav);
                 changed = true;
             }
+        }
+        if (sql.insured() && before.phase() == FieldRun.Phase.RUNNING && next.phase() == FieldRun.Phase.SEALED) {
+            store.insurance().seal(next.key().raid());
+            changed = true;
         }
         if (changed || before.scene().taken() != next.scene().taken()) admissions.audit();
         return changed;

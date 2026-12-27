@@ -140,12 +140,16 @@ final class LootLedger {
             owners.put(entry.getKey(), entry.getValue());
             versions.put(entry.getKey(), 1L);
         }
-        var pickups = new HashMap<UUID, Long>();
+        var mutations = new HashSet<Map.Entry<UUID, Long>>();
         var closed = new HashSet<UUID>();
         if (sql.settles()) {
-            for (var pickup : sql.list("SELECT actor,carried_before FROM field_pickups WHERE raid=?",
-                    rs -> Map.entry(uuid(rs, "actor"), rs.getLong("carried_before")), raid)) {
-                pickups.put(pickup.getKey(), pickup.getValue());
+            mutations.addAll(sql.list("SELECT actor,carried_before FROM field_pickups WHERE raid=?",
+                    rs -> Map.entry(uuid(rs, "actor"), rs.getLong("carried_before")), raid));
+            if (sql.insured()) {
+                for (var event : sql.list("SELECT actor,carried_before FROM burials WHERE raid=?",
+                        rs -> Map.entry(uuid(rs, "actor"), rs.getLong("carried_before")), raid)) {
+                    if (!mutations.add(event)) throw new SQLException("Overlapping carry operations");
+                }
             }
             closed.addAll(sql.list("SELECT id FROM participants WHERE raid=? AND active=0", rs -> uuid(rs, "id"), raid));
         }
@@ -154,7 +158,7 @@ final class LootLedger {
         for (var move : moves) {
             var prev = last.put(move.item, move);
             var current = versions.get(move.actor);
-            if (current != null && pickups.remove(move.actor, current)) versions.put(move.actor, current + 1);
+            while (current != null && mutations.remove(Map.entry(move.actor, current))) versions.put(move.actor, ++current);
             if (sql.settles() && prev == null && sql.integer("""
                     SELECT count(*) FROM pmc_entry WHERE actor=? AND item=? AND revision=? AND direct=1
                     """, move.actor, move.item.value(), move.before) != 1) throw new SQLException("Unowned first drop");
@@ -168,12 +172,19 @@ final class LootLedger {
         }
         for (var actor : owners.keySet()) {
             long before = versions.get(actor);
-            if (pickups.remove(actor, before)) before++;
+            while (mutations.remove(Map.entry(actor, before))) before++;
             long expected = before + (closed.contains(actor) ? 1 : 0);
             if (inventory.version(owners.get(actor)) != expected) throw new SQLException("Invalid carried version");
         }
-        if (!pickups.isEmpty()) throw new SQLException("Invalid pickup sequence");
+        if (!mutations.isEmpty()) throw new SQLException("Invalid carry sequence");
         for (var move : last.values()) {
+            if (sql.insured() && sql.integer("""
+                    SELECT count(*) FROM field_archive a LEFT JOIN burials b ON b.event=a.burial
+                    WHERE a.raid=? AND a.item=? AND a.revision=? AND a.direct=1
+                    AND ((a.burial IS NULL AND ?='DROP') OR (?='TAKE' AND b.actor=?))
+                    """, raid, move.item.value(), move.before + 1, move.direction.name(), move.direction.name(), move.actor) == 1) {
+                continue; // Archived by a completed task or sealed before the return was paid.
+            }
             if (move.direction != DROP && closed.contains(move.actor)) {
                 boolean guest = sql.scav() && sql.integer("SELECT scav FROM participants WHERE id=?", move.actor) == 1;
                 String history = guest ? "scav_items" : "pmc_items";

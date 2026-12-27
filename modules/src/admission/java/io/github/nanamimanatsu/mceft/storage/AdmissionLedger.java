@@ -32,6 +32,7 @@ final class AdmissionLedger {
     final LootLedger loot;
     final SettlementLedger settlements;
     final ScavLedger scavs;
+    final InsuranceLedger insurance;
     private final Consumer<Cut> probe;
 
     AdmissionLedger(AdmissionSql sql, ItemCatalog catalog, Consumer<Cut> probe) throws SQLException {
@@ -40,6 +41,7 @@ final class AdmissionLedger {
         this.loot = sql.sharedLoot() ? new LootLedger(sql, inventory) : null;
         this.settlements = sql.settles() ? new SettlementLedger(sql, this) : null;
         this.scavs = sql.scav() ? new ScavLedger(sql, this) : null;
+        this.insurance = sql.insured() ? new InsuranceLedger(sql, this) : null;
         this.probe = probe;
         audit();
     }
@@ -149,6 +151,7 @@ final class AdmissionLedger {
             RootId ground = inventory.createRoot(0);
             sql.update("INSERT INTO admissions(request,plan,raid,ground) VALUES (?,?,?,?)",
                     plan.request(), JSON.toJson(plan), raid, ground.value());
+            if (insurance != null) insurance.open(raid, plan.map());
             for (var member : plan.members()) {
                 var carried = inventory.carry(inventory.profile(member.player()), member.equipmentVersion());
                 sql.update("INSERT INTO participants(id,raid,player,carried) VALUES (?,?,?,?)",
@@ -158,6 +161,7 @@ final class AdmissionLedger {
                     var stock = inventory.stock(carried, inventory.profile(member.player()).slots());
                     loot.initial(initial, stock);
                     if (settlements != null) settlements.enter(initial, stock);
+                    if (insurance != null) insurance.enter(member.player(), initial.participation());
                 }
                 if (member.equals(plan.leader())) probe.accept(Cut.FIRST_MEMBER);
             }
@@ -205,6 +209,7 @@ final class AdmissionLedger {
             if (settlements != null) settlements.auditEquipment(player);
             items += inventory.validate(inventory.profile(player), current(player), roots);
         }
+        if (insurance != null) items += insurance.audit(roots);
         if (items != sql.integer("SELECT count(*) FROM items")
                 || roots.size() != sql.integer("SELECT count(*) FROM roots")
                 || participants != sql.integer("SELECT count(*) FROM participants")) {

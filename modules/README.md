@@ -36,6 +36,10 @@ Set-Location modules
 
 [原局搜包和撤离移交](../tests/raid-scav.md)在 v5 试验库核对同账号第二身份、装备归属、移交和强制整理。
 
+## M3 C4 回保和领取
+
+[关局回保和任务埋藏](../tests/raid-insurance.md)使用独立 v6 库验证逐件投保、实际去向、到期和临时仓恢复。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。

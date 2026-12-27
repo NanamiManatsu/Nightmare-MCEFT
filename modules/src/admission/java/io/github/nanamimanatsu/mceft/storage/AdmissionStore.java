@@ -27,6 +27,7 @@ public final class AdmissionStore implements AutoCloseable {
     private final LootStore loot;
     private final SettlementStore results;
     private final ScavStore scavs;
+    private final InsuranceStore insurance;
     private final ThreadPoolExecutor writer;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Plan> confirmed = new HashMap<>();
@@ -86,6 +87,19 @@ public final class AdmissionStore implements AutoCloseable {
         return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 5, cut -> {});
     }
 
+    public static AdmissionStore createInsured(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 6, cut -> {});
+    }
+
+    public static AdmissionStore openInsured(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 6, cut -> {});
+    }
+
+    public InsuranceStore insurance() {
+        if (insurance == null) throw new IllegalStateException("No insurance service");
+        return insurance;
+    }
+
     public ScavStore scavs() {
         if (scavs == null) throw new IllegalStateException("No SCAV service");
         return scavs;
@@ -111,6 +125,7 @@ public final class AdmissionStore implements AutoCloseable {
             loot = sql.sharedLoot() ? new LootStore(this, sql, ledger, Objects.requireNonNull(moves)) : null;
             results = sql.settles() ? new SettlementStore(this, sql, ledger) : null;
             scavs = sql.scav() ? new ScavStore(this, sql, ledger) : null;
+            insurance = sql.insured() ? new InsuranceStore(this, sql, ledger) : null;
             writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, backlog,
                     Thread.ofPlatform().name("mceft-admission").factory());
         } catch (SQLException | RuntimeException failure) {

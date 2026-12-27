@@ -42,12 +42,20 @@ final class HandoffLedger {
         var source = inventory.createRoot(1);
         var tray = inventory.createRoot(0);
         var archive = inventory.createRoot(0);
-        sql.update("INSERT INTO handoffs VALUES(?,?,?,?,?,0,?)", actor, player, source.value(), tray.value(),
+        sql.update("INSERT INTO handoffs(actor,player,source,tray,archive,revision,complete) VALUES(?,?,?,?,?,0,?)",
+                actor, player, source.value(), tray.value(),
                 archive.value(), empty ? 1 : 0);
         return source;
     }
 
-    private Stock slots(RootId id) throws SQLException {
+    RootId createClaim(UUID request, UUID player) throws SQLException {
+        var source = inventory.createRoot(1);
+        sql.update("INSERT INTO handoffs(actor,player,source,tray,archive,revision,complete,mail) VALUES(?,?,?,?,?,0,0,?)",
+                request, player, source.value(), inventory.createRoot(0).value(), inventory.createRoot(0).value(), request);
+        return source;
+    }
+
+    Stock slots(RootId id) throws SQLException {
         var slots = sql.list("SELECT id FROM items WHERE root=?", r -> r.getString(1), id.value());
         return inventory.stock(id, new Layout(Map.of(), Set.copyOf(slots)));
     }

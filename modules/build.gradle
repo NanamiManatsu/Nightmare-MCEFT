@@ -112,8 +112,8 @@ def verifyModJar = tasks.register('verifyModJar') {
             if (zip.entries().any { entry ->
                 entry.name.startsWith('org/sqlite/') || entry.name.contains('mceft_fields') ||
                         entry.name.contains('/fieldprobe/') || entry.name.contains('/mceft/FieldWire') ||
-                        entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Loot|Settlement|Scav|Handoff|Field(Run|Template|Store|Ledger)).*\.class/ ||
-                        entry.name ==~ /mceft\/(admission|field|loot|pmc|scav)-v[0-9]+\.sql/
+                        entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Loot|Settlement|Scav|Handoff|Insurance|Field(Run|Template|Store|Ledger)).*\.class/ ||
+                        entry.name ==~ /mceft\/(admission|field|loot|pmc|scav|handoff(-log)?|insurance)-v[0-9]+\.sql/
             }) throw new GradleException('Development trial data must not be packaged in the mod')
             def metadata = zip.getEntry('META-INF/neoforge.mods.toml')
             if (!zip.getEntry('mceft/items.json')) {

@@ -185,6 +185,8 @@ final class SettlementLedger {
                 SELECT f.item FROM scav_items f JOIN participants p ON f.actor=p.id
                 WHERE p.raid=? AND f.fate<>'ON_BODY'
                 """, rs -> uuid(rs, "item"), raid));
+        if (sql.insured()) accounted.addAll(sql.list("SELECT item FROM field_archive WHERE raid=?",
+                rs -> uuid(rs, "item"), raid));
         var expected = new HashSet<>(arrived);
         if (arrived.size() != expected.size() || accounted.size() != expected.size()
                 || !expected.equals(new HashSet<>(accounted))) throw new SQLException("Raid item census mismatch");
