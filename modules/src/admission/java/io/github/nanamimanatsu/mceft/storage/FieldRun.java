@@ -179,6 +179,17 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene, Mainten
     }
 
     FieldRun advance(long elapsedMs, Map<UUID, Integer> impacts, Set<UUID> abandoning) {
+        return advance(elapsedMs, impacts, abandoning, Map.of());
+    }
+
+    FieldRun drive(Map<UUID, Point> positions) {
+        require(RUNNING);
+        for (var actor : positions.keySet()) if (scene.body(actor).outcome != ALIVE) throw reject(FORBIDDEN);
+        return advance(Math.min(deadlineMs(), scene.elapsedMs + 50), Map.of(), Set.of(), positions);
+    }
+
+    private FieldRun advance(long elapsedMs, Map<UUID, Integer> impacts, Set<UUID> abandoning,
+                             Map<UUID, Point> positions) {
         require(RUNNING);
         if (elapsedMs < scene.elapsedMs) throw reject(STALE_FIELD);
         if (elapsedMs > deadlineMs() && (!impacts.isEmpty() || !abandoning.isEmpty())) throw reject(STALE_FIELD);
@@ -188,7 +199,7 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene, Mainten
         for (var actor : abandoning) if (scene.body(actor).outcome != ALIVE) throw reject(FORBIDDEN);
         long now = Math.min(elapsedMs, deadlineMs());
         var fallback = now < deadlineMs() ? ALIVE : maintenance() ? MAINTENANCE_EXIT : MISSING;
-        var bodies = scene.bodies.stream().map(b -> b.sample(exit(), now, b.position,
+        var bodies = scene.bodies.stream().map(b -> b.sample(exit(), now, positions.getOrDefault(b.participation, b.position),
                 impacts.getOrDefault(b.participation, 0), abandoning.contains(b.participation), fallback)).toList();
         return next(now == deadlineMs() ? SEALED : RUNNING,
                 new Scene(scene.startUnixSeconds, now, scene.weather, scene.open, scene.broken, scene.taken,

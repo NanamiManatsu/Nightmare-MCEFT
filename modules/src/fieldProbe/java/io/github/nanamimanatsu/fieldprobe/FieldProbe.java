@@ -33,12 +33,14 @@ public final class FieldProbe {
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
+    private final boolean motion = "motion".equals(step);
     private boolean passed;
     private int ticks;
 
     public FieldProbe(IEventBus bus) {
         bus.addListener(tickets::register);
-        if (boundary) PlayerBoundary.install(NeoForge.EVENT_BUS);
+        if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
+        if (motion) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
         NeoForge.EVENT_BUS.addListener(this::open);
         NeoForge.EVENT_BUS.addListener(this::start);
@@ -62,7 +64,10 @@ public final class FieldProbe {
         try {
             var file = dir.resolve("fields.sqlite");
             var catalog = ItemCatalog.load(dir.resolve("templates"));
-            if (boundary) {
+            if (motion) {
+                store = AdmissionStore.createScheduled(file, catalog, 32);
+                new CampaignTeams(store).seed(dir, catalog);
+            } else if (boundary) {
                 store = step.equals("isolate") ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
                 if (step.equals("isolate")) new CampaignTeams(store).seed(dir, catalog, 20);
@@ -83,7 +88,7 @@ public final class FieldProbe {
 
     private TrialGround ground(MinecraftServer server, String site) {
         var key = server.levelKeys().stream().filter(k -> k.location().toString().equals(site)).findFirst().orElseThrow();
-        return new TrialGround(server.getLevel(key), store.fields(), tickets);
+        return new TrialGround(server.getLevel(key), store.fields(), tickets, motion);
     }
 
     private void start(ServerStartedEvent event) {
@@ -91,7 +96,8 @@ public final class FieldProbe {
         WaitingArea.build(server.overworld());
         var west = ground(server, WEST);
         var east = ground(server, EAST);
-        trial = boundary ? new BoundaryScenario(server, store, west, east)::test
+        trial = motion ? new MotionScenario(server, store, west, east)::test
+                : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
                 : new FieldScenario(server, store, tickets, west, east)::test;
     }
@@ -117,7 +123,7 @@ public final class FieldProbe {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);

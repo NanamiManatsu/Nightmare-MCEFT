@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.motion.MotionDriver;
 import io.github.nanamimanatsu.mceft.motion.ControlRouter;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 
@@ -42,7 +43,7 @@ final class DepotTrace {
         record(s.time(), "input", s.id() + " " + s.name() + " " + s.phase() + " held_ms=" + s.elapsed());
     }
 
-    void server(DepotSession.Frame frame) {
+    void server(MotionDriver.Frame frame) {
         MotionInput input = frame.input();
         var body = frame.body();
         record(now(), "tick", frame.tick() + " " + input.actions() + " blocked=" + input.blocked()

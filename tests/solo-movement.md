@@ -38,7 +38,7 @@
 | 走、停、反向 | [移动惯性](../docs/research/10-inertia-posture.md)区分松键、反向与直角换向。[原型](../modules/src/motion/java/io/github/nanamimanatsu/mceft/motion/MotionBody.java)按 50 毫秒整刻处理反向等待，36.5 kg、力量 0 级时 63.125 毫秒向上取为 100 毫秒 | 同负重分别松 W、W 换 S、W 换 D、保持 W 转鼠标。比较速度过零、刹停距离和身体转角，区分换向和转头 |
 | 普通转头与中键自由观察 | [自由观察](../docs/research/12-freelook-camera.md)已有角度和回正依据。[试验场](../modules/src/depot/java/io/github/nanamimanatsu/depot/DepotServer.java)用同一水平角转动身体并计算前进方向，没有独立观察量 | 保持 W，普通转头和按住中键侧看各做一次，记录视线、身体、持物和实际轨迹。中键停鼠保持、松键回正，走向不变。普通转向时应否限制角速度或调整持物跟随，需另取证 |
 | 跳跃、翻越、攀爬与落地 | [空格共键](../docs/research/10-inertia-posture.md#4空格键与跨越)已有触发条件。[输入队列](../modules/src/motion/java/io/github/nanamimanatsu/mceft/motion/MotionMailbox.java)只传动作顺序和当前输入，没有空格按住时长。走上半格台阶只验证地形碰撞 | 在 0.59、0.60、0.61 秒松开，覆盖松键与跨越确认同刻、落点被占、低体力和空中开包。确定谁确认落点，何时扣体力、恢复控制以及发出一次落地声 |
-| X 卧倒、爬行与受阻起身 | 已定先尝试原高度、再试最低蹲姿、最后保持卧倒。[碰撞体](../modules/src/depot/java/io/github/nanamimanatsu/depot/Avatar.java)只支持站蹲高度 | 验证窄道能否进入、贴墙转身是否受阻、起身空间仅够蹲下和完全不足。退出失败时眼高、碰撞、其他人看到的动作须一致 |
+| X 卧倒、爬行与受阻起身 | 已定先尝试原高度、再试最低蹲姿、最后保持卧倒。[碰撞体](../modules/src/motion/java/io/github/nanamimanatsu/mceft/motion/Avatar.java)只支持站蹲高度 | 验证窄道能否进入、贴墙转身是否受阻、起身空间仅够蹲下和完全不足。退出失败时眼高、碰撞、其他人看到的动作须一致 |
 | 冲刺转滑步、侧步与侧倾 | 冲刺中向下调姿会停冲并降至最低，未模拟滑行。左 Alt 加 A 或 D 可细调侧倾，左 Alt 加 Q 或 E 仅预留 | 区分准备起跑与已经冲刺。确认滑行终点、撞墙和被打断时的处理。侧步需单测身体位移、回位与遮挡，不能只看镜头 |
 | 共键、受伤和持物 | 样本有左 Alt 单键屏息及与方向键共用的操作。当前只接入部分组合，普通持物轮未接入 Armory | 分别先按修饰键、先按方向键、先松修饰键。核对是否误走、误屏息。开包、受伤、失焦和断线时分别列出要取消、保留或继续结算的动作 |
 

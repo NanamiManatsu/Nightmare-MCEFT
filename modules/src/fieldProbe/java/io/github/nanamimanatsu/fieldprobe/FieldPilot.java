@@ -1,0 +1,96 @@
+package io.github.nanamimanatsu.fieldprobe;
+
+
+import io.github.nanamimanatsu.mceft.FieldFootsteps;
+import io.github.nanamimanatsu.mceft.motion.*;
+import io.github.nanamimanatsu.mceft.storage.*;
+import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
+import io.github.nanamimanatsu.mceft.storage.FieldStore.Listener;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.entity.EntityEvent;
+
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+import static io.github.nanamimanatsu.fieldprobe.FieldProbe.*;
+
+/** Server thread only. A body belongs to a live player object, not just to an account UUID. */
+public final class FieldPilot {
+    private static final Map<ServerPlayer, FieldPilot> pilots = new IdentityHashMap<>();
+    private final AdmissionStore store;
+    private final ServerPlayer player;
+    private final MotionDriver driver;
+    private MotionMailbox inputs;
+    private long last;
+    private Listener listener;
+    final Session session;
+    final FieldFootsteps.Feet feet;
+    MotionDriver.Frame frame;
+
+    FieldPilot(AdmissionStore store, ServerPlayer player, Session session, FieldRun run) {
+        check(PlayerBoundary.inside(player) && !pilots.containsKey(player), "invalid pilot");
+        this.store = store;
+        this.player = player;
+        this.session = session;
+        player.setYRot(-90);
+        player.setXRot(0);
+        player.setDeltaMovement(Vec3.ZERO);
+        subscribe(run);
+        driver = new MotionDriver(player, carry(), 60);
+        feet = new FieldFootsteps.Feet(player);
+        pilots.put(player, this);
+    }
+
+    Listener listener() { return listener; }
+
+    Listener subscribe(FieldRun run) {
+        var presence = await(store.fields().presence(session)).orElseThrow();
+        check(presence.controls() && presence.stamp().equals(run.stamp())
+                && PlayerBoundary.controller(run.key(), presence.self().participation()) == player, "pilot changed");
+        listener = await(store.fields().subscribe(session, run.key()));
+        inputs = new MotionMailbox(player.getYRot());
+        last = 0;
+        return listener;
+    }
+
+    static void resize(EntityEvent.Size event) {
+        var pilot = pilots.get(event.getEntity());
+        if (pilot != null) pilot.driver.resize(event);
+    }
+
+    public static boolean drives(Player player) { return pilots.containsKey(player); }
+
+    static void detach(ServerPlayer player) {
+        var pilot = pilots.remove(player);
+        if (pilot != null) pilot.driver.release();
+    }
+
+    boolean offer(Listener source, long sequence, MotionInput input, float yaw, float pitch) {
+        if (pilots.get(player) != this || !listener.equals(source) || sequence <= last) return false;
+        inputs.offer(input, yaw, pitch);
+        last = sequence;
+        return true;
+    }
+
+    private Carry carry() {
+        var stock = ((Admission.InRaid) await(store.view(session))).carried();
+        int grams = 0;
+        for (var entry : stock.entries()) {
+            var item = entry.item();
+            grams = Math.addExact(grams, Math.multiplyExact(item.template().weightGrams(), item.quantity()));
+        }
+        return new Carry(grams, 0, 10);
+    }
+
+    FieldRun.Point measure(FieldRun run) {
+        check(pilots.get(player) == this && listener.key().equals(run.key())
+                && PlayerBoundary.controller(run.key(), listener.actor()) == player
+                && await(store.fields().accepts(run.stamp(), listener)), "stale pilot");
+        frame = driver.advance(inputs.take(), carry());
+        feet.update(frame);
+        var pos = frame.feet();
+        return new FieldRun.Point(pos.x, pos.y, pos.z);
+    }
+}

@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.motion.MotionDriver;
 import io.github.nanamimanatsu.mceft.motion.Lateral;
 import net.minecraft.client.Minecraft;
 
@@ -38,7 +39,7 @@ final class DepotSideCheck {
         key(code, GLFW_RELEASE);
     }
 
-    boolean step(Minecraft mc, DepotSession.Frame frame) {
+    boolean step(Minecraft mc, MotionDriver.Frame frame) {
         int age = frame.tick() - since;
         var side = frame.lateral();
         var body = frame.body();

@@ -48,6 +48,8 @@ Set-Location modules
 
 [主项目人物隔离](../tests/raid-player-boundary.md)使用独立的 `isolate`、`swapRoles`、`home` 三阶段，通过服务器原版存盘和 MCEFT 试验账本分别验证交接。
 
+[双人动作与交接](../tests/raid-field-motion.md)用独立的 `motion` 阶段复跑同场动作、碰撞、搜索、听者隔离和实际撤离计时。
+
 ## M3 B 单人动作路线
 
 在 `modules/` 下执行 `.\gradlew.bat motionTest --rerun` 只跑规则测试。执行 `.\gradlew.bat runMotionClient` 进入单人路线，加 `-PmotionCheck=true` 使用[本机个人方案](../tests/motion-input.md)自动跑十二轮，含[中键观察和卧姿通道](../tests/look-prone.md)、[越障路线](../tests/traversal.md)与[侧向和滑步](../tests/lateral.md)。每次只开一个客户端，使用新的开发世界。详见[按键、回放与结果](../tests/solo-movement.md)。

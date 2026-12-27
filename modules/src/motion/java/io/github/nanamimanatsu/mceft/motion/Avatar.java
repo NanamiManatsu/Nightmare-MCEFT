@@ -1,7 +1,5 @@
-package io.github.nanamimanatsu.depot;
+package io.github.nanamimanatsu.mceft.motion;
 
-import io.github.nanamimanatsu.mceft.motion.Prone;
-import io.github.nanamimanatsu.mceft.motion.Lateral;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -12,21 +10,21 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.EntityEvent;
 
 /** One instance per side. No player or world reference is used by the other side. */
-final class Avatar {
+public final class Avatar {
     private final Player player;
     private double height = 1;
     private boolean prone;
     private static final EntityDimensions LOW = EntityDimensions.scalable(.6f, (float) Prone.HEIGHT)
             .withEyeHeight((float) (Prone.HEIGHT - .18));
 
-    Avatar(Player player) { this.player = player; }
+    public Avatar(Player player) { this.player = player; }
 
     static EntityDimensions dimensions(double height) {
         float h = (float) (1.35 + .45 * height);
         return EntityDimensions.scalable(.6f, h).withEyeHeight(h - .18f);
     }
 
-    void resize(EntityEvent.Size event) {
+    public void resize(EntityEvent.Size event) {
         if (event.getEntity() == player) event.setNewSize(prone ? LOW : dimensions(height));
     }
 
@@ -81,7 +79,7 @@ final class Avatar {
                 Prone.fits(this::clear, 0, 0, yaw));
     }
 
-    float turn(float from, float to) {
+    public float turn(float from, float to) {
         return (float) Prone.turn(this::clear, from, to);
     }
 
@@ -90,7 +88,7 @@ final class Avatar {
         return new Vec3(step.x * fraction, step.y, step.z * fraction);
     }
 
-    void apply(double next, boolean sprint, boolean lying) {
+    public void apply(double next, boolean sprint, boolean lying) {
         var pose = lying ? Pose.SWIMMING : next < .6 ? Pose.CROUCHING : Pose.STANDING;
         boolean changed = height != next || prone != lying;
         prone = lying;
@@ -101,7 +99,7 @@ final class Avatar {
         if (player.isSprinting() != sprint) player.setSprinting(sprint);
     }
 
-    void release() {
+    public void release() {
         prone = false;
         height = 1;
         player.setForcedPose(null);
@@ -110,13 +108,13 @@ final class Avatar {
         player.refreshDimensions();
     }
 
-    static Vec3 shift(float yaw, double lean) {
+    public static Vec3 shift(float yaw, double lean) {
         double angle = Math.toRadians(yaw);
         return new Vec3(-Math.cos(angle) * .32 * lean, 0, -Math.sin(angle) * .32 * lean);
     }
 
     /** Sweep the whole near-eye volume, including the path to the requested camera position. */
-    static double limit(Player player, Vec3 eye, float yaw, double lean) {
+    public static double limit(Player player, Vec3 eye, float yaw, double lean) {
         if (lean == 0) return 0;
         var near = new AABB(eye, eye).inflate(.12);
         for (int i = 8; i >= 1; i--) {

@@ -5,6 +5,7 @@ import io.github.nanamimanatsu.mceft.storage.FieldRun;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
 import io.github.nanamimanatsu.mceft.storage.FieldStore;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -18,6 +19,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -40,7 +43,10 @@ final class TrialGround {
     final String site;
     final BlockPos door, window, crate, guard;
 
-    TrialGround(ServerLevel level, FieldStore fields, FieldTickets tickets) {
+    private final boolean route;
+
+    TrialGround(ServerLevel level, FieldStore fields, FieldTickets tickets, boolean route) {
+        this.route = route;
         this.level = level;
         this.fields = fields;
         this.tickets = tickets;
@@ -72,9 +78,18 @@ final class TrialGround {
     }
 
     private BlockState expected(BlockPos p, Scene scene) {
+        if (route) {
+            if (p.getY() < AREA.y0() && p.getX() >= 3 && p.getX() <= 10) return Blocks.OAK_PLANKS.defaultBlockState();
+            if (p.getZ() == door.getZ()) {
+                if (p.getX() >= 7 && p.getX() <= 8 && p.getY() == 65)
+                    return Blocks.SMOOTH_STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+                if (p.getX() == 10 && p.getY() == 64) return Blocks.OAK_SLAB.defaultBlockState();
+            }
+        }
         if (p.getY() < AREA.y0()) return Blocks.STONE.defaultBlockState();
         if (p.equals(door) || p.equals(door.above())) {
-            return Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.OPEN, scene != null && scene.open())
+            return Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, route ? Direction.EAST : Direction.NORTH)
+                    .setValue(DoorBlock.OPEN, scene != null && scene.open())
                     .setValue(DoorBlock.HALF, p.equals(door) ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER);
         }
         if (p.equals(window)) return (scene != null && scene.broken() ? Blocks.AIR : Blocks.GLASS).defaultBlockState();

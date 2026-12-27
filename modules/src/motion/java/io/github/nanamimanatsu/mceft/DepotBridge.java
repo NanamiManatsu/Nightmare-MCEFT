@@ -5,7 +5,6 @@ import io.github.nanamimanatsu.mceft.storage.StashService.Entry;
 import io.github.nanamimanatsu.mceft.storage.StashService.View;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.server.level.ServerPlayer;
 
 import java.util.UUID;
 
@@ -24,10 +23,6 @@ public final class DepotBridge {
         return new Visit(state.subscription(), state.progress().phase(), state.elapsedMs(), state.progress().remainingMs(),
                 map.openness().getOrDefault("front", -1), last == null ? null : new Contact(last.sequence(),
                 last.elapsedMs(), last.surface().key(), last.gait().name()));
-    }
-
-    public static boolean stepSupport(ServerPlayer player) {
-        return StepSurface.grounded(player);
     }
 
     public static UUID subscription() { return Mceft.MAP.subscription(); }

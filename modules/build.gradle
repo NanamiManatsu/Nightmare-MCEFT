@@ -68,8 +68,8 @@ runs {
     server { arguments.add('--nogui') }
 }
 
-apply from: 'field-probe.gradle'
 apply from: 'motion-trial.gradle'
+apply from: 'field-probe.gradle'
 
 // Keep the development server local without replacing an existing configuration.
 tasks.matching { it.name == 'runServer' }.configureEach {
@@ -114,7 +114,9 @@ def verifyModJar = tasks.register('verifyModJar') {
                 entry.name.startsWith('org/sqlite/') || entry.name.contains('mceft_fields') ||
                         entry.name.contains('mceft_depot') || entry.name.contains('/nanamimanatsu/depot/') ||
                         entry.name.contains('/mceft/motion/') || entry.name.contains('/mceft/DepotBridge') ||
+                        entry.name.contains('/mceft/MotionGround') ||
                         entry.name.contains('/fieldprobe/') || entry.name.contains('/mceft/FieldWire') ||
+                        entry.name.contains('/mceft/FieldFootsteps') ||
                         entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Loot|Settlement|Scav|Handoff|Insurance|Maintenance|CampaignClock|TrialAccounts|Field(Run|Template|Store|Ledger)).*\.class/ ||
                         entry.name ==~ /mceft\/(admission|field|loot|pmc|scav|handoff(-log)?|insurance|maintenance)-v[0-9]+\.sql/
             }) throw new GradleException('Development trial data must not be packaged in the mod')

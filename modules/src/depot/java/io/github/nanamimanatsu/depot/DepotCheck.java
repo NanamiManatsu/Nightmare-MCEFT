@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.motion.MotionDriver;
 import io.github.nanamimanatsu.mceft.DepotBridge;
 import io.github.nanamimanatsu.mceft.DepotBridge.Visit;
 import io.github.nanamimanatsu.mceft.environment.MapCourse.Phase;
@@ -106,7 +107,7 @@ final class DepotCheck {
         if (!ok) throw new IllegalStateException(run.route + " " + stage + " " + what + " · " + run.frame);
     }
 
-    private void record(Minecraft mc, Visit visit, DepotSession.Frame frame) {
+    private void record(Minecraft mc, Visit visit, MotionDriver.Frame frame) {
         var state = frame.body();
         denied |= state.obstructed();
         stepUp |= frame.feet().y >= Y + .49;
@@ -409,7 +410,7 @@ final class DepotCheck {
         }
     }
 
-    private boolean exerciseBag(Minecraft mc, DepotSession.Frame frame) {
+    private boolean exerciseBag(Minecraft mc, MotionDriver.Frame frame) {
         if (DepotBridge.waiting() || frame.tick() - lastClick < 4) return false;
         var view = DepotBridge.view();
         var bag = Loadout.item(view, "mceft:canvas_pack");

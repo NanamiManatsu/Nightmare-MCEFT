@@ -218,6 +218,21 @@ public final class FieldStore {
     }
 
     /** Already collision-checked host input for this connection. The caller never chooses the body. */
+    /** One server physics tick. Only the trusted world adapter supplies positions. */
+    public CompletionStage<FieldRun> drive(Stamp stamp, Map<Session, Point> measured) {
+        var samples = Map.copyOf(measured);
+        return change(stamp, run -> {
+            var positions = new HashMap<UUID, Point>();
+            for (var sample : samples.entrySet()) {
+                var player = store.player(sample.getKey());
+                var actor = admissions.current(player).orElseThrow(() -> reject(FORBIDDEN));
+                if (!actor.raid().equals(run.key().raid()) || positions.put(actor.participation(), sample.getValue()) != null)
+                    throw reject(FORBIDDEN);
+            }
+            return run.drive(positions);
+        });
+    }
+
     public CompletionStage<FieldRun> move(Session session, Stamp stamp, Point point) {
         return change(stamp, run -> {
             run.require(RUNNING);

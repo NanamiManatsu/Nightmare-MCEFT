@@ -5,6 +5,7 @@ import io.github.nanamimanatsu.mceft.storage.Admission.Receipt;
 import io.github.nanamimanatsu.mceft.storage.AdmissionLedger.Cut;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -44,7 +45,10 @@ class AdmissionCrashTest extends AdmissionFixture {
                 .redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
             assertTrue(child.waitFor(25, TimeUnit.SECONDS), "Crash probe timed out");
-            assertEquals(CRASH, child.exitValue(), Files.readString(log));
+            // A halted JVM can leave a truncated character or native launcher output.
+            // Never let decoding the optional diagnostics hide the actual exit status.
+            int exit = child.exitValue();
+            assertEquals(CRASH, exit, exit == CRASH ? "" : new String(Files.readAllBytes(log), StandardCharsets.UTF_8));
         } finally {
             if (child.isAlive()) child.destroyForcibly().waitFor();
         }

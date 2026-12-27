@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.motion.MotionDriver;
 import io.github.nanamimanatsu.mceft.motion.HeadLook;
 import net.minecraft.client.Minecraft;
 
@@ -38,7 +39,7 @@ final class DepotPostureCheck {
         DepotControls.turn(mc.player, yaw / scale, pitch / scale);
     }
 
-    boolean step(Minecraft mc, DepotSession.Frame frame) {
+    boolean step(Minecraft mc, MotionDriver.Frame frame) {
         double x = frame.feet().x;
         var body = frame.body();
         int age = frame.tick() - since;

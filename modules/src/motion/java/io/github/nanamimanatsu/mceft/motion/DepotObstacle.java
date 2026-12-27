@@ -1,6 +1,5 @@
-package io.github.nanamimanatsu.depot;
+package io.github.nanamimanatsu.mceft.motion;
 
-import io.github.nanamimanatsu.mceft.motion.Crossing;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;

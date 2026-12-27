@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.motion.MotionDriver;
 import io.github.nanamimanatsu.mceft.motion.Traversal;
 import net.minecraft.client.Minecraft;
 
@@ -27,7 +28,7 @@ final class DepotAirCheck {
         if (!success) throw new IllegalStateException(stage + " " + what);
     }
 
-    boolean step(Minecraft mc, DepotSession.Frame frame) {
+    boolean step(Minecraft mc, MotionDriver.Frame frame) {
         var s = frame.traversal();
         double x = frame.feet().x, y = frame.feet().y - Y;
         check(frame.tick() - since < 90, "stalled at " + frame.feet() + " " + s);

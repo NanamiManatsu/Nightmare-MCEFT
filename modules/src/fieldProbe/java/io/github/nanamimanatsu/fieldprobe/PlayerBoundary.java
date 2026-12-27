@@ -142,6 +142,7 @@ public final class PlayerBoundary {
     private void returnHome() {
         movingTo = Level.OVERWORLD;
         try {
+            FieldPilot.detach(player);
             host.restore(player);
         } finally {
             movingTo = null;
@@ -154,6 +155,7 @@ public final class PlayerBoundary {
     public static void removed(ServerPlayer player) {
         var entry = owner(player);
         if (entry == null) return;
+        FieldPilot.detach(player);
         active.remove(player.getUUID(), entry);
         try {
             await(entry.store.disconnect(entry.session));

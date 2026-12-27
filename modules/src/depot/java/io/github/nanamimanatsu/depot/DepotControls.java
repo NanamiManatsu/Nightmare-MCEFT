@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.motion.Avatar;
 import io.github.nanamimanatsu.mceft.DepotBridge;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
 import io.github.nanamimanatsu.mceft.motion.ControlFiles;

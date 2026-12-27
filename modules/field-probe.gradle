@@ -1,4 +1,7 @@
 // Development only. No field dimensions, player hooks or JDBC driver in normal runs or JARs.
+sourceSets.fieldWire.compileClasspath += sourceSets.motion.output
+sourceSets.fieldProbe.compileClasspath += sourceSets.motion.output
+
 def label = providers.gradleProperty('fieldCase').orElse('local').get()
 if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/)) throw new GradleException('Invalid fieldCase')
 def work = layout.buildDirectory.dir("field-trials/case-${label}").get().asFile
@@ -9,6 +12,7 @@ runs {
         arguments.add('--nogui')
         modSources.add('mceft', sourceSets.main)
         modSources.add('mceft', sourceSets.admission)
+        modSources.add('mceft', sourceSets.motion)
         modSources.add('mceft', sourceSets.fieldWire)
         modSources.add('mceft_fields', sourceSets.fieldProbe)
         dependencies { runtime 'org.xerial:sqlite-jdbc:3.55.0.0' }
@@ -20,7 +24,7 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def previous = [prepare: null, recover: 'prepare', audit: 'recover',
                     exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
-                    isolate: null, swapRoles: 'isolate', home: 'swapRoles']
+                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null]
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
