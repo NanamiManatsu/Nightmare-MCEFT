@@ -21,7 +21,7 @@ public final class FieldStore {
         public boolean controls() { return live.isPresent(); }
     }
 
-    public record Listener(UUID connection, UUID subscription, Key key) {}
+    public record Listener(UUID connection, UUID subscription, Key key, UUID actor) {}
 
     private final Map<UUID, Listener> subscriptions = new HashMap<>();
     private final AdmissionStore store;
@@ -56,6 +56,15 @@ public final class FieldStore {
             }
             return null;
         });
+    }
+
+    Optional<FieldRun> matchScav(Scav.Window window) throws SQLException {
+        for (String site : SITES) {
+            var run = ledger.latest(site);
+            if (run.phase() == RUNNING && verified(run.key()) && run.scene().bodies().size() == 2
+                    && window.allows(run.scene().elapsedMs(), DEPOT.durationMs())) return Optional.of(run);
+        }
+        return Optional.empty();
     }
 
     private boolean verified(Key key) { return key.equals(verified.get(key.dimension())); }
@@ -144,10 +153,9 @@ public final class FieldStore {
             if (!run.key().equals(source)) throw reject(STALE_FIELD);
             if (!verified(source)) throw reject(FIELD_UNVERIFIED);
             run.require(RUNNING);
-            run.plan().requireMember(player);
-            int index = run.plan().leader().player().equals(player) ? 0 : 1;
-            if (run.scene().bodies().get(index).outcome() != Outcome.ALIVE) throw reject(FORBIDDEN);
-            var listener = new Listener(session.id, UUID.randomUUID(), source);
+            var receipt = admissions.current(player).orElseThrow(() -> reject(FORBIDDEN));
+            if (run.scene().body(receipt.participation()).outcome() != Outcome.ALIVE) throw reject(FORBIDDEN);
+            var listener = new Listener(session.id, UUID.randomUUID(), source, receipt.participation());
             subscriptions.put(player, listener);
             return listener;
         });
@@ -156,13 +164,13 @@ public final class FieldStore {
     private List<Listener> recipients(FieldRun run) {
         if (run.phase() != RUNNING || !verified(run.key())) return List.of();
         var recipients = new ArrayList<Listener>();
-        for (int i = 0; i < 2; i++) {
-            var player = run.plan().members().get(i).player();
-            var session = store.connection(player);
-            var listener = subscriptions.get(player);
-            if (session != null && listener != null && session.id.equals(listener.connection())
-                    && listener.key().equals(run.key()) && run.scene().bodies().get(i).outcome() == Outcome.ALIVE) {
-                recipients.add(listener);
+        for (var body : run.scene().bodies()) {
+            if (body.outcome() != Outcome.ALIVE) continue;
+            for (var entry : subscriptions.entrySet()) {
+                var listener = entry.getValue();
+                var session = store.connection(entry.getKey());
+                if (session != null && session.id.equals(listener.connection()) && listener.key().equals(run.key())
+                        && body.participation().equals(listener.actor())) recipients.add(listener);
             }
         }
         return List.copyOf(recipients);
@@ -200,13 +208,9 @@ public final class FieldStore {
             });
             update.committed().run();
             var next = update.run();
-            for (int i = 0; i < 2; i++) {
-                if (next.scene().bodies().get(i).outcome() != Outcome.ALIVE) {
-                    // A survivor can already be listening in a later raid while this one winds down.
-                    subscriptions.computeIfPresent(next.plan().members().get(i).player(),
-                            (player, listener) -> listener.key().equals(next.key()) ? null : listener);
-                }
-            }
+            // Only remove the ended actor's listener. A different actor may be active in the same raid.
+            subscriptions.values().removeIf(l -> l.key().equals(next.key())
+                    && next.scene().body(l.actor()).outcome() != Outcome.ALIVE);
             if (update.settled()) store.results().probe(SettlementStore.Cut.AFTER_COMMIT);
             return next;
         });
@@ -217,9 +221,8 @@ public final class FieldStore {
         return change(stamp, run -> {
             run.require(RUNNING);
             var player = store.player(session);
-            run.plan().requireMember(player);
-            int index = run.plan().leader().player().equals(player) ? 0 : 1;
-            return run.sample(run.scene().bodies().get(index).participation(), point, 0);
+            var receipt = admissions.current(player).orElseThrow(() -> reject(FORBIDDEN));
+            return run.sample(receipt.participation(), point, 0);
         });
     }
 

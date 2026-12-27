@@ -93,11 +93,19 @@ public final class LootStore {
         return entry;
     }
 
-    public CompletionStage<Result> move(Session session, Move m) {
+    private void requireActor(Access access, UUID actor) {
+        // On a same-raid role change both the connection and the field key can legitimately be identical.
+        if ((actor != null || sql.scav()) && !access.actor().equals(actor)) throw reject(FORBIDDEN);
+    }
+
+    public CompletionStage<Result> move(Session session, Move m) { return move(session, null, m); }
+
+    public CompletionStage<Result> move(Session session, UUID actor, Move m) {
         return store.submit(() -> {
             UUID player = store.player(session);
             var fresh = sql.transaction(() -> {
                 var a = access(session, m.key());
+                requireActor(a, actor);
                 if (loot.committed(a.actor(), m)) return false;
                 var g = loot.ground(a.receipt.raid(), a.receipt.ground());
                 var bag = carried(a);
@@ -155,9 +163,12 @@ public final class LootStore {
     }
 
     /** Empty means the current layer is already complete. No implicit recursive search. */
-    public CompletionStage<Optional<Search>> begin(Session session, Target t) {
+    public CompletionStage<Optional<Search>> begin(Session session, Target t) { return begin(session, null, t); }
+
+    public CompletionStage<Optional<Search>> begin(Session session, UUID actor, Target t) {
         return store.submit(() -> {
             var a = access(session, t.key());
+            requireActor(a, actor);
             var remaining = remaining(a, t);
             int active = 0;
             for (var j : jobs.values()) {

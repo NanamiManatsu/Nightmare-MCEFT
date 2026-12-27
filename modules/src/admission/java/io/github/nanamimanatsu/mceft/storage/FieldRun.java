@@ -75,8 +75,8 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
             Objects.requireNonNull(loot);
             Objects.requireNonNull(sentry);
             bodies = List.copyOf(bodies);
-            if (startUnixSeconds <= 0 || elapsedMs < 0 || elapsedMs > DEPOT.durationMs() || bodies.size() != 2
-                    || bodies.getFirst().participation.equals(bodies.getLast().participation)
+            if (startUnixSeconds <= 0 || elapsedMs < 0 || elapsedMs > DEPOT.durationMs() || bodies.size() < 2 || bodies.size() > 3
+                    || bodies.stream().map(Body::participation).distinct().count() != bodies.size()
                     || bodies.stream().anyMatch(b -> b.enteredMs > elapsedMs)) {
                 throw new IllegalArgumentException("Invalid field scene");
             }
@@ -136,6 +136,17 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
         long anchor = java.time.Instant.now().getEpochSecond();
         return next(RUNNING, new Scene(anchor, 0, Weather.CLEAR, false, false, false,
                 UUID.randomUUID(), UUID.randomUUID(), team));
+    }
+
+    FieldRun joinScav(UUID actor) {
+        require(RUNNING);
+        if (scene.bodies().size() != 2) throw reject(FIELD_BUSY);
+        var spawn = ROUTE.gate(plan.shift() == Shift.FIRST ? Gate.WEST : Gate.EAST).spawn();
+        var point = new Point(spawn.x0() + 0.5, spawn.y0(), (spawn.z0() + spawn.z1()) * 0.5);
+        var body = new Body(actor, point, 20, -1, ALIVE, false);
+        return next(RUNNING, new Scene(scene.startUnixSeconds, scene.elapsedMs, scene.weather, scene.open,
+                scene.broken, scene.taken, scene.loot, scene.sentry,
+                List.of(scene.bodies.getFirst(), scene.bodies.get(1), body)));
     }
 
     private Gate exit() { return plan.shift() == Shift.FIRST ? Gate.EAST : Gate.WEST; }

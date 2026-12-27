@@ -175,9 +175,10 @@ final class LootLedger {
         if (!pickups.isEmpty()) throw new SQLException("Invalid pickup sequence");
         for (var move : last.values()) {
             if (move.direction != DROP && closed.contains(move.actor)) {
-                if (sql.integer("""
-                        SELECT count(*) FROM pmc_items WHERE actor=? AND item=? AND revision=?
-                        AND fate IN ('CARRIED_OUT','LOST')
+                boolean guest = sql.scav() && sql.integer("SELECT scav FROM participants WHERE id=?", move.actor) == 1;
+                String history = guest ? "scav_items" : "pmc_items";
+                if (sql.integer("SELECT count(*) FROM " + history + """
+                         WHERE actor=? AND item=? AND revision=? AND fate IN ('CARRIED_OUT','LOST')
                         """, move.actor, move.item.value(), move.before + 1) != 1) throw new SQLException("Missing final fate");
                 continue; // A later raid may now own this item.
             }

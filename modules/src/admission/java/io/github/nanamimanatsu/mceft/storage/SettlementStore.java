@@ -88,6 +88,13 @@ public final class SettlementStore {
             if (!changed) probe(Cut.FIRST_RESULT);
             changed = true;
         }
+        if (sql.scav() && next.scene().bodies().size() > 2) {
+            var scav = next.scene().bodies().get(2);
+            if (before.scene().bodies().get(2).outcome() == Outcome.ALIVE && scav.outcome() != Outcome.ALIVE) {
+                store.scavs().finish(next, scav);
+                changed = true;
+            }
+        }
         if (changed || before.scene().taken() != next.scene().taken()) admissions.audit();
         return changed;
     }

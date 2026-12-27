@@ -31,6 +31,7 @@ final class AdmissionLedger {
     final AdmissionInventory inventory;
     final LootLedger loot;
     final SettlementLedger settlements;
+    final ScavLedger scavs;
     private final Consumer<Cut> probe;
 
     AdmissionLedger(AdmissionSql sql, ItemCatalog catalog, Consumer<Cut> probe) throws SQLException {
@@ -38,6 +39,7 @@ final class AdmissionLedger {
         this.inventory = new AdmissionInventory(sql, catalog);
         this.loot = sql.sharedLoot() ? new LootLedger(sql, inventory) : null;
         this.settlements = sql.settles() ? new SettlementLedger(sql, this) : null;
+        this.scavs = sql.scav() ? new ScavLedger(sql, this) : null;
         this.probe = probe;
         audit();
     }
@@ -83,11 +85,18 @@ final class AdmissionLedger {
     }
 
     Optional<Receipt> current(UUID player) throws SQLException {
+        if (sql.scav()) {
+            return sql.find("""
+                    SELECT coalesce(s.request,a.request) AS request,a.raid,p.id,p.carried,a.ground
+                    FROM participants p JOIN admissions a ON a.raid=p.raid LEFT JOIN scav_runs s ON s.actor=p.id
+                    WHERE p.player=? AND p.active=1
+                    """, AdmissionLedger::receipt, player);
+        }
         return sql.find(RECEIPTS + (sql.settles() ? " AND p.active=1" : ""), AdmissionLedger::receipt, player);
     }
 
     Receipt historical(UUID player, UUID raid) throws SQLException {
-        return sql.one(RECEIPTS + " AND p.raid=?", AdmissionLedger::receipt, player, raid);
+        return sql.one(RECEIPTS + " AND p.raid=?" + (sql.scav() ? " AND p.scav=0" : ""), AdmissionLedger::receipt, player, raid);
     }
 
     Optional<Receipt> result(UUID player, Plan plan) throws SQLException {
@@ -101,6 +110,7 @@ final class AdmissionLedger {
     View view(UUID player) throws SQLException {
         var profile = inventory.profile(player);
         var receipt = current(player);
+        if (scavs != null) scavs.requireClear(player);
         if (receipt.isEmpty()) return inventory.preparation(profile);
         var who = receipt.get();
         var all = inventory.stock(who.carried(), profile.slots());
@@ -110,6 +120,7 @@ final class AdmissionLedger {
     void requireAvailable(Plan plan) throws SQLException {
         for (var member : plan.members()) {
             var profile = inventory.profile(member.player());
+            if (scavs != null) scavs.requireClear(member.player());
             if (current(member.player()).isPresent()) throw reject(ALREADY_ACTIVE);
             if (inventory.version(profile.equipment()) != member.equipmentVersion()) throw reject(VERSION_CHANGED);
         }
@@ -184,6 +195,11 @@ final class AdmissionLedger {
                         || loot == null && inventory.version(receipt.carried()) != 1) throw new SQLException("Inconsistent admission");
                 participants++;
             }
+        }
+        if (scavs != null) {
+            var guests = scavs.audit(roots);
+            participants += guests.participants();
+            items += guests.items();
         }
         for (UUID player : sql.list("SELECT player FROM profiles", rs -> uuid(rs, "player"))) {
             if (settlements != null) settlements.auditEquipment(player);

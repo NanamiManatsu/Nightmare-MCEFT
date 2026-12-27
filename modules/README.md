@@ -32,6 +32,10 @@ Set-Location modules
 
 在独立 v4 库复跑[满仓撤离与连续两局](../tests/raid-campaign.md)，覆盖 PMC 结果、跨场持有、重连和故障恢复。由场地采样自动结算。
 
+## M3 C3 玩家 SCAV
+
+[原局搜包和撤离移交](../tests/raid-scav.md)在 v5 试验库核对同账号第二身份、装备归属、移交和强制整理。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。

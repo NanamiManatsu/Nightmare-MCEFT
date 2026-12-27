@@ -181,6 +181,10 @@ final class SettlementLedger {
                 SELECT f.item FROM pmc_items f JOIN participants p ON f.actor=p.id
                 WHERE p.raid=? AND f.fate<>'ON_BODY'
                 """, rs -> uuid(rs, "id"), ground.value(), raid, raid);
+        if (sql.scav()) accounted.addAll(sql.list("""
+                SELECT f.item FROM scav_items f JOIN participants p ON f.actor=p.id
+                WHERE p.raid=? AND f.fate<>'ON_BODY'
+                """, rs -> uuid(rs, "item"), raid));
         var expected = new HashSet<>(arrived);
         if (arrived.size() != expected.size() || accounted.size() != expected.size()
                 || !expected.equals(new HashSet<>(accounted))) throw new SQLException("Raid item census mismatch");
@@ -191,8 +195,8 @@ final class SettlementLedger {
         boolean ended = true;
         for (var run : sql.list("""
                 SELECT f.* FROM field_runs f JOIN participants p ON p.raid=f.raid
-                WHERE p.player=? ORDER BY p.rowid
-                """, FieldLedger::read, player)) {
+                WHERE p.player=?
+                """ + (sql.scav() ? " AND p.scav=0" : "") + " ORDER BY p.rowid", FieldLedger::read, player)) {
             var member = run.plan().leader().player().equals(player) ? run.plan().leader() : run.plan().partner();
             if (!ended || expected != null && expected != member.equipmentVersion()) {
                 throw new SQLException("Equipment version history gap");
