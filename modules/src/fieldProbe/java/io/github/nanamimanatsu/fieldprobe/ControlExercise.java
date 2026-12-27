@@ -26,6 +26,9 @@ final class ControlExercise {
     private final Path dir;
     private final MotionKeys keys;
     private final boolean previous;
+    private final boolean peers;
+    private final String phase;
+    private int beforeNames;
     private FieldInput input;
     private int hostStep, delay, tested;
     private String saved;
@@ -50,7 +53,9 @@ final class ControlExercise {
     private void navigation(boolean after) throws IOException {
         if (after) {
             for (var frame : List.of("outside", "returned")) require(border(frame) == maps, "host map " + frame);
-            for (var frame : List.of("ENTER", "OBSERVE", "CROSS")) require(!border(frame), "field map " + frame);
+            require(!border("ENTER"), "map at entry");
+            require(!border(!peers || phase.equals("apart") ? "OBSERVE" : "REVEAL"), "map in field");
+            if (!phase.equals("apart")) require(!border("CROSS"), "map at exit");
         }
         if (!maps) return;
         var report = new StringBuilder();
@@ -64,11 +69,14 @@ final class ControlExercise {
         if (after) write("navigation.tsv", report.toString().stripTrailing());
     }
 
-    ControlExercise(Path dir, MotionKeys keys, boolean personal) {
-        require(personal && dir.equals(Path.of("").toAbsolutePath()) && Files.isRegularFile(dir.resolveSibling("field")),
+    ControlExercise(Path dir, MotionKeys keys, boolean personal, String phase) {
+        var home = Path.of("").toAbsolutePath();
+        this.phase = phase;
+        peers = !phase.equals("controls");
+        require(personal && dir.equals(peers ? home.resolve(phase) : home) && Files.isRegularFile(home.resolveSibling("field")),
                 "Use the isolated launcher with the personal test profile");
         this.dir = dir;
-        this.previous = Files.isRegularFile(dir.resolveSibling("revisit"));
+        this.previous = phase.equals("second") || Files.isRegularFile(home.resolveSibling("revisit"));
         this.keys = keys;
     }
 
@@ -120,6 +128,13 @@ final class ControlExercise {
         Files.writeString(dir.resolve(file), content + "\n", StandardOpenOption.CREATE_NEW);
     }
 
+    private boolean hostCursor(Minecraft mc) {
+        // Minecraft deliberately skips grabMouse() for a background window. Never force OS focus.
+        if (peers) LogUtils.getLogger().info("C17 host cursor step={} foreground={} grabbed={}",
+                hostStep, mc.isWindowActive(), mc.mouseHandler.isMouseGrabbed());
+        return mc.mouseHandler.isMouseGrabbed() || peers && !mc.isWindowActive();
+    }
+
     boolean host(Minecraft mc, boolean after) throws IOException {
         if (delay-- > 0) return false;
         require(!FieldNavigation.inField(), "navigation still blocked in host world");
@@ -132,7 +147,7 @@ final class ControlExercise {
                 write("mods.tsv", String.join("\n", ModList.get().getMods().stream()
                         .map(m -> m.getModId() + "\t" + m.getVersion()).sorted().toList()));
             }
-            require(saved.equals(settings(mc)) && mc.mouseHandler.isMouseGrabbed(), "host input not restored");
+            require(saved.equals(settings(mc)) && hostCursor(mc), "host input not restored");
             picture(mc, after ? "returned" : "outside");
             int selected = mc.player.getInventory().selected;
             scroll(1);
@@ -172,10 +187,18 @@ final class ControlExercise {
             mc.screen.onClose();
         } else {
             navigation(after);
-            require(mc.screen == null && mc.mouseHandler.isMouseGrabbed() && saved.equals(settings(mc)), "mouse or keys changed");
-            if (after) {
-                require(checkedBag && tested > 5, "incomplete controls");
-                write("controls.ok", "PERSONAL host field bag host");
+            require(mc.screen == null && hostCursor(mc) && saved.equals(settings(mc)), "mouse or keys changed");
+            if (!after) beforeNames = FieldNames.host();
+            else {
+                require(peers ? tested > 0 : checkedBag && tested > 5, "incomplete controls");
+                write("controls.ok", "PERSONAL host field " + (peers ? "peers" : "bag") + " host");
+                if (peers) {
+                    int restored = FieldNames.host() - beforeNames;
+                    write("names.tsv", beforeNames + "\t" + FieldNames.blocked() + "\t"
+                            + FieldNames.unexpected() + "\t" + restored);
+                    LogUtils.getLogger().info("C17 names before={} blocked={} drawnInField={} restored={}",
+                            beforeNames, FieldNames.blocked(), FieldNames.unexpected(), restored);
+                }
             }
             return true;
         }
@@ -200,6 +223,15 @@ final class ControlExercise {
     void update() { input.update(); }
     void bag(boolean open) { input.bag(open); }
     long time() { return input.time(); }
+
+    void peerKeys(Minecraft mc) {
+        if (++tested > 1) return;
+        require(FieldNavigation.inField() && FieldInput.owns() && mc.screen == null, "peer outside field");
+        var before = queues(mc);
+        for (int code : new int[]{GLFW_KEY_M, GLFW_KEY_U, GLFW_KEY_B, GLFW_KEY_R, GLFW_KEY_KP_ADD})
+            tap(code);
+        require(before.equals(queues(mc)), "peer shortcut leaked");
+    }
 
     boolean checkKeys(Minecraft mc) {
         require(FieldInput.owns() && mc.screen == null, "lost focus to external mod");

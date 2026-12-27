@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from check_pack import (BUILD, EXPECTED, MODULES, client_args, copy, digest, fingerprint, require,
-                        stage, table, verify_image)
+                        guest_id, prepare_partner, run_clients, stage, table, verify_image)
 
 
 def profiles():
@@ -80,10 +80,10 @@ def revisit_maps(client, label):
     return history(client)
 
 
-def verify_maps(client, width, height, previous):
-    for name in ("mapBefore", "mapBack") if previous else ("marker", "mapBefore", "mapBack"):
-        verify_image(client, name, width, height)
-    rows = [line.split("\t") for line in table(client / "navigation.tsv")]
+def verify_maps(client, output, width, height, previous, restart):
+    for name in ("mapBefore", "mapBack") if previous or restart else ("marker", "mapBefore", "mapBack"):
+        verify_image(output, name, width, height)
+    rows = [line.split("\t") for line in table(output / "navigation.tsv")]
     require([r[0] for r in rows] == ["MAP", "MINI", "RADAR", "MARKS"] and
             all(0 < int(first) < int(last) and int(paused) > 0 for _, first, paused, last in rows),
             "Map, radar, waypoint or HUD callback missing")
@@ -97,7 +97,129 @@ def verify_maps(client, width, height, previous):
             "Profile changed")
 
 
-def run(instance, case, size, baseline, without_maps, revisit):
+def audit_peers(root, phase, players):
+    """Read the retired fixtures after the server has closed its own database."""
+    from contextlib import closing
+    import sqlite3
+
+    source = root / "server/fields.sqlite"
+    require(source.resolve(strict=True) == source, "Unexpected peer database")
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
+        def rows(query):
+            return list(db.execute(query))
+
+        require(rows("PRAGMA quick_check") == [("ok",)] and not rows("PRAGMA foreign_key_check"), "Invalid store")
+        recipes = {"first": [("west", 1)], "second": [("west", 1), ("west", 2)], "apart": [("east", 1), ("west", 1)]}
+        sites = recipes[phase]
+        require(rows("SELECT site,batch,retired FROM field_runs ORDER BY site,batch")
+                == [("mceft_fields:" + name, batch, 1) for name, batch in sites], "Unexpected field or generation")
+        count = 2 * len(sites)
+        grade = "MISSING" if phase == "apart" else "RUN_THROUGH"
+        require(rows("""SELECT grade, count(DISTINCT receipt),count(*),sum(active) FROM participants
+                        LEFT JOIN pmc_results ON id=actor GROUP BY grade""") == [(grade, count, count, 0)],
+                "Missing outcome, active character or duplicate receipt")
+        # Fixture IDs come from CampaignTeams, not an instance or a player's files.
+        bag = "00000000-0000-006b-0000-00000000000c"
+        cell = "00000000-0000-006b-0000-00000000000d"
+        stock = rows("""SELECT b.id,c.id,b.quantity,c.quantity,c.charge,c.root,b.parent,b.version,c.version,b.found,c.found
+                        FROM items b JOIN items c ON c.parent=b.id
+                        WHERE b.template='mceft:canvas_pack' AND c.template='mceft:cell'""")
+        version = {"first": 4, "second": 8, "apart": 1}[phase]
+        require(stock == [(bag, cell, 1, 1, 72, None, None, version, 1, 0, 0)]
+                and rows("SELECT count(*) FROM items WHERE template IN ('mceft:canvas_pack','mceft:cell')") == [(2,)],
+                "Pack or battery identity, amount, marks, containment or charge changed")
+        owner = rows("""SELECT p.player FROM items i JOIN profiles p ON i.root=p.equipment
+                        WHERE i.template='mceft:canvas_pack' AND i.place='bag'""")
+        if phase == "apart":
+            require(not owner and not rows("SELECT * FROM loot_moves")
+                    and rows("SELECT fate,count(*) FROM pmc_items GROUP BY fate") == [("LOST", 3)],
+                    "Unexpected cross-field ownership")
+            return
+        a, b = players
+        require(owner == [(b if phase == "first" else a,)], "Wrong equipment root")
+        require(rows("""SELECT p.player,count(*),sum(i.quantity) FROM profiles p JOIN items i ON i.root=p.stash
+                        WHERE i.template='mceft:ceramic_bead' GROUP BY p.player""") == [(b, 6, 60)], "Stash changed")
+        moves, results = [], []
+        for _, batch in sites:
+            giver, winner = (a, b) if batch == 1 else (b, a)
+            start = 4 * (batch - 1)
+            moves.extend([(batch, giver, bag, "DROP", start+1, 0), (batch, winner, bag, "TAKE", start+2, 1)])
+            results.extend([(batch, winner, bag, start+3, "CARRIED_OUT"), (batch, winner, cell, 1, "CARRIED_OUT")])
+        require(rows("""SELECT f.batch,p.player,m.item,m.direction,m.item_before,m.ground_before FROM loot_moves m
+                        JOIN participants p ON p.id=m.actor AND p.raid=m.raid JOIN field_runs f ON f.raid=p.raid
+                        ORDER BY f.batch,m.item_before""") == moves, "Duplicate or wrong pickup")
+        require(rows("""SELECT f.batch,p.player,i.item,i.revision,i.fate FROM pmc_items i JOIN participants p
+                        ON p.id=i.actor JOIN field_runs f ON f.raid=p.raid ORDER BY f.batch,i.item""") == results,
+                "Missing original item, wrong extraction or duplicate settlement")
+
+
+def play(instance, java, root, case, phase, controls, task, guests, manifest):
+    """The second match reuses the first match's local clients, identities, map state and server data."""
+    prefix = "" if phase == "controls" else phase + "-"
+    server_log = root / (prefix + "server.log")
+    with server_log.open("xb") as out:
+        host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true"],
+                                cwd=MODULES, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 180
+            endpoint = root / (phase + ".port")
+            while not endpoint.is_file() or not endpoint.stat().st_size:
+                require(host.poll() is None and time.monotonic() < deadline, f"Read {server_log.name}")
+                time.sleep(.25)
+            port = int(endpoint.read_text("ascii"))
+            print("Field loopback ready", phase, flush=True)
+            launches = []
+            for seat, (client, guest) in enumerate(guests.items(), 1):
+                output = client if phase == "controls" else client / phase
+                if output != client:
+                    output.mkdir()
+                args = client_args(instance, java, client, manifest, guest, port, restart=phase == "second")
+                args[1:1] = ["-Dmceft.peer.client=" + str(output), "-Dmceft.peer.seat=" + str(seat),
+                             "-Dmceft.field.step=" + phase, "-Dmceft.motion.controls=" + str(controls),
+                             "-Dmceft.peer.pack=true"]
+                launches.append((client, args, root / (prefix + client.name + ".log"), output / "peer.ok"))
+            run_clients(launches, 255)
+            require(host.wait(timeout=90) == 0 and table(root / "server" / (phase + ".ok")) == [phase],
+                    f"Read {server_log.name}")
+        finally:
+            if host.poll() is None:
+                (root / "stop").touch()
+                host.wait(timeout=180)
+
+
+def verify_guest(client, phase, reference, size, without_maps, previous):
+    output = client if phase == "controls" else client / phase
+    require(table(output / "peer.ok") == [phase], "Missing phase completion")
+    mode = "bag" if phase == "controls" else "peers"
+    require(table(output / "controls.ok") == [f"PERSONAL host field {mode} host"], "Missing return or profile")
+    keys = table(reference / "client/keys.tsv")
+    expected = [x for x in table(reference / "client/mods.tsv") if not x.startswith("mceft_check\t")]
+    if without_maps:
+        keys = [x for x in keys if not x.startswith("gui.xaero_")]
+        expected = [x for x in expected if not x.startswith(("xaerolib\t", "xaerominimap\t", "xaeroworldmap\t"))]
+    require(table(output / "keys.tsv") == keys, "Host bindings changed")
+    require(table(output / "mods.tsv") == sorted(expected + ["mceft\t0.1.0-SNAPSHOT", "mceft_fields\t0.1.0"]),
+            "Unexpected client mod set")
+    width, height = map(int, size.split("x"))
+    frames = ["LOBBY", "ENTER", "HOME", "outside", "returned"]
+    if phase != "apart":
+        frames.append("CROSS")
+    frames.append("REVEAL" if phase in ("first", "second") else "OBSERVE")
+    for name in frames:
+        verify_image(output, name, width, height)
+    if without_maps:
+        require(not (client / "xaero").exists() and not (output / "navigation.tsv").exists(), "Unexpected Xaero data")
+    else:
+        verify_maps(client, output, width, height, previous, phase == "second")
+    if phase != "controls":
+        row = [int(n) for n in table(output / "names.tsv")[0].split("\t")]
+        before, blocked, leaked, after = row
+        require(before > 0 and after > 0 and leaked == 0, f"Name rendering mismatch {row}")
+        require((blocked == 0) == (phase == "apart"), f"Unexpected name events {row}")
+
+
+def run(instance, case, size, baseline, without_maps, revisit, pair):
+    require(not pair or not without_maps, "Use the full map pair for peer tests")
     require(os.name == "nt", "This distribution targets Windows x64")
     instance = instance.resolve(strict=True)
     home = Path(os.environ["JAVA_HOME"]).resolve()
@@ -112,51 +234,24 @@ def run(instance, case, size, baseline, without_maps, revisit):
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance, case, False, size, False, field=True, without_maps=without_maps)
     client = root / "client"
-    server = root / "server"
     previous = revisit_maps(client, revisit)
     if previous:
         (root / "revisit").touch()
+    guests = {client: player}
+    phases = ["controls"]
+    if pair:
+        guests[root / "other"] = prepare_partner(root, player)
+        phases = ["first", "second"] if pair == "rounds" else ["apart"]
     print("Prepared field", case, flush=True)
-    with (root / "server.log").open("wb") as out:
-        host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=controls", "-PpeerCase=" + case],
-                                cwd=MODULES, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
-        try:
-            deadline = time.monotonic() + 180
-            port = root / "controls.port"
-            while not port.is_file() or not port.stat().st_size:
-                require(host.poll() is None and time.monotonic() < deadline, "Read server.log")
-                time.sleep(.25)
-            print("Field loopback ready", flush=True)
-            args = client_args(instance, home / "bin/java.exe", client, manifest, player, int(port.read_text("ascii")))
-            args[1:1] = ["-Dmceft.peer.client=" + str(client), "-Dmceft.peer.seat=1", "-Dmceft.field.step=controls",
-                         "-Dmceft.motion.controls=" + str(controls)]
-            with (root / "client.log").open("wb") as output:
-                proc = subprocess.run(args, cwd=client, stdin=subprocess.DEVNULL, stdout=output,
-                                      stderr=subprocess.STDOUT, timeout=245)
-            require(proc.returncode == 0 and (client / "peer.ok").is_file(), "Read client.log")
-            require(host.wait(timeout=90) == 0 and (server / "controls.ok").is_file(), "Read server.log")
-        finally:
-            if host.poll() is None:
-                (root / "stop").touch()
-                host.wait(timeout=180)
-    require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
-            "Recheck control files or source distribution")
-    require(table(client / "controls.ok") == ["PERSONAL host field bag host"], "Missing return or profile")
-    keys = table(reference / "client/keys.tsv")
-    expected = [x for x in table(reference / "client/mods.tsv") if not x.startswith("mceft_check\t")]
-    if without_maps:
-        keys = [x for x in keys if not x.startswith("gui.xaero_")]
-        expected = [x for x in expected if not x.startswith(("xaerolib\t", "xaerominimap\t", "xaeroworldmap\t"))]
-    require(table(client / "keys.tsv") == keys, "Host bindings changed")
-    require(table(client / "mods.tsv") == sorted(expected + ["mceft\t0.1.0-SNAPSHOT", "mceft_fields\t0.1.0"]),
-            "Unexpected client mod set")
-    width, height = map(int, size.split("x"))
-    for name in ("LOBBY", "ENTER", "OBSERVE", "CROSS", "HOME", "outside", "returned"):
-        verify_image(client, name, width, height)
-    if without_maps:
-        require(not (client / "xaero").exists() and not (client / "navigation.tsv").exists(), "Unexpected Xaero data")
-    else:
-        verify_maps(client, width, height, previous)
+    for phase in phases:
+        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest)
+        require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
+                "Recheck control files or source distribution")
+        for guest in guests:
+            verify_guest(guest, phase, reference, size, without_maps, previous)
+        if pair:
+            audit_peers(root, phase, [str(guest_id(name)) for name in guests.values()])
+        print(case, phase, "verified", flush=True)
     print(case, "PASS")
 
 
@@ -166,6 +261,7 @@ if __name__ == "__main__":
     parser.add_argument("case")
     parser.add_argument("--size", choices=["1280x720", "1920x1080"], default="1280x720")
     parser.add_argument("--baseline", required=True)
+    parser.add_argument("--pair", choices=["rounds", "apart"], help="two real clients for a contest or split fields")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")
     options.add_argument("--without-maps", action="store_true", help="omit both Xaero jars from this copy only")

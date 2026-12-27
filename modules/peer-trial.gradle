@@ -38,7 +38,7 @@ tasks.register('fieldCheckJars') {
 
 // A development loopback exercise. Never point a local testing identity at an existing world.
 def phase = providers.gradleProperty('peerPhase').getOrElse('first')
-def pack = phase == 'controls'
+def pack = phase == 'controls' || providers.gradleProperty('peerPack').orNull == 'true'
 def label = providers.gradleProperty('peerCase').getOrElse('unset')
 def seat = providers.gradleProperty('peerSeat').getOrElse('1')
 if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/) || !(phase in ['first','second','apart','rejoin','controls']) || !(seat in ['1','2']))
@@ -52,8 +52,10 @@ def users = ['One', 'Two'].collect { 'M3' + it + UUID.nameUUIDFromBytes(label.by
 if (pack) {
     if (label == 'unset' || seat != '1' || root.canonicalFile != root.absoluteFile || !new File(root,'field').isFile())
         throw new GradleException('Expected a fresh check_field_pack.py case')
-    users = [new File(root,'prepared').text.trim()]
-    if (!(users.first() ==~ /Pack[0-9a-f]{10}/)) throw new GradleException('Unexpected pack guest')
+    def guests = phase == 'controls' ? ['prepared'] : ['prepared', 'partner']
+    users = guests.collect { new File(root, it).text.trim() }
+    if (users.toSet().size() != guests.size() || !users.every { it ==~ /Pack[0-9a-f]{10}/ })
+        throw new GradleException('Unexpected pack guest')
 }
 def guard = { File work ->
     if (label == 'unset' || work.canonicalFile != work.absoluteFile || root.canonicalFile != root.absoluteFile

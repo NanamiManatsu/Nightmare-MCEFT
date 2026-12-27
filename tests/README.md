@@ -41,6 +41,7 @@
 [M3 C15 局内按键](pack-field-controls.md)核对个人输入、失焦停步和主世界恢复。
 
 [M3 C16 外部导航](pack-navigation.md)分开核对地图绘制、雷达、旧航点和地形写入。
+[M3 C17 整合包双人场地](pack-peers.md)检查隔局换手、姓名和同坐标分场。
 
 ## 单人动作
 

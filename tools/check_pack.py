@@ -166,7 +166,11 @@ def libraries(base, manifest):
     return list(classes), modules
 
 
-def client_args(instance, java, client, manifest, player, port):
+def guest_id(player):
+    return uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + player).encode(), usedforsecurity=False).digest(), version=3)
+
+
+def client_args(instance, java, client, manifest, player, port, *, restart=False):
     require(1024 <= port <= 65535, "Invalid port")
     shared = instance.parent.parent
     base = shared / "libraries"
@@ -174,11 +178,13 @@ def client_args(instance, java, client, manifest, player, port):
     source = instance / (instance.name + ".jar")
     require(digest(source, "sha1") == "30c73b1c5da787909b2f73340419fdf13b9def88", "Verify Minecraft version")
     target = client / (NAME + ".jar")
-    copy(source, target)
+    if restart:
+        require(target.resolve(strict=True) == target and digest(target) == digest(source), "Client changed during restart")
+    else:
+        copy(source, target)
     natives = client / "natives"
-    natives.mkdir()
-    offline = uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + player).encode(), usedforsecurity=False).digest(),
-                        version=3)
+    natives.mkdir(exist_ok=restart)
+    offline = guest_id(player)
     return [str(java), "-Xmx4G", "-XX:ActiveProcessorCount=4", "-Dfile.encoding=UTF-8",
             "-Dmceft.check.work=" + str(client), "-Djava.library.path=" + str(natives),
             "-Dorg.lwjgl.system.SharedLibraryExtractPath=" + str(natives),
@@ -234,29 +240,38 @@ def prepare_partner(root, first):
     return name
 
 
-def clients(instance, java, root, manifest, guests, port):
+def run_clients(launches, timeout=240):
+    """Launch only the requested guests. Abort the group if one exits without its own receipt."""
     started = {}
     try:
-        for folder, name in guests.items():
-            work = root / folder
-            args = client_args(instance, java, work, manifest, name, port)
-            with (root / (folder + ".log")).open("wb") as out:
-                started[folder] = subprocess.Popen(args, cwd=work, stdin=subprocess.DEVNULL,
-                                                   stdout=out, stderr=subprocess.STDOUT)
-        deadline = time.monotonic() + 240
+        for work, args, log, receipt in launches:
+            require(not log.exists() and not receipt.exists(), "Used client phase")
+            with log.open("xb") as out:
+                child = subprocess.Popen(args, cwd=work, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+                started[child] = log, receipt
+        deadline = time.monotonic() + timeout
         while started:
-            for folder, child in list(started.items()):
+            for child, (log, receipt) in list(started.items()):
                 if child.poll() is not None:
-                    require(child.returncode == 0 and (root / folder / "passed").is_file(), f"Read {folder}.log")
-                    del started[folder]
+                    require(child.returncode == 0 and receipt.is_file(), f"Read {log.name}")
+                    del started[child]
             require(time.monotonic() < deadline, "Timed out waiting for client")
             if started:
                 time.sleep(.25)
     finally:
-        for child in started.values():
+        for child in started:
             if child.poll() is None:
                 child.kill()
             child.wait()
+
+
+def clients(instance, java, root, manifest, guests, port):
+    launches = []
+    for folder, name in guests.items():
+        work = root / folder
+        args = client_args(instance, java, work, manifest, name, port)
+        launches.append((work, args, root / (folder + ".log"), work / "passed"))
+    run_clients(launches)
 
 
 def verify_duo(reference, root):
@@ -265,8 +280,7 @@ def verify_duo(reference, root):
     for folder, identity in (("client", "prepared"), ("other", "partner")):
         work = root / folder
         name = (root / identity).read_text("ascii").strip()
-        player = uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + name).encode(), usedforsecurity=False).digest(),
-                           version=3)
+        player = guest_id(name)
         sample = root / "initial" / str(player) / "inventory.v1"
         items = json.loads(sample.read_bytes().splitlines()[0])["items"]
         ids = {entry["id"]["value"] for entry in items}

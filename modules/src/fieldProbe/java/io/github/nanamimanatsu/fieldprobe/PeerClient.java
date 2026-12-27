@@ -49,6 +49,7 @@ public final class PeerClient {
     private final EnumSet<Cue> pictures = EnumSet.noneOf(Cue.class);
     private final MotionKeys keys;
     private final ControlExercise controls;
+    private final ControlExercise pack;
     private final boolean personal;
     private Avatar avatar;
     private Bind binding;
@@ -62,11 +63,18 @@ public final class PeerClient {
 
     public PeerClient(IEventBus bus) throws IOException {
         NeoForge.EVENT_BUS.addListener(FieldNavigation::opening);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, FieldNames::hide);
         var profiles = ControlFiles.load(Path.of(System.getProperty("mceft.motion.controls")));
         var selection = profiles.trial(true);
         personal = selection == ControlFiles.Selection.PERSONAL;
         keys = new MotionKeys(profiles.select(selection), ignored -> {});
-        controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal) : null;
+        controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal, phase) : null;
+        // Each client runs its own movement script. A background window must not borrow OS focus
+        // for that script. Exercise actual user input independently on both distribution clients.
+        pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack")
+                ? new ControlExercise(dir, new MotionKeys(profiles.select(selection), ignored -> {}), personal, phase)
+                : null;
+        if (pack != null && controls == null) NeoForge.EVENT_BUS.addListener(this::facePeer);
         if (phase.equals("rejoin")) {
             new RecoveryClient(bus, dir, n, profiles.select(selection), selection);
             return;
@@ -78,6 +86,18 @@ public final class PeerClient {
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
         });
+    }
+
+    private void facePeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
+        // Only aim the replay camera. The server checks the original host pose and inventory.
+        if (cue != LOBBY && cue != HOME && cue != ENTER) return;
+        var mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.level == null || mc.player == null || mc.level.players().size() != 2) return;
+        for (var peer : mc.level.players()) {
+            if (peer == mc.player) continue;
+            event.setYaw(peer.getX() < mc.player.getX() ? 90 : -90);
+            event.setPitch(-22);
+        }
     }
 
     static void leave(Minecraft mc) {
@@ -116,7 +136,7 @@ public final class PeerClient {
     }
 
     private void release() {
-        if (controls != null) controls.release();
+        if (pack != null) pack.release();
         if (avatar != null) {
             avatar.release();
             avatar = null;
@@ -204,7 +224,7 @@ public final class PeerClient {
                 || p.getMainHandItem().getCount() != 10 + n || !p.getOffhandItem().is(Items.BOOK)
                 || !p.getInventory().getItem(38).is(Items.LEATHER_CHESTPLATE)
                 || mc.getConnection().getOnlinePlayers().size() != population || mc.level.players().size() != population) return false;
-        if (controls != null) return controls.host(mc, cue == HOME);
+        if (pack != null) return pack.host(mc, cue == HOME);
         if (!opened) {
             if (mc.screen != null) return false;
             mc.setScreen(new InventoryScreen(p));
@@ -224,9 +244,9 @@ public final class PeerClient {
         if (avatar == null || FieldPilot.local != p) {
             FieldPilot.local = p;
             avatar = new Avatar(p);
-            if (controls != null) controls.enter(mc);
+            if (pack != null) pack.enter(mc);
         }
-        if (controls != null) controls.update();
+        if (pack != null) pack.update();
         p.setPos(view.x(), view.y(), view.z());
         p.setYRot(view.yaw());
         p.setYHeadRot(view.yaw());
@@ -247,8 +267,9 @@ public final class PeerClient {
         double eye = camera.getPosition().y - view.y();
         if (cue == CROSS && view.height() < .1 && eye > 1 && eye < 1.32) lowEye = true;
         if (cue == ENTER && (!camera.isInitialized() || camera.getEntity() != p || eye < 1.35 || eye > 1.9)) return false;
-        if ((cue == ENTER && age >= 10) || cue == REVEAL && age == 30 || cue == OBSERVE && age == 6
+        if ((cue == ENTER && age >= 10) || cue == REVEAL && age >= 8 || cue == OBSERVE && age >= 6
                 || cue == CROSS && view.x() >= 6 && view.height() < .1) picture(mc, cue);
+        if (pack != null && controls == null && cue == ENTER && age >= 6) pack.peerKeys(mc);
         if (!stale) {
             PacketDistributor.sendToServer(new Intent(lobbyToken, cue, ++serial,
                     new MotionInput(-1, 0, false, java.util.List.of()), -90, 0, Op.OPEN, 0));
