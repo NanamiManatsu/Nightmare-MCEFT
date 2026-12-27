@@ -5,6 +5,8 @@ import io.github.nanamimanatsu.mceft.storage.Admission.Plan;
 import io.github.nanamimanatsu.mceft.storage.Admission.Shift;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -15,9 +17,10 @@ import static io.github.nanamimanatsu.mceft.storage.FieldRun.Phase.*;
 import static io.github.nanamimanatsu.mceft.storage.FieldTemplate.*;
 
 /** Immutable server snapshot. A ticket, callback or input for a different batch must never touch the world. */
-public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
+public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene, Maintenance.Clock clock) {
+    public FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) { this(stamp, plan, phase, scene, null); }
     public enum Phase { FREE, PREPARING, RUNNING, SEALED, CLEANING, ISOLATED, RETIRED }
-    public enum Outcome { ALIVE, EXTRACTED, DEAD, MISSING }
+    public enum Outcome { ALIVE, EXTRACTED, DEAD, MISSING, MAINTENANCE_EXIT, ABANDONED }
     public enum Weather { CLEAR, RAIN }
     public record Key(String dimension, long batch, UUID raid) {
         public Key {
@@ -49,15 +52,19 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
                     || (recorded && outcome == ALIVE)) throw new IllegalArgumentException("Invalid field body");
         }
 
-        private Body sample(Gate exit, long elapsed, Point at, int damage) {
+        private Body sample(Gate exit, long elapsed, Point at, int damage, boolean abandon, Outcome otherwise) {
             if (outcome != ALIVE) return this;
             var endpoint = ROUTE.gate(exit);
             boolean inside = endpoint.exit().contains(at.x, at.y, at.z);
             long start = inside ? (enteredMs < 0 ? elapsed : enteredMs) : -1;
+            boolean completed = inside && elapsed - start >= endpoint.holdMs();
+            // A host tick can cross the hold threshold. Impacts at a later instant cannot hit an earlier departure.
+            if (completed && elapsed - start > endpoint.holdMs()) {
+                return new Body(participation, at, health, start, EXTRACTED, false);
+            }
             int hp = Math.max(0, health - damage);
             Outcome result = hp == 0 ? DEAD
-                    : inside && elapsed - start >= endpoint.holdMs() ? EXTRACTED
-                    : elapsed == DEPOT.durationMs() ? MISSING : ALIVE;
+                    : completed ? EXTRACTED : abandon ? ABANDONED : otherwise;
             return new Body(participation, at, hp, start, result, false);
         }
 
@@ -75,7 +82,7 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
             Objects.requireNonNull(loot);
             Objects.requireNonNull(sentry);
             bodies = List.copyOf(bodies);
-            if (startUnixSeconds <= 0 || elapsedMs < 0 || elapsedMs > DEPOT.durationMs() || bodies.size() < 2 || bodies.size() > 3
+            if (startUnixSeconds <= 0 || elapsedMs < 0 || bodies.size() < 2 || bodies.size() > 3
                     || bodies.stream().map(Body::participation).distinct().count() != bodies.size()
                     || bodies.stream().anyMatch(b -> b.enteredMs > elapsedMs)) {
                 throw new IllegalArgumentException("Invalid field scene");
@@ -96,9 +103,16 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
         Objects.requireNonNull(phase);
         if ((stamp.key.batch == 0) != (phase == FREE) || (plan == null) != (phase == FREE)
                 || plan != null && !DEPOT.map().equals(plan.map())) throw new IllegalArgumentException("Bad field plan");
+        long end = clock == null ? DEPOT.durationMs() : clock.deadlineMs();
         if (scene == null) {
-            if (phase == RUNNING || phase == SEALED) throw new IllegalArgumentException("Missing scene");
-        } else if (phase == FREE || phase == PREPARING || (phase == RUNNING) != (scene.elapsedMs < DEPOT.durationMs())
+            if (clock != null || phase == RUNNING || phase == SEALED) throw new IllegalArgumentException("Missing scene");
+        } else if (phase == FREE || phase == PREPARING || scene.elapsedMs > end
+                || (phase == RUNNING) != (scene.elapsedMs < end)
+                || clock != null && clock.announcedMs() != null && clock.announcedMs() > scene.elapsedMs
+                || scene.bodies.stream().anyMatch(b -> b.outcome == MAINTENANCE_EXIT
+                        && (clock == null || clock.notice() == null || phase == RUNNING)
+                        || b.outcome == ABANDONED && clock == null
+                        || b.outcome == MISSING && (phase == RUNNING || clock != null && clock.notice() != null))
                 || phase != RUNNING && scene.bodies.stream().anyMatch(b -> b.outcome == ALIVE)
                 || phase != RUNNING && phase != SEALED && scene.bodies.stream().anyMatch(b -> !b.recorded)) {
             throw new IllegalArgumentException("Inconsistent field phase");
@@ -106,6 +120,9 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
     }
 
     public Key key() { return stamp.key; }
+    public long deadlineMs() { return clock == null ? DEPOT.durationMs() : clock.deadlineMs(); }
+    public long remainingMs() { return scene == null ? 0 : deadlineMs() - scene.elapsedMs(); }
+    public boolean maintenance() { return clock != null && clock.notice() != null; }
     public boolean available() { return phase == FREE || phase == RETIRED; }
     static FieldRun vacant(String site) {
         return new FieldRun(new Stamp(new Key(site, 0, null), 0), null, FREE, null);
@@ -122,11 +139,11 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
     }
 
     private FieldRun next(Phase stage, Scene state) {
-        return new FieldRun(new Stamp(key(), Math.incrementExact(stamp.sequence)), plan, stage, state);
+        return new FieldRun(new Stamp(key(), Math.incrementExact(stamp.sequence)), plan, stage, state, clock);
     }
 
     /** Two members of one team always start on the same side. */
-    FieldRun start(UUID leader, UUID partner) {
+    FieldRun start(UUID leader, UUID partner, Maintenance.Clock timer) {
         require(PREPARING);
         var side = plan.shift() == Shift.FIRST ? Gate.WEST : Gate.EAST;
         var spawn = ROUTE.gate(side).spawn();
@@ -134,8 +151,14 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
         var team = List.of(new Body(leader, new Point(x, spawn.y0(), spawn.z0() + 0.5), 20, -1, ALIVE, false),
                 new Body(partner, new Point(x, spawn.y0(), spawn.z1() - 0.5), 20, -1, ALIVE, false));
         long anchor = java.time.Instant.now().getEpochSecond();
-        return next(RUNNING, new Scene(anchor, 0, Weather.CLEAR, false, false, false,
-                UUID.randomUUID(), UUID.randomUUID(), team));
+        return new FieldRun(new Stamp(key(), Math.incrementExact(stamp.sequence)), plan, RUNNING,
+                new Scene(anchor, 0, Weather.CLEAR, false, false, false, UUID.randomUUID(), UUID.randomUUID(), team), timer);
+    }
+
+    FieldRun announce(UUID notice) {
+        require(RUNNING);
+        return new FieldRun(new Stamp(key(), Math.incrementExact(stamp.sequence)), plan, phase, scene,
+                clock.announce(notice, scene.elapsedMs));
     }
 
     FieldRun joinScav(UUID actor) {
@@ -149,14 +172,25 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
                 List.of(scene.bodies.getFirst(), scene.bodies.get(1), body)));
     }
 
-    private Gate exit() { return plan.shift() == Shift.FIRST ? Gate.EAST : Gate.WEST; }
+    Gate exit() { return plan.shift() == Shift.FIRST ? Gate.EAST : Gate.WEST; }
 
     FieldRun advance(long elapsedMs) {
+        return advance(elapsedMs, Map.of(), Set.of());
+    }
+
+    FieldRun advance(long elapsedMs, Map<UUID, Integer> impacts, Set<UUID> abandoning) {
         require(RUNNING);
         if (elapsedMs < scene.elapsedMs) throw reject(STALE_FIELD);
-        long now = Math.min(elapsedMs, DEPOT.durationMs());
-        var bodies = scene.bodies.stream().map(b -> b.sample(exit(), now, b.position, 0)).toList();
-        return next(now == DEPOT.durationMs() ? SEALED : RUNNING,
+        if (elapsedMs > deadlineMs() && (!impacts.isEmpty() || !abandoning.isEmpty())) throw reject(STALE_FIELD);
+        for (var hit : impacts.entrySet()) {
+            if (scene.body(hit.getKey()).outcome != ALIVE || hit.getValue() < 0) throw reject(FORBIDDEN);
+        }
+        for (var actor : abandoning) if (scene.body(actor).outcome != ALIVE) throw reject(FORBIDDEN);
+        long now = Math.min(elapsedMs, deadlineMs());
+        var fallback = now < deadlineMs() ? ALIVE : maintenance() ? MAINTENANCE_EXIT : MISSING;
+        var bodies = scene.bodies.stream().map(b -> b.sample(exit(), now, b.position,
+                impacts.getOrDefault(b.participation, 0), abandoning.contains(b.participation), fallback)).toList();
+        return next(now == deadlineMs() ? SEALED : RUNNING,
                 new Scene(scene.startUnixSeconds, now, scene.weather, scene.open, scene.broken, scene.taken,
                         scene.loot, scene.sentry, bodies));
     }
@@ -166,7 +200,7 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
         if (damage < 0) throw new IllegalArgumentException("Negative damage");
         var body = scene.body(participation);
         if (body.outcome != ALIVE) throw reject(FORBIDDEN);
-        return next(RUNNING, scene.replace(body.sample(exit(), scene.elapsedMs, at, damage)));
+        return next(RUNNING, scene.replace(body.sample(exit(), scene.elapsedMs, at, damage, false, ALIVE)));
     }
 
     FieldRun change(Weather weather, boolean open, boolean broken, boolean take) {
@@ -188,7 +222,7 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
         for (var body : scene.bodies()) {
             if (body.outcome() != ALIVE && !body.recorded()) updated = updated.replace(body.recordResult());
         }
-        return updated == scene ? this : new FieldRun(stamp, plan, phase, updated);
+        return updated == scene ? this : new FieldRun(stamp, plan, phase, updated, clock);
     }
 
     FieldRun acknowledge(UUID participation) {

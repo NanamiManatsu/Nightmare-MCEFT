@@ -62,7 +62,7 @@ public final class FieldStore {
         for (String site : SITES) {
             var run = ledger.latest(site);
             if (run.phase() == RUNNING && verified(run.key()) && run.scene().bodies().size() == 2
-                    && window.allows(run.scene().elapsedMs(), DEPOT.durationMs())) return Optional.of(run);
+                    && window.allows(run.scene().elapsedMs(), run.deadlineMs())) return Optional.of(run);
         }
         return Optional.empty();
     }
@@ -86,6 +86,7 @@ public final class FieldStore {
     /** FIFO, polled by the host. Waiting neither spends equipment nor evicts an offline team. */
     public CompletionStage<Optional<FieldRun>> reserve(Session leader, Plan plan) {
         return store.submit(() -> {
+            if (sql.scheduled()) MaintenanceStore.requireOpen(sql);
             if (!DEPOT.map().equals(plan.map())) throw reject(WRONG_TEMPLATE);
             store.requireTeam(leader, plan);
             var prior = ledger.assignment(plan);

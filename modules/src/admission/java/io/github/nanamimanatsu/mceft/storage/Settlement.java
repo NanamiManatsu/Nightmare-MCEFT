@@ -30,7 +30,8 @@ public final class Settlement {
         return switch (outcome) {
             case ALIVE -> throw new IllegalStateException("No terminal outcome");
             case DEAD -> Grade.DEAD;
-            case MISSING -> Grade.MISSING;
+            case MISSING, ABANDONED -> Grade.MISSING;
+            case MAINTENANCE_EXIT -> Grade.SURVIVED;
             case EXTRACTED -> experience >= 200 || elapsedMs >= 420_000 ? Grade.SURVIVED : Grade.RUN_THROUGH;
         };
     }

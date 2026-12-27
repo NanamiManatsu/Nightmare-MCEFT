@@ -170,7 +170,8 @@ final class ScavLedger {
             }
             if (outcome.isEmpty()) continue;
             var saved = outcome.get();
-            boolean survived = body.outcome() == FieldRun.Outcome.EXTRACTED;
+            boolean survived = body.outcome() == FieldRun.Outcome.EXTRACTED
+                    || body.outcome() == FieldRun.Outcome.MAINTENANCE_EXIT;
             if (saved.experience() != admissions.settlements.experience(actor)
                     || saved.completedMs() > scene.elapsedMs()
                     || survived && run.completionMs(body) != saved.completedMs()

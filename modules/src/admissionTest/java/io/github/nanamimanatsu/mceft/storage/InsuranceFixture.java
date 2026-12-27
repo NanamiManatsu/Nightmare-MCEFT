@@ -19,9 +19,13 @@ class InsuranceFixture extends ScavFixture {
     int draws;
     long funding = FUNDING;
 
+    AdmissionStore trial(boolean fresh) throws Exception {
+        return fresh ? AdmissionStore.createInsured(file, catalog, 32) : AdmissionStore.openInsured(file, catalog, 32);
+    }
+
     @Override void openPool() throws Exception {
         boolean fresh = Files.notExists(file);
-        store = fresh ? AdmissionStore.createInsured(file, catalog, 32) : AdmissionStore.openInsured(file, catalog, 32);
+        store = trial(fresh);
         fields = store.fields();
         loot = store.loot();
         results = store.results();

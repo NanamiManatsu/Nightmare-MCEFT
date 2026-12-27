@@ -28,6 +28,7 @@ public final class AdmissionStore implements AutoCloseable {
     private final SettlementStore results;
     private final ScavStore scavs;
     private final InsuranceStore insurance;
+    private final MaintenanceStore maintenance;
     private final ThreadPoolExecutor writer;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Plan> confirmed = new HashMap<>();
@@ -95,6 +96,19 @@ public final class AdmissionStore implements AutoCloseable {
         return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 6, cut -> {});
     }
 
+    public static AdmissionStore createScheduled(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 7, cut -> {});
+    }
+
+    public static AdmissionStore openScheduled(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 7, cut -> {});
+    }
+
+    public MaintenanceStore maintenance() {
+        if (maintenance == null) throw new IllegalStateException("No maintenance service");
+        return maintenance;
+    }
+
     public InsuranceStore insurance() {
         if (insurance == null) throw new IllegalStateException("No insurance service");
         return insurance;
@@ -126,6 +140,7 @@ public final class AdmissionStore implements AutoCloseable {
             results = sql.settles() ? new SettlementStore(this, sql, ledger) : null;
             scavs = sql.scav() ? new ScavStore(this, sql, ledger) : null;
             insurance = sql.insured() ? new InsuranceStore(this, sql, ledger) : null;
+            maintenance = sql.scheduled() ? new MaintenanceStore(this, sql, ledger) : null;
             writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, backlog,
                     Thread.ofPlatform().name("mceft-admission").factory());
         } catch (SQLException | RuntimeException failure) {
@@ -182,6 +197,7 @@ public final class AdmissionStore implements AutoCloseable {
         if (fields != null) fields.unsubscribe(player);
         if (loot != null) loot.disconnect(player);
         if (scavs != null) scavs.disconnect(player);
+        if (maintenance != null) maintenance.disconnect(player);
         var pending = confirmed.values().stream().filter(p -> p.includes(player)).findFirst();
         if (pending.isPresent() && fields != null) {
             var reservation = fields.pending(pending.get());
@@ -202,6 +218,13 @@ public final class AdmissionStore implements AutoCloseable {
 
     public CompletionStage<View> view(Session session) {
         return submit(() -> ledger.view(player(session)));
+    }
+
+    Set<Plan> pendingTeams() { return new LinkedHashSet<>(confirmed.values()); }
+
+    void clearTeams() {
+        confirmed.values().forEach(fields::dequeue);
+        confirmed.clear();
     }
 
     boolean queued(UUID player) { return confirmed.values().stream().anyMatch(p -> p.includes(player)); }

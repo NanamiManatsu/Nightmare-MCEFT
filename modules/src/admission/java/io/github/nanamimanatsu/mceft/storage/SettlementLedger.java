@@ -136,7 +136,8 @@ final class SettlementLedger {
         var frozen = saved.orElseThrow();
         if (frozen.experience() != experience(actor) || frozen.completedMs() > field.scene().elapsedMs()
                 || frozen.grade() != Settlement.grade(body.outcome(), frozen.completedMs(), frozen.experience())
-                || body.outcome() == FieldRun.Outcome.EXTRACTED && frozen.completedMs() != field.completionMs(body)
+                || (body.outcome() == FieldRun.Outcome.EXTRACTED || body.outcome() == FieldRun.Outcome.MAINTENANCE_EXIT)
+                    && frozen.completedMs() != field.completionMs(body)
                 || frozen.equipmentVersion() != member.equipmentVersion() + 2) {
             throw new SQLException("Inconsistent outcome");
         }

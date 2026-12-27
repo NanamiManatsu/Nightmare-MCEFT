@@ -40,6 +40,10 @@ Set-Location modules
 
 [关局回保和任务埋藏](../tests/raid-insurance.md)使用独立 v6 库验证逐件投保、实际去向、到期和临时仓恢复。
 
+## M3 C5 计划维护
+
+[维护通知和幸存结算](../tests/raid-maintenance.md)在 v7 库分开验证计划维护、普通到期、主动放弃与意外中断。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。

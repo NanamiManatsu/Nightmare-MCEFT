@@ -49,6 +49,7 @@ public final class ScavStore {
             if (!FieldTemplate.DEPOT.map().equals(map)) throw reject(WRONG_TEMPLATE);
             var old = ledger.previous(player, Objects.requireNonNull(request));
             if (old.isPresent()) return old;
+            if (sql.scheduled()) MaintenanceStore.requireOpen(sql);
             ledger.requireClear(player);
             if (store.queued(player)) throw reject(ALREADY_QUEUED);
             if (admissions.current(player).isPresent()) throw reject(ALREADY_ACTIVE);

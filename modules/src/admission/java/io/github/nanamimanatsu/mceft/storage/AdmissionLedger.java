@@ -120,6 +120,7 @@ final class AdmissionLedger {
     }
 
     void requireAvailable(Plan plan) throws SQLException {
+        if (sql.scheduled()) MaintenanceStore.requireOpen(sql);
         for (var member : plan.members()) {
             var profile = inventory.profile(member.player());
             if (scavs != null) scavs.requireClear(member.player());
@@ -130,16 +131,20 @@ final class AdmissionLedger {
 
     void cancel(Plan plan, boolean pending, FieldRun reservation) throws SQLException {
         sql.transaction(() -> {
-            var prior = decision(plan);
-            if (prior.isEmpty()) {
-                if (!pending) throw reject(NOT_READY);
-                if (reservation != null) FieldLedger.save(sql, reservation, reservation.cleaning());
-                sql.update("INSERT INTO admissions(request,plan) VALUES (?,?)", plan.request(), JSON.toJson(plan));
-            } else if (!prior.get().cancelled()) {
-                throw reject(ALREADY_ACTIVE);
-            }
+            cancelInTransaction(plan, pending, reservation);
             return null;
         });
+    }
+
+    void cancelInTransaction(Plan plan, boolean pending, FieldRun reservation) throws SQLException {
+        var prior = decision(plan);
+        if (prior.isEmpty()) {
+            if (!pending) throw reject(NOT_READY);
+            if (reservation != null) FieldLedger.save(sql, reservation, reservation.cleaning());
+            sql.update("INSERT INTO admissions(request,plan) VALUES (?,?)", plan.request(), JSON.toJson(plan));
+        } else if (!prior.get().cancelled()) {
+            throw reject(ALREADY_ACTIVE);
+        }
     }
 
     Receipt admit(Plan plan) throws SQLException { return admit(plan, null); }
@@ -168,7 +173,8 @@ final class AdmissionLedger {
             var result = result(plan.leader().player(), plan).orElseThrow();
             if (reservation != null) {
                 var partner = result(plan.partner().player(), plan).orElseThrow();
-                FieldLedger.save(sql, reservation, reservation.start(result.participation(), partner.participation()));
+                var clock = sql.scheduled() ? MaintenanceStore.clock(sql) : null;
+                FieldLedger.save(sql, reservation, reservation.start(result.participation(), partner.participation(), clock));
             }
             audit();
             probe.accept(Cut.BEFORE_COMMIT);
@@ -210,6 +216,7 @@ final class AdmissionLedger {
             items += inventory.validate(inventory.profile(player), current(player), roots);
         }
         if (insurance != null) items += insurance.audit(roots);
+        if (sql.scheduled()) MaintenanceStore.audit(sql);
         if (items != sql.integer("SELECT count(*) FROM items")
                 || roots.size() != sql.integer("SELECT count(*) FROM roots")
                 || participants != sql.integer("SELECT count(*) FROM participants")) {
