@@ -1,0 +1,298 @@
+package io.github.nanamimanatsu.packprobe;
+
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
+
+import java.util.ArrayDeque;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+
+import static io.github.nanamimanatsu.packprobe.StashMouse.Point;
+import static io.github.nanamimanatsu.packprobe.StashRead.*;
+import static org.lwjgl.glfw.GLFW.*;
+
+/** One operation at a time, gated on the acknowledged stash version and rendered frames. */
+final class StashPlayback {
+    private static final String BAG = "canvas_pack", CELL = "cell", WATER = "flask";
+    private static final String STACK = "ceramic_bead", SAFE = "safe_case";
+    private static final Point BAG_SLOT = new Point(720, 510), SPLIT = root(7, 4);
+    private record Action(String name, Runnable run, boolean commits) {}
+    private final ArrayDeque<Action> actions = new ArrayDeque<>();
+    private final StringBuilder trace = new StringBuilder();
+    private final Minecraft mc;
+    private final StashMouse mouse;
+    private final StashRead ui;
+    private long version = 7; // C11 already rotated the original bag.
+    private int delay;
+    private UUID beads;
+    private CompletableFuture<?> reload;
+
+    StashPlayback(Minecraft mc) {
+        this.mc = mc;
+        mouse = new StashMouse(mc);
+        ui = new StashRead(mc);
+        ordinary();
+        shortcut();
+        nested();
+        water();
+    }
+
+    private void step(String name, Runnable work) { actions.add(new Action(name, work, false)); }
+    private void change(String name, Runnable work) { actions.add(new Action(name, work, true)); }
+    private void picture(String name) { step("show " + name, () -> ClientCheck.screenshot(mc, name)); }
+
+    boolean tick() {
+        if (reload != null) {
+            if (!reload.isDone()) return false;
+            reload.join();
+            reload = null;
+            delay = 6;
+        }
+        if (delay-- > 0 || ui.version() < version) return false;
+        check(ui.version() == version, "Unexpected extra commit");
+        if (actions.isEmpty()) {
+            PackCheck.write("inventory.tsv", trace.toString().strip());
+            return true;
+        }
+        var action = actions.remove();
+        String event = version + "\t" + action.name();
+        System.out.println("C12 " + event);
+        trace.append(event).append('\n');
+        action.run().run();
+        if (action.commits()) version++;
+        delay = 4;
+        return false;
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new IllegalStateException(message);
+    }
+
+    private void escape() { ClientCheck.press(mc, GLFW_KEY_ESCAPE); }
+    private void ctrl(Point point, int key) { mouse.click(point, 0, key); }
+
+    private void single(Point point, String id) {
+        int layers = ui.layers().size();
+        mouse.click(point, 0, 0);
+        check(ui.id(id).equals(field(ui.state("firstClick"), "id")) && ui.state("selected") == null
+                && ui.layers().size() == layers && ui.state("menu") == null, "Single click did not select " + id);
+    }
+
+    private void menu(Point point, String id) {
+        int layers = ui.layers().size();
+        mouse.click(point, 1, 0);
+        check(ui.id(id).equals(field(field(ui.state("menu"), "item"), "id"))
+                && ui.state("selected") == null && ui.layers().size() == layers, "Missing menu for " + id);
+    }
+
+    private void twice(Point point, String id, boolean container) {
+        int layers = ui.layers().size();
+        long start = Util.getMillis();
+        single(point, id);
+        mouse.click(point, 0, 0);
+        check(Util.getMillis() - start <= 300, "Replay exceeded double-click interval");
+        if (container) {
+            check(ui.state("selected") == null && ui.layers().size() == layers + 1 && ui.id(id).equals(
+                    field(field(field(ui.layers().getLast(), "grid"), "item"), "id")), "Expected space of " + id);
+        } else check(ui.id(id).equals(ui.state("selected")) && ui.layers().size() == layers, "Expected detail");
+    }
+
+    private void ordinary() {
+        step("hover", () -> {
+            check(!mc.mouseHandler.isMouseGrabbed() && mc.player.getInventory().selected == 3,
+                    "Stash cursor or hotbar not isolated");
+            ClientCheck.press(mc, GLFW_KEY_1);
+            ClientCheck.press(mc, GLFW_KEY_T);
+            ui.location(BAG, 4, 6);
+            beads = ui.id(STACK);
+            mouse.move(ui.item(CELL));
+        });
+        step("select", () -> {
+            check(mc.player.getInventory().selected == 3, "Hotbar changed inside stash");
+            check(ui.id(CELL).equals(field(ui.state("hovered"), "id")), "Missing hover");
+            single(ui.item(CELL), CELL);
+        });
+        step("right button", () -> menu(ui.item(CELL), CELL));
+        picture("context");
+        step("view", () -> {
+            escape();
+            twice(ui.item(CELL), CELL, false);
+        });
+        picture("detail");
+        step("open", () -> {
+            escape();
+            twice(ui.item(BAG), BAG, true);
+        });
+        picture("pack");
+        step("no space", () -> {
+            escape();
+            ctrl(ui.item(WATER), GLFW_KEY_LEFT_CONTROL);
+            check((long) ui.state("noSpaceUntil") > Util.getMillis(), "Expected no destination");
+        });
+        step("split right", () -> split(GLFW_KEY_RIGHT_CONTROL));
+        picture("split");
+        step("cancel split", () -> {
+            escape();
+            check(ui.state("draft") == null && ui.number(STACK, "quantity") == 8, "Cancelled split changed stack");
+        });
+        change("split left", () -> {
+            split(GLFW_KEY_LEFT_CONTROL);
+            ClientCheck.press(mc, GLFW_KEY_ENTER);
+        });
+        change("merge", () -> {
+            var halves = ui.entries().stream().filter(e -> (int) field(e, "quantity") == 4).toList();
+            check(halves.size() == 2 && ui.entries().size() == 7, "Expected 4 + 4");
+            mouse.drag(SPLIT, root(3, 0), 0);
+            mouse.release(0);
+        });
+    }
+
+    private void split(int code) {
+        mouse.drag(ui.item(STACK), SPLIT, code);
+        mouse.release(code);
+        var draft = ui.state("draft");
+        check("4".equals(field(draft, "digits")) && (boolean) field(draft, "selected"), "Expected half selected");
+    }
+
+    private void shortcut() {
+        change("equip left Alt", () -> {
+            check(ui.id(STACK).equals(beads) && ui.number(STACK, "quantity") == 8, "Merge changed stack identity");
+            ctrl(ui.item(BAG), GLFW_KEY_LEFT_ALT);
+        });
+        step("Ctrl down on water", () -> {
+            check("bag".equals(field(ui.named(BAG), "slot")), "Alt did not equip");
+            mouse.move(ui.item(WATER));
+            mouse.button(0, GLFW_PRESS, GLFW_KEY_LEFT_CONTROL);
+        });
+        change("Ctrl release water", () -> {
+            check(ui.state("quickClick") != null && field(ui.named(WATER), "container") == null,
+                    "Quick transfer before mouse release");
+            mouse.release(GLFW_KEY_LEFT_CONTROL);
+        });
+        change("return water", () -> {
+            check(ui.hasParent(WATER, BAG), "Missing water");
+            ctrl(bagCell(0), GLFW_KEY_RIGHT_CONTROL);
+        });
+        change("whole stack left Ctrl", () -> {
+            ui.location(WATER, 0, 0);
+            ctrl(ui.item(STACK), GLFW_KEY_LEFT_CONTROL);
+        });
+        change("whole stack right Ctrl", () -> {
+            check(ui.hasParent(STACK, BAG) && ui.number(STACK, "quantity") == 8, "Lost part of stack");
+            ctrl(bagCell(0), GLFW_KEY_RIGHT_CONTROL);
+        });
+        change("battery right Ctrl", () -> {
+            check(ui.id(STACK).equals(beads) && ui.number(STACK, "quantity") == 8
+                    && field(ui.named(STACK), "container") == null, "Expected whole stack back");
+            ctrl(ui.item(CELL), GLFW_KEY_RIGHT_CONTROL);
+        });
+        step("inline menu", () -> {
+            check(ui.hasParent(CELL, BAG), "Expected battery in pack");
+            menu(bagCell(0), CELL);
+        });
+        step("inline detail", () -> {
+            escape();
+            twice(bagCell(0), CELL, false);
+        });
+        change("unequip right Alt", () -> {
+            escape();
+            ctrl(BAG_SLOT, GLFW_KEY_RIGHT_ALT);
+        });
+        step("hold above slot", () -> mouse.drag(ui.item(BAG), BAG_SLOT, 0));
+        step("hold until released", () -> {
+            check((boolean) ui.state("dragging") && (boolean) ui.state("validDrop"), "Equip preview missing");
+            check(ui.hasParent(CELL, BAG) && field(ui.named(BAG), "slot") == null, "Moved before release");
+            ClientCheck.screenshot(mc, "hold");
+        });
+        change("release over slot", () -> mouse.release(0));
+        change("Ctrl unequip", () -> {
+            check("bag".equals(field(ui.named(BAG), "slot")), "Expected equipped bag");
+            ctrl(BAG_SLOT, GLFW_KEY_LEFT_CONTROL);
+        });
+        change("Alt equip", () -> ctrl(ui.item(BAG), GLFW_KEY_RIGHT_ALT));
+    }
+
+    private void nested() {
+        change("case into bag", () -> ctrl(ui.item(SAFE), GLFW_KEY_LEFT_CONTROL));
+        step("open inline case", () -> {
+            check(ui.hasParent(SAFE, BAG), "Nested case missing");
+            twice(bagCell(1), SAFE, true);
+        });
+        step("open equipped", () -> {
+            escape();
+            menu(BAG_SLOT, BAG);
+            escape();
+            twice(BAG_SLOT, BAG, true);
+        });
+        step("move bag window", () -> {
+            Object front = ui.layers().getLast();
+            var from = new Point((int) field(front, "x") + 28, (int) field(front, "y") + 10);
+            mouse.drag(from, new Point(456, 182), 0);
+            mouse.release(0);
+        });
+        step("window menu", () -> menu(ui.floating(0), CELL));
+        step("window detail", () -> {
+            escape();
+            twice(ui.floating(0), CELL, false);
+        });
+        step("window nested", () -> {
+            escape();
+            twice(ui.floating(1), SAFE, true);
+        });
+        picture("nested");
+        step("refuse self", () -> mouse.drag(bagCell(1), ui.floating(0), 0));
+        step("release invalid", () -> {
+            check((boolean) ui.state("dragging") && !(boolean) ui.state("validDrop"), "Accepted own contents");
+            mouse.release(0);
+        });
+        change("window battery left Ctrl", () -> {
+            check(ui.layers().size() == 2 && ui.hasParent(SAFE, BAG), "Incorrect nesting");
+            escape();
+            ctrl(ui.floating(0), GLFW_KEY_LEFT_CONTROL);
+        });
+        change("window case right Ctrl", () -> {
+            check(field(ui.named(CELL), "container") == null && ui.number(CELL, "charge") == 72, "Changed battery");
+            ctrl(ui.floating(1), GLFW_KEY_RIGHT_CONTROL);
+        });
+        change("leave bag in stash", () -> {
+            escape();
+            check(ui.layers().isEmpty(), "Unclosed container");
+            ctrl(BAG_SLOT, GLFW_KEY_LEFT_ALT);
+        });
+    }
+
+    private void use(int expected) {
+        menu(ui.item(WATER), WATER);
+        var menu = ui.state("menu");
+        mouse.click(new Point((int) field(menu, "x") + 45, (int) field(menu, "y") + 32), 0, 0);
+        var draft = ui.state("draft");
+        check(String.valueOf(expected).equals(field(draft, "digits")) && (boolean) field(draft, "selected"),
+                "Expected current amount preselected");
+    }
+
+    private void water() {
+        step("full flask", () -> use(60));
+        picture("use");
+        change("drink 20", () -> {
+            mc.screen.charTyped('2', 0);
+            mc.screen.charTyped('0', 0);
+            ClientCheck.press(mc, GLFW_KEY_ENTER);
+        });
+        step("partly full", () -> {
+            check(ui.number(WATER, "remaining") == 40, "Expected 40");
+            use(40);
+            escape();
+        });
+        step("reload resources", () -> reload = mc.reloadResourcePacks());
+        step("after reload", () -> {
+            check(ui.entries().size() == 6, "Unexpected entry count");
+            twice(ui.item(BAG), BAG, true);
+            escape();
+            use(40);
+            escape();
+            menu(ui.item(CELL), CELL);
+        });
+        picture("reload");
+        step("close", this::escape);
+    }
+}

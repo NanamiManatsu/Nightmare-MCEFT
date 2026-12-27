@@ -4,6 +4,7 @@ import io.github.nanamimanatsu.packprobe.mixin.KeyState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -14,10 +15,12 @@ import org.lwjgl.glfw.GLFW;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
+import java.nio.file.Files;
 
 @EventBusSubscriber(modid = PackCheck.ID, value = Dist.CLIENT)
 public final class ClientCheck {
-    private enum Phase { JOIN, BEFORE, OPEN, CLOSE, STASH, ROTATED, MOVED, BACK, AFTER, RETURN, DONE }
+    private enum Phase { JOIN, CHAT, BEFORE, OPEN, CLOSE, STASH, ROTATED, MOVED, ACTIONS, BACK, CHAT_BACK, AFTER, RETURN, DONE }
+    private static StashPlayback inventory;
     private static Phase phase = Phase.JOIN;
     private static int ticks;
     private static boolean paired;
@@ -44,10 +47,19 @@ public final class ClientCheck {
             case JOIN -> {
                 if (mc.screen != null || mc.player.tickCount < 230) return;
                 paired = PackCheck.recordMods();
+                var target = mc.getMainRenderTarget();
+                PackCheck.write("pixels", target.width + "x" + target.height);
+                if (Files.exists(PackCheck.ROOT.resolve("inventory"))) inventory = new StashPlayback(mc);
                 keys = mappings(mc);
                 PackCheck.write("keys.tsv", keys);
                 PackCheck.write("packs.txt", String.join("\n", mc.getResourcePackRepository().getSelectedIds()));
-                checkR(mc);
+                press(mc, GLFW.GLFW_KEY_4);
+                press(mc, GLFW.GLFW_KEY_T);
+                next(Phase.CHAT);
+            }
+            case CHAT -> {
+                if (!(mc.screen instanceof ChatScreen)) return;
+                closeChat(mc, 3);
                 next(Phase.BEFORE);
             }
             case BEFORE -> {
@@ -85,12 +97,23 @@ public final class ClientCheck {
             }
             case MOVED -> {
                 screenshot(mc, "moved");
-                press(mc, GLFW.GLFW_KEY_ESCAPE);
-                next(Phase.BACK);
+                if (inventory != null) next(Phase.ACTIONS);
+                else leave(mc);
+            }
+            case ACTIONS -> {
+                if (inventory.tick()) leave(mc);
             }
             case BACK -> {
                 if (mc.screen != null) return;
-                checkR(mc);
+                if (!mc.mouseHandler.isMouseGrabbed() || mc.player.getInventory().selected != 3)
+                    throw new IllegalStateException("Hotbar or cursor changed in stash");
+                press(mc, GLFW.GLFW_KEY_1);
+                press(mc, GLFW.GLFW_KEY_T);
+                next(Phase.CHAT_BACK);
+            }
+            case CHAT_BACK -> {
+                if (!(mc.screen instanceof ChatScreen)) return;
+                closeChat(mc, 0);
                 next(Phase.AFTER);
             }
             case AFTER -> {
@@ -111,6 +134,19 @@ public final class ClientCheck {
                 mc.stop();
             }
         }
+    }
+
+    private static void closeChat(Minecraft mc, int expectedSlot) {
+        if (mc.mouseHandler.isMouseGrabbed() || mc.player.getInventory().selected != expectedSlot)
+            throw new IllegalStateException("Chat and hotbar not restored");
+        press(mc, GLFW.GLFW_KEY_ESCAPE);
+        if (mc.screen != null) throw new IllegalStateException("Chat did not close");
+        checkR(mc);
+    }
+
+    private static void leave(Minecraft mc) {
+        press(mc, GLFW.GLFW_KEY_ESCAPE);
+        next(Phase.BACK);
     }
 
     private static double scale(Minecraft mc) {
@@ -140,7 +176,8 @@ public final class ClientCheck {
                     var key = (KeyState) k;
                     return k.getName() + "=" + key.mceftCheck$held() + "/" + key.mceftCheck$pending();
                 }).sorted().toList());
-        trace.append(phase).append('\t').append(moment).append('\t').append(lastScreen)
+        trace.append(phase).append('\t').append(moment).append('\t')
+                .append(mc.screen == null ? "-" : mc.screen.getClass().getName())
                 .append('\t').append(state).append('\n');
         return state;
     }
@@ -169,13 +206,13 @@ public final class ClientCheck {
                 .map(k -> k.getName() + "\t" + k.getKey().getName()).sorted().toList());
     }
 
-    private static void press(Minecraft mc, int key) {
+    static void press(Minecraft mc, int key) {
         long window = mc.getWindow().getWindow();
         mc.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_PRESS, 0);
         mc.keyboardHandler.keyPress(window, key, 0, GLFW.GLFW_RELEASE, 0);
     }
 
-    private static void screenshot(Minecraft mc, String name) {
+    static void screenshot(Minecraft mc, String name) {
         try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             image.writeToFile(PackCheck.WORK.resolve(name + ".png"));
         } catch (IOException e) {

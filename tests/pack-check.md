@@ -18,9 +18,11 @@
 
 ### R 的实际冲突范围
 
-客户端注册了 102 条按键映射。两次启动及各自退出整备或背包时的结果相同。R 同时分配给 `key.majomagic.magic`、`cadeditor.key.snbt_editor` 和 `axiom.keybind.toggle_replace_mode_cap`。U 同时分配给魔法接受和 Xaero 航点。本项仅触发 R 与原版 E、Esc。
+客户端注册了 102 条按键映射。两次启动及各自退出整备或背包时的结果相同。R 同时分配给 `key.majomagic.magic`、`cadeditor.key.snbt_editor` 和 `axiom.keybind.toggle_replace_mode_cap`。U 同时分配给魔法接受和 Xaero 航点。原版 E、Esc 与 R 分别核对。后续回放还会在 R 前复核热栏和聊天。
 
 在主世界按下 R，三者均收到按下状态，魔法和 Axiom 各有一次排队点击，CAD 打开 Guapi 界面。只据此确认键位分发。是否成功施放技能或修改编辑模式需要对应玩法条件。整备拖动时，在按下前、按下、释放、随后 10 个客户端刻四次读取，三键都未按下且待处理点击为 0。退出后原界面和原队列行为恢复。脚本经游戏键盘处理器派发，拖放经屏幕鼠标事件。未操纵桌面，不覆盖硬件键鼠、焦点切走或按住键跨界面。
+
+[扩展鼠标回放](pack-inventory.md)单独检查 Ctrl、Alt、数量、浮窗、重载和两种尺寸。
 
 ## 复跑
 

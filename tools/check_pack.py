@@ -76,7 +76,7 @@ def copy(source, target):
     shutil.copyfile(source, target)
 
 
-def stage(instance, case, paired):
+def stage(instance, case, paired, size, inventory):
     require(re.fullmatch(r"[a-z0-9]{1,32}", case) and case != "unset", "Invalid case")
     root = BUILD / "pack-trials" / ("case-" + case)
     require(root.resolve() == root and not root.exists(), "Use a fresh isolated case")
@@ -110,7 +110,12 @@ def stage(instance, case, paired):
     selected = next(line.split(":", 1)[1] for line in (instance / "options.txt").read_text(
         "utf-8-sig").splitlines() if line.startswith("resourcePacks:"))
     require(resource == json.loads(selected), "Recheck resource pack selection")
-    (client / "options.txt").write_text(OPTIONS + "resourcePacks:" + json.dumps(
+    width, height = size.split("x")
+    options = OPTIONS.replace("Width:1280", "Width:" + width).replace("Height:800", "Height:" + height)
+    (root / "size").write_text(size, encoding="ascii")
+    if inventory:
+        (root / "inventory").touch()
+    (client / "options.txt").write_text(options + "resourcePacks:" + json.dumps(
         resource, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     copy(BUILD / "pack-check" / "pack-check.jar", client / "mods" / "pack-check.jar")
     if paired:
@@ -196,14 +201,27 @@ def compare(baseline, root):
 
     def outside(test):
         return [row for row in table(test / "client/r.tsv")
-                if row.split("\t")[0] in ("JOIN", "BEFORE", "BACK", "AFTER")]
+                if row.split("\t")[0] in ("CHAT", "BEFORE", "CHAT_BACK", "AFTER")]
 
     ordinary = outside(baseline)
     require(len(ordinary) == 8 and outside(root) == ordinary, "Unexpected R behaviour outside the stash")
     (root / "compared").write_text(baseline.name + "\n", encoding="ascii")
 
 
-def run(instance, case, baseline):
+def verify_screen(root, size, inventory):
+    width, height = map(int, size.split("x"))
+    require((root / "client/pixels").read_text(encoding="utf-8").strip() == size, "Unexpected framebuffer")
+    if inventory:
+        require((root / "client/inventory.tsv").is_file(), "Missing action trace")
+        for name in ("context", "detail", "pack", "split", "hold", "nested", "use", "reload"):
+            with (root / "client" / (name + ".png")).open("rb") as file:
+                header = file.read(24)
+            require(header[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(header[16:20]) == width
+                    and int.from_bytes(header[20:24]) == height, "Wrong screenshot dimensions " + name)
+
+
+def run(instance, case, baseline, size, inventory):
+    require(not inventory or baseline, 'Inventory needs a clean comparison case')
     paired = baseline is not None
     if paired:
         require(re.fullmatch(r"[a-z0-9]{1,32}", baseline), "Invalid baseline name")
@@ -216,7 +234,7 @@ def run(instance, case, baseline):
     require('JAVA_VERSION="21.' in (home / "release").read_text("utf-8"), "Select JDK 21")
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
     subprocess.run([*task, "packCheckJar", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
-    root, manifest, player = stage(instance.resolve(strict=True), case, paired)
+    root, manifest, player = stage(instance.resolve(strict=True), case, paired, size, inventory)
     if paired:
         subprocess.run([*task, "seedPackCheck", "-PpackCase=" + case], cwd=MODULES, check=True, timeout=90)
     print("Prepared", case, "paired" if paired else "baseline", flush=True)
@@ -240,6 +258,7 @@ def run(instance, case, baseline):
             if server.poll() is None:
                 (root / "stop").touch()
                 server.wait(timeout=180)
+    verify_screen(root, size, inventory)
     if paired:
         subprocess.run([*task, "auditPackCheck", "-PpackCase=" + case], cwd=MODULES, check=True, timeout=90)
         compare(reference, root)
@@ -252,4 +271,6 @@ if __name__ == "__main__":
     parser.add_argument("instance", type=Path, help="Local version directory")
     parser.add_argument("case")
     parser.add_argument("--baseline", help="Add the ordinary JAR on both sides and compare with this clean case")
+    parser.add_argument("--size", choices=["1280x800", "1280x720", "1920x1080"], default="1280x800")
+    parser.add_argument("--inventory", action="store_true", help="Run the extended stash exercise")
     run(**vars(parser.parse_args()))

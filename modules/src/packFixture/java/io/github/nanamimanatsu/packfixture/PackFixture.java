@@ -37,13 +37,28 @@ public final class PackFixture {
         try (var previous = new StashService(seed, catalog); var current = new StashService(stashes, catalog)) {
             var start = previous.handle(player, false, null, 0, "enter").view();
             var end = current.handle(player, false, null, 0, "enter").view();
+            boolean inventory = Files.exists(root.resolve("inventory"));
             var expected = start.items().stream().map(entry -> {
+                if (inventory) {
+                    Grid grid = switch (entry.template().key()) {
+                        // The case returned to (3,0), leaving the first row's last two columns free.
+                        case "mceft:canvas_pack" -> new Grid("main", 8, 0, Rotation.NORMAL);
+                        case "mceft:ceramic_bead" -> new Grid("main", 1, 0, Rotation.NORMAL);
+                        case "mceft:flask" -> new Grid("main", 0, 0, Rotation.NORMAL);
+                        case "mceft:cell" -> new Grid("main", 2, 0, Rotation.NORMAL);
+                        case "mceft:safe_case" -> new Grid("main", 3, 0, Rotation.NORMAL);
+                        default -> entry.grid();
+                    };
+                    return new StashService.Entry(entry.id(), entry.template(), entry.quantity(), entry.charge(),
+                            null, grid, null, entry.template().key().equals("mceft:flask") ? 40 : entry.remaining(),
+                            entry.durability());
+                }
                 if (!entry.template().key().equals("mceft:canvas_pack")) return entry;
                 return new StashService.Entry(entry.id(), entry.template(), entry.quantity(), entry.charge(),
                         null, new Grid("main", 4, 6, Rotation.QUARTER_TURN), null, entry.remaining(), entry.durability());
             }).toList();
-            if (end.version() != start.version() + 1 || !expected.equals(end.items()))
-                throw new IllegalStateException("Expected one 90-degree rotation to (4,6), same items and charges");
+            if (end.version() != start.version() + (inventory ? 18 : 1) || !expected.equals(end.items()))
+                throw new IllegalStateException("Mismatch in stash commits, identities, coordinates or charges");
             Files.writeString(root.resolve("verified"), start.version() + " -> " + end.version() + "\n",
                     StandardOpenOption.CREATE_NEW);
         }
