@@ -23,7 +23,7 @@ public final class Avatar {
         return body.prone() ? LOW : dimensions(body.height());
     }
 
-    static EntityDimensions dimensions(double height) {
+    public static EntityDimensions dimensions(double height) {
         float h = (float) (1.35 + .45 * height);
         return EntityDimensions.scalable(.6f, h).withEyeHeight(h - .18f);
     }

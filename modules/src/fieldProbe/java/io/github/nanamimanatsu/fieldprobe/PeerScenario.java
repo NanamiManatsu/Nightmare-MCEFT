@@ -34,6 +34,7 @@ final class PeerScenario implements PeerHost {
     private final MinecraftServer server;
     private final Path directory;
     private final JumpAudit jump;
+    private final ObserverAudit observation;
     private final AdmissionStore store;
     private final FieldStore fields;
     private final TrialGround west, east;
@@ -63,6 +64,7 @@ final class PeerScenario implements PeerHost {
         b = new Seat(2, apart ? 3 : 2);
         solo = phase.equals("controls");
         jump = solo && Boolean.getBoolean("mceft.trial.jump") ? new JumpAudit() : null;
+        observation = !solo && Boolean.getBoolean("mceft.trial.observe") ? new ObserverAudit() : null;
         peers = solo ? List.of(a) : List.of(a, b);
         giver = second ? b : a;
         receiver = second ? a : b;
@@ -193,6 +195,19 @@ final class PeerScenario implements PeerHost {
             }
         }
 
+        Posture observed() {
+            // Do not reveal entities not already paired by vanilla, even in the same room.
+            for (var actor : room.seats) {
+                if (actor == this || actor.exited || actor.player.serverLevel() != player.serverLevel()
+                        || actor.player.isInvisibleTo(player) || actor.body().outcome() != Outcome.ALIVE
+                        || !player.serverLevel().getChunkSource().chunkMap.getPlayersWatching(actor.player).contains(player))
+                    continue;
+                var f = actor.pilot.frame;
+                return new Posture(actor.player.getId(), (float) f.body().height(), f.ground());
+            }
+            return Posture.NONE;
+        }
+
         void send() {
             if (player == null) return;
             if (cue == LOBBY || cue == HOME || cue == DONE || exited) {
@@ -217,7 +232,7 @@ final class PeerScenario implements PeerHost {
             PacketDistributor.sendToPlayer(player, new Update(token, cue, s.elapsedMs(), f.feet().x, f.feet().y,
                     f.feet().z, f.baseYaw(), player.getXRot(), (float) f.body().height(),
                     (float) f.body().lean(), (float) f.body().stamina(), load.grams(), charge, version(),
-                    s.open(), start, exit, navigation));
+                    s.open(), start, exit, observed(), navigation));
         }
 
         void returned() {
@@ -252,7 +267,7 @@ final class PeerScenario implements PeerHost {
             this.site = site;
             pair = people.pair(leader, second ? 2 : 1);
             run = new TrialTeams(store).enter(pair, site);
-            run = await(fields.move(pair.leader(), run.stamp(), new Point(1.12, 64, 7.5)));
+            run = await(fields.move(pair.leader(), run.stamp(), new Point(observation == null ? 1.12 : 2.4, 64, 7.5)));
             if (!apart) run = await(fields.move(pair.partner(), run.stamp(), new Point(.5, 64, 7.5)));
             site.project(run);
             footsteps = new FieldFootsteps(run.key());
@@ -282,6 +297,9 @@ final class PeerScenario implements PeerHost {
                 if (step.sequence() == 1) PacketDistributor.sendToPlayer(peer.player, sound);
             }
             if (jump != null && cue == CLOSED) jump.record(run.scene().elapsedMs(), a.pilot.frame, a.self);
+            if (observation != null && cue == CLOSED) for (var peer : seats) {
+                observation.record(run.scene().elapsedMs(), peer.n, peer.pilot.frame, peer.self, peer.other);
+            }
             seats.forEach(Seat::returned);
         }
 
@@ -369,6 +387,7 @@ final class PeerScenario implements PeerHost {
                     "cross-field observation");
         } else check(a.self > 0 && b.self > 0 && a.self == b.other && a.other == b.self, "missing peer contacts");
         if (jump != null) jump.finish(directory);
+        if (observation != null) observation.finish(directory, phase);
         one.close();
         if (apart) two.close();
         mark(HOME);

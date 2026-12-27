@@ -22,7 +22,7 @@ final class PeerProtocol {
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
                          Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps) {
-        var wire = event.registrar("4");
+        var wire = event.registrar("5");
         wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
@@ -52,10 +52,48 @@ final class PeerProtocol {
         @Override public Type<Sound> type() { return TYPE; }
     }
 
+    /** The two-seat trial has at most one other tracked body. Zero means no observer access. */
+    record Posture(int entity, float height, boolean ground) {
+        static final Posture NONE = new Posture(0, 1, true);
+
+        Posture {
+            if (entity < 0 || !Float.isFinite(height) || height < 0 || height > 1
+                    || entity == 0 && (height != 1 || !ground)) throw new IllegalArgumentException("Invalid posture");
+        }
+
+        void write(FriendlyByteBuf b) {
+            b.writeVarInt(entity);
+            if (entity != 0) {
+                b.writeFloat(height);
+                b.writeBoolean(ground);
+            }
+        }
+
+        static Posture read(FriendlyByteBuf b) {
+            int id = b.readVarInt();
+            return id == 0 ? NONE : new Posture(id, b.readFloat(), b.readBoolean());
+        }
+    }
+
     /** Per-player view. No peer coordinates, private inventories or unsearched child properties. */
     record Update(UUID token, Cue cue, long ms, double x, double y, double z, float yaw, float pitch,
                   float height, float lean, float stamina, int grams, int charge, long version,
-                  boolean door, boolean start, int exitMs, CarriedNavigation navigation) implements CustomPacketPayload {
+                  boolean door, boolean start, int exitMs, Posture observed,
+                  CarriedNavigation navigation) implements CustomPacketPayload {
+        Update {
+            if (observed.entity() != 0 && !(cue.ordinal() >= Cue.ENTER.ordinal() && cue.ordinal() < Cue.RETURN.ordinal()))
+                throw new IllegalArgumentException("Posture outside a two-seat field");
+        }
+
+        boolean current(Bind binding, long last) {
+            return binding != null && binding.token().equals(token) && ms >= last;
+        }
+
+        boolean visibleTo(Bind binding, String dimension, int self) {
+            return observed.entity() != 0 && observed.entity() != self && binding != null
+                    && binding.token().equals(token) && binding.dimension().equals(dimension);
+        }
+
         static final Type<Update> TYPE = key("view");
         static final StreamCodec<FriendlyByteBuf, Update> CODEC = StreamCodec.of((b, m) -> {
             b.writeUUID(m.token);
@@ -66,14 +104,15 @@ final class PeerProtocol {
             b.writeFloat(m.height); b.writeFloat(m.lean); b.writeFloat(m.stamina);
             b.writeVarInt(m.grams); b.writeByte(m.charge); b.writeVarLong(m.version);
             b.writeBoolean(m.door); b.writeBoolean(m.start); b.writeVarInt(m.exitMs);
+            m.observed.write(b);
             b.writeEnum(m.navigation.chart()); b.writeByte(m.navigation.compassSlot());
         }, b -> new Update(b.readUUID(), b.readEnum(Cue.class), b.readVarLong(), b.readDouble(), b.readDouble(),
                 b.readDouble(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(),
                 b.readVarInt(), b.readByte(), b.readVarLong(), b.readBoolean(), b.readBoolean(), b.readVarInt(),
-                new CarriedNavigation(b.readEnum(CarriedNavigation.Chart.class), b.readByte())));
+                Posture.read(b), new CarriedNavigation(b.readEnum(CarriedNavigation.Chart.class), b.readByte())));
 
         static Update lobby(UUID token, Cue cue) {
-            return new Update(token, cue, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, false, false, 0, CarriedNavigation.EMPTY);
+            return new Update(token, cue, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, false, false, 0, Posture.NONE, CarriedNavigation.EMPTY);
         }
 
         @Override public Type<Update> type() { return TYPE; }

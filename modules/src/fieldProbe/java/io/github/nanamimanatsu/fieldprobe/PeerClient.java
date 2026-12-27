@@ -52,7 +52,9 @@ public final class PeerClient {
     private final ControlExercise pack;
     private final NavigationExercise navigation;
     private final JumpExercise jump;
+    private final PeerObservation observation;
     private final boolean personal;
+    private final ObservedBody observed = new ObservedBody();
     private Avatar avatar;
     private Bind binding;
     private Update view;
@@ -75,6 +77,7 @@ public final class PeerClient {
                 ? new NavigationExercise(dir, controls, keys) : null;
         if (navigation != null) NeoForge.EVENT_BUS.addListener(navigation.book::render);
         jump = navigation != null && Boolean.getBoolean("mceft.trial.jump") ? new JumpExercise(dir, controls) : null;
+        observation = Boolean.getBoolean("mceft.trial.observe") ? new PeerObservation(dir, n) : null;
         // Each client runs its own movement script. A background window must not borrow OS focus
         // for that script. Exercise actual user input independently on both distribution clients.
         pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack")
@@ -91,12 +94,17 @@ public final class PeerClient {
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
+            observed.resize(event);
         });
     }
 
     private void facePeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
         // Only aim the replay camera. The server checks the original host pose and inventory.
         if (cue == LOBBY || cue == HOME || cue == ENTER) aimAtPeer(event);
+        if (cue == CLOSED && observation != null && observation.active() && !apart) {
+            aimAtPeer(event);
+            event.setPitch(18);
+        }
     }
 
     static void aimAtPeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
@@ -124,7 +132,7 @@ public final class PeerClient {
     private void receive(Update update) {
         if (update.cue() == LOBBY) lobbyToken = update.token();
         if (update.cue().ordinal() >= ENTER.ordinal() && update.cue().ordinal() < RETURN.ordinal()) {
-            if (binding == null || !binding.token().equals(update.token()) || update.ms() < ms) return;
+            if (!update.current(binding, ms)) return;
             ms = update.ms();
         }
         view = update;
@@ -145,6 +153,8 @@ public final class PeerClient {
     }
 
     private void release() {
+        observed.clear();
+        binding = null;
         if (navigation != null) navigation.release();
         if (pack != null) pack.release();
         if (avatar != null) {
@@ -200,7 +210,7 @@ public final class PeerClient {
             if (cue == DONE) {
                 boolean sounds = apart && n == 2 ? duplicates + self + peer == 0
                         : duplicates == 1 && self > 0 && (apart || controls != null ? peer == 0 : peer > 0);
-                if (avatar != null || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
+                if (avatar != null || observed.active() || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
                     throw new IllegalStateException("Missing client evidence");
                 Files.writeString(dir.resolve("peer.ok"), phase, StandardOpenOption.CREATE_NEW);
                 LOG.info("C9 peer PASS seat={} self={} other={} duplicates={} lowEye={} peerVisible={}",
@@ -250,7 +260,11 @@ public final class PeerClient {
 
     private boolean position(Minecraft mc) throws IOException {
         var p = mc.player;
-        if (!p.level().dimension().location().toString().equals(binding.dimension())) return false;
+        if (binding == null || !p.level().dimension().location().toString().equals(binding.dimension())) {
+            observed.clear();
+            return false;
+        }
+        observed.apply(mc, binding, view);
         if (avatar == null || FieldPilot.local != p) {
             FieldPilot.local = p;
             avatar = new Avatar(p);
@@ -365,7 +379,9 @@ public final class PeerClient {
                     op = Op.READY;
             }
             case CLOSED -> {
-                if (jump != null && jump.active()) {
+                if (observation != null && observation.active()) {
+                    observation.advance(mc, view, this::tap);
+                } else if (jump != null && jump.active()) {
                     jump.advance(mc, view, active -> {
                         open(active);
                         if (active) navigation.book.open(mc);
@@ -429,7 +445,8 @@ public final class PeerClient {
         var input = keys.sample(time());
         if (cue == CLOSED && jump != null && jump.active()) jump.record(mc, view, input);
         if (bag && !input.blocked()) throw new IllegalStateException("Bag did not stop walking");
-        send(op, held || apart && n == 2 ? MotionInput.STOP : input);
+        boolean wait = apart && n == 2 && (cue != CLOSED || observation == null);
+        send(op, held || wait ? MotionInput.STOP : input);
     }
 
     private void send(Op op, MotionInput input) {
