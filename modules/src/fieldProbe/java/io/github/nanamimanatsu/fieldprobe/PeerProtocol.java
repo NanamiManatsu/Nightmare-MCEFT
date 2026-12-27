@@ -17,12 +17,12 @@ import java.util.function.Consumer;
 
 /** Development clients have the test script locally. The host only announces the current checkpoint. */
 final class PeerProtocol {
-    enum Cue { LOBBY, ENTER, CLOSED, APPROACH, REVEAL, TAKE, CROSS, OBSERVE, RETURN, HOME, DONE }
+    enum Cue { LOBBY, ENTER, CLOSED, APPROACH, REVEAL, TAKE, CROSS, OBSERVE, RETURN, HOME, DONE, HOST, RUN, BACK, RESUME, SWAP }
     enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN }
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
                          Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps) {
-        var wire = event.registrar("1");
+        var wire = event.registrar("2");
         wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));

@@ -1,12 +1,12 @@
-package io.github.nanamimanatsu.depot;
+package io.github.nanamimanatsu.mceft.motion;
 
 import static org.lwjgl.glfw.GLFW.*;
 
 /** GLFW hardware positions. Do not use the current chat layout or the user's vanilla KeyMappings. */
-final class DepotDevice {
-    private DepotDevice() {}
+public final class MotionDevice {
+    private MotionDevice() {}
 
-    static String key(int code) {
+    public static String key(int code) {
         if (code >= GLFW_KEY_A && code <= GLFW_KEY_Z) return Character.toString((char) code);
         if (code >= GLFW_KEY_0 && code <= GLFW_KEY_9) return "Alpha" + (code - GLFW_KEY_0);
         if (code >= GLFW_KEY_F1 && code <= GLFW_KEY_F12) return "F" + (code - GLFW_KEY_F1 + 1);
@@ -34,7 +34,7 @@ final class DepotDevice {
         };
     }
 
-    static String button(int index) {
+    public static String button(int index) {
         return index >= 0 && index <= GLFW_MOUSE_BUTTON_LAST ? "Mouse" + index : null;
     }
 }

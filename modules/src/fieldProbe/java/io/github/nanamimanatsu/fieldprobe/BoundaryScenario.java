@@ -67,25 +67,6 @@ final class BoundaryScenario {
         return true;
     }
 
-    private TrialTeams.Pair admit(int leader) {
-        var plan = new Plan(id(1340 + leader), FieldTemplate.DEPOT.map(), Shift.FIRST,
-                new Member(id(leader), 0), new Member(id(leader + 1), 0));
-        var a = people.login(leader);
-        var b = people.login(leader + 1);
-        if (leader == 1) {
-            var funds = store.insurance();
-            check(await(funds.balance(a)) == 20, "wrong opening balance");
-            var q = await(funds.quote(a, Insurance.Trader.PRAPOR, List.of(CELL)));
-            check(q.total() == 5, "wrong price");
-            var purchase = await(funds.buy(a, id(1345), q));
-            check(purchase.equals(await(funds.buy(a, id(1345), q))) && await(funds.balance(a)) == 15
-                    && await(funds.balance(b)) == 20, "double charge");
-        }
-        await(store.ready(a, plan));
-        await(store.ready(b, plan));
-        return new TrialTeams.Pair(plan, a, b);
-    }
-
     private void isolate() {
         west.initialize();
         east.initialize();
@@ -96,7 +77,7 @@ final class BoundaryScenario {
         host.seed(a, 1);
         host.seed(b, 3);
         server.getPlayerList().saveAll();
-        pair = admit(1);
+        pair = people.boundary(1);
         var run = teams.enter(pair, west);
         run = await(fields.move(pair.leader(), run.stamp(), new Point(13.5, 64, 7.5)));
         west.project(run);
@@ -179,7 +160,7 @@ final class BoundaryScenario {
             check(!live.finish(), "double restore");
             home(a.player, 1, true);
             verifyPack(session);
-            var second = admit(3);
+            var second = people.boundary(3);
             check(await(fields.reserve(second.leader(), second.plan())).isEmpty(), "used unverified east site");
             check(east.read().phase() == Phase.FREE && east.clean(), "unexpected east baseline");
             await(fields.verify(east.read().stamp(), true));

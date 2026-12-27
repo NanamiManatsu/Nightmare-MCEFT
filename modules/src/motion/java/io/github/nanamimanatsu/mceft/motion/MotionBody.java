@@ -58,6 +58,24 @@ public final class MotionBody {
         stamina = Math.clamp(initialStamina, 0, carry.capacity());
     }
 
+    /** While disconnected the body rests in place. Never replay a held button or a turn on login. */
+    void rest(Carry carry, int ticks) {
+        if (ticks < 0) throw new IllegalArgumentException("Negative rest");
+        stopInPlace();
+        for (int i = 0; i < ticks; i++) {
+            advance(carry, MotionInput.STOP, ignored -> false);
+            finish(carry, 0, 0);
+        }
+    }
+
+    private void stopInPlace() {
+        stride.stop();
+        endSprint();
+        target = height;
+        remember = false;
+        lean = leanTarget = 0;
+    }
+
     private double effectivePace(Carry carry) { return Math.min(pace, carry.walkLimit()); }
 
     /** Output is local displacement in blocks, before collisions. Call finish with actual contact. */
@@ -70,13 +88,7 @@ public final class MotionBody {
         stamina = Math.min(stamina, carry.capacity());
         if (sinceSprint < 41) sinceSprint++;
         blockedRise = false;
-        if (input.blocked()) {
-            stride.stop();
-            endSprint();
-            target = height;
-            remember = false;
-            lean = leanTarget = 0;
-        }
+        if (input.blocked()) stopInPlace();
         if (input.forward() <= 0 || carry.overloaded() || stamina <= 0) endSprint();
         for (var action : input.actions()) {
             if (prone) {

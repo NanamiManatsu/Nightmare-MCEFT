@@ -18,6 +18,7 @@ import static io.github.nanamimanatsu.fieldprobe.TrialTeams.id;
 record CampaignTeams(AdmissionStore store, java.util.function.IntFunction<UUID> account) {
     CampaignTeams(AdmissionStore store) { this(store, TrialTeams::id); }
 
+    static final long DEFAULT_FUNDS = 100_000;
     static final ItemId BAG = new ItemId(id(12)), CELL = new ItemId(id(13)), RIG = new ItemId(id(32));
 
     static List<ItemId> filler() {
@@ -32,7 +33,7 @@ record CampaignTeams(AdmissionStore store, java.util.function.IntFunction<UUID> 
     }
 
     void seed(Path directory, ItemCatalog catalog) throws IOException {
-        seed(directory, catalog, 100_000);
+        seed(directory, catalog, DEFAULT_FUNDS);
     }
 
     void seed(Path directory, ItemCatalog catalog, long funding) throws IOException {
@@ -72,6 +73,25 @@ record CampaignTeams(AdmissionStore store, java.util.function.IntFunction<UUID> 
     }
 
     Session login(int n) { return await(store.connect(account.apply(n))); }
+
+    TrialTeams.Pair boundary(int leader) {
+        var plan = new Plan(id(1340 + leader), FieldTemplate.DEPOT.map(), Shift.FIRST,
+                new Member(account.apply(leader), 0), new Member(account.apply(leader + 1), 0));
+        var a = login(leader);
+        var b = login(leader + 1);
+        if (leader == 1) {
+            var funds = store.insurance();
+            check(await(funds.balance(a)) == 20, "wrong opening balance");
+            var q = await(funds.quote(a, Insurance.Trader.PRAPOR, List.of(CELL)));
+            check(q.total() == 5, "wrong price");
+            var purchase = await(funds.buy(a, id(1345), q));
+            check(purchase.equals(await(funds.buy(a, id(1345), q))) && await(funds.balance(a)) == 15
+                    && await(funds.balance(b)) == 20, "double charge");
+        }
+        await(store.ready(a, plan));
+        await(store.ready(b, plan));
+        return new TrialTeams.Pair(plan, a, b);
+    }
 
     TrialTeams.Pair pair(int leader, int number) {
         long version = number == 2 ? 2 : 0;

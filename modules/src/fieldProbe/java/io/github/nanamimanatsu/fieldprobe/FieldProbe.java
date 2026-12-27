@@ -33,9 +33,9 @@ public final class FieldProbe {
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
-    private final boolean network = java.util.Set.of("first", "second", "apart").contains(step);
+    private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin").contains(step);
     private final boolean motion = network || "motion".equals(step);
-    private PeerScenario peers;
+    private PeerHost peers;
     private boolean passed;
     private int ticks;
 
@@ -72,7 +72,7 @@ public final class FieldProbe {
             if (network) {
                 boolean again = step.equals("second");
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
-                if (!again) PeerScenario.accounts(store, step).seed(dir, catalog);
+                if (!again) PeerHost.accounts(store, step).seed(dir, catalog, step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS);
             } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);
@@ -106,7 +106,7 @@ public final class FieldProbe {
         var west = ground(server, WEST);
         var east = ground(server, EAST);
         if (network) {
-            peers = new PeerScenario(server, dir, step, store, west, east);
+            peers = PeerHost.start(server, dir, step, store, west, east);
             trial = peers::test;
             return;
         }
@@ -137,7 +137,7 @@ public final class FieldProbe {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "rejoin".equals(step) ? "C10" : network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);

@@ -11,6 +11,44 @@ import static org.junit.jupiter.api.Assertions.*;
 class MotionBodyTest {
     private Carry carry = new Carry(0, 0, 0);
     private MotionBody body = new MotionBody(carry, 60);
+    @Test void reconnectKeepsCrouchAndMatchesOrdinaryStationaryRecovery() {
+        var twin = new MotionBody(carry, 60);
+        for (int i = 0; i < 12; i++) {
+            var input = new MotionInput(1, 0, false, i == 0 ? List.of(CROUCH) : List.of());
+            tick(input);
+            var move = twin.advance(carry, input, h -> true);
+            twin.finish(carry, Math.hypot(move.forward(), move.right()), move.lean());
+        }
+        assertEquals(0, body.height(), 1e-8);
+        act(0, LEFT);
+        var lean = twin.advance(carry, new MotionInput(0, 0, false, List.of(LEFT)), h -> true);
+        twin.finish(carry, Math.hypot(lean.forward(), lean.right()), lean.lean());
+        body.rest(carry, 28);
+        for (int i = 0; i < 28; i++) {
+            twin.advance(carry, MotionInput.STOP, h -> true);
+            twin.finish(carry, 0, 0);
+        }
+        assertEquals(twin.stamina(), body.stamina(), 1e-8);
+        assertEquals(0, body.lean());
+        assertTrue(act(0).stopped());
+        assertEquals(0, body.height(), 1e-8);
+    }
+
+    @Test void immediateRestDoesNotRefillSprintOrKeepItsInput() {
+        for (int i = 0; i < 12; i++) {
+            if (i == 0) act(1, SPRINT); else act(1);
+        }
+        assertTrue(body.sprinting());
+        var before = body.stamina();
+        body.rest(carry, 0);
+        assertEquals(before, body.stamina());
+        var idle = act(0);
+        assertTrue(idle.stopped());
+        assertFalse(idle.sprint());
+        assertEquals(before, idle.stamina());
+        assertThrows(IllegalArgumentException.class, () -> body.rest(carry, -1));
+    }
+
     private double clearance = 1;
     private MotionBody.Move movement;
 

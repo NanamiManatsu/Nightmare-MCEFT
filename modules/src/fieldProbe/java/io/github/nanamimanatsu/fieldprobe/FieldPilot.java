@@ -29,7 +29,9 @@ public final class FieldPilot {
     final FieldFootsteps.Feet feet;
     MotionDriver.Frame frame;
 
-    FieldPilot(AdmissionStore store, ServerPlayer player, Session session, FieldRun run) {
+    record Rest(FieldRun.Key key, long sinceMs, MotionDriver.Rest body) {}
+
+    FieldPilot(AdmissionStore store, ServerPlayer player, Session session, FieldRun run, TrialGround site) {
         check(PlayerBoundary.inside(player) && !pilots.containsKey(player), "invalid pilot");
         this.store = store;
         this.player = player;
@@ -38,7 +40,17 @@ public final class FieldPilot {
         player.setXRot(0);
         player.setDeltaMovement(Vec3.ZERO);
         subscribe(run);
-        driver = new MotionDriver(player, carry(), 60);
+        check(site.level == player.serverLevel(), "pilot in wrong level");
+        var saved = site.resting.remove(listener.actor());
+        if (saved == null) {
+            driver = new MotionDriver(player, carry(), 60);
+        } else {
+            long elapsed = run.scene().elapsedMs() - saved.sinceMs();
+            check(saved.key().equals(run.key()) && elapsed >= 0, "stale motion state");
+            driver = saved.body().resume(player, carry(), Math.toIntExact(elapsed / 50));
+            inputs = new MotionMailbox(player.getYRot());
+            inputs.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
+        }
         feet = new FieldFootsteps.Feet(player);
         pilots.put(player, this);
     }
@@ -62,6 +74,20 @@ public final class FieldPilot {
 
     static Player local;
     public static boolean drives(Player player) { return player == local || pilots.containsKey(player); }
+
+    static void suspend(ServerPlayer player, TrialGround site) {
+        var pilot = pilots.remove(player);
+        if (pilot == null) return;
+        var run = site.read();
+        var listener = pilot.listener;
+        if (!listener.key().equals(run.key()) || run.phase() != FieldRun.Phase.RUNNING
+                || run.scene().body(listener.actor()).outcome() != FieldRun.Outcome.ALIVE) {
+            pilot.driver.release();
+            return;
+        }
+        var rest = new Rest(run.key(), run.scene().elapsedMs(), pilot.driver.suspend());
+        check(site.resting.putIfAbsent(listener.actor(), rest) == null, "duplicate offline motion");
+    }
 
     static void detach(ServerPlayer player) {
         var pilot = pilots.remove(player);

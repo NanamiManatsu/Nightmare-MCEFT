@@ -25,10 +25,43 @@ public final class MotionDriver {
     private int tick;
 
     public MotionDriver(ServerPlayer player, Carry initial, double stamina) {
+        this(player, new MotionBody(initial, stamina), player.getYRot());
+    }
+
+    private MotionDriver(ServerPlayer player, MotionBody body, float bodyYaw) {
         this.player = player;
+        this.body = body;
+        this.bodyYaw = bodyYaw;
         avatar = new Avatar(player);
-        body = new MotionBody(initial, stamina);
-        bodyYaw = player.getYRot();
+    }
+
+    /** Only the body survives a disconnect. No reference back to a player, input queue or old level. */
+    public static final class Rest {
+        private MotionBody body;
+        private final float yaw, pitch, heading;
+
+        private Rest(MotionDriver driver) {
+            body = driver.body;
+            yaw = driver.player.getYRot();
+            pitch = driver.player.getXRot();
+            heading = driver.bodyYaw;
+        }
+
+        public MotionDriver resume(ServerPlayer player, Carry carry, int idleTicks) {
+            if (body == null) throw new IllegalStateException("Body already taken");
+            body.rest(carry, idleTicks);
+            player.setYRot(yaw);
+            player.setXRot(pitch);
+            var driver = new MotionDriver(player, body, heading);
+            body = null;
+            return driver;
+        }
+    }
+
+    public Rest suspend() {
+        var suspended = new Rest(this);
+        release();
+        return suspended;
     }
 
     public void resize(EntityEvent.Size event) { avatar.resize(event); }

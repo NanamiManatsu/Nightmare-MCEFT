@@ -64,6 +64,10 @@ public final class PeerClient {
         var selection = profiles.trial(true);
         personal = selection == ControlFiles.Selection.PERSONAL;
         keys = new MotionKeys(profiles.select(selection), ignored -> {});
+        if (phase.equals("rejoin")) {
+            new RecoveryClient(bus, dir, n, profiles.select(selection), selection);
+            return;
+        }
         LOG.info("C9 client {} {} profile={}", phase, n, selection);
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
                 this::bind, this::receive, this::sound));
@@ -71,6 +75,12 @@ public final class PeerClient {
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
         });
+    }
+
+    static void leave(Minecraft mc) {
+        mc.level.disconnect();
+        mc.disconnect(new net.minecraft.client.gui.screens.TitleScreen());
+        mc.stop();
     }
 
     private void bind(Bind m) {
@@ -162,7 +172,7 @@ public final class PeerClient {
                 LOG.info("C9 peer PASS seat={} self={} other={} duplicates={} lowEye={} peerVisible={}",
                         n, self, peer, duplicates, lowEye, sawPeer);
                 done = true;
-                mc.stop();
+                leave(mc);
             } else if (cue == RETURN) {
                 release();
             } else if (cue == LOBBY || cue == HOME) {

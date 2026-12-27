@@ -42,6 +42,7 @@ final class TrialGround {
     final ServerLevel level;
     final String site;
     final BlockPos door, window, crate, guard;
+    final Map<UUID, FieldPilot.Rest> resting = new HashMap<>();
 
     private final boolean route;
 
@@ -235,6 +236,7 @@ final class TrialGround {
     FieldRun reset(FieldRun request) {
         requireCurrent(request);
         check(request.phase() == CLEANING, "cleanup not authorized");
+        resting.clear();
         for (var entity : actors()) if (entity.getTags().contains(tag(request))) entity.discard();
         for (var p : List.of(door, door.above(), window)) place(p, null);
         if (level.getBlockEntity(crate) instanceof BarrelBlockEntity barrel) {

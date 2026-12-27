@@ -9,11 +9,9 @@ import io.github.nanamimanatsu.mceft.storage.Admission.*;
 import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
 import io.github.nanamimanatsu.mceft.storage.FieldStore.Listener;
-import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.GameRules;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
 
@@ -28,11 +26,10 @@ import static io.github.nanamimanatsu.fieldprobe.CampaignTeams.*;
 import static io.github.nanamimanatsu.fieldprobe.FieldProbe.*;
 import static io.github.nanamimanatsu.fieldprobe.PeerProtocol.*;
 import static io.github.nanamimanatsu.fieldprobe.PeerProtocol.Cue.*;
-import static io.github.nanamimanatsu.fieldprobe.TrialTeams.id;
 
 /** Two independent game connections. The loopback harness can ask a client to perform a task,
  * but it never supplies the actor's input, pickup request or arrival position on its behalf. */
-final class PeerScenario {
+final class PeerScenario implements PeerHost {
     private static final Logger LOG = LogUtils.getLogger();
     private final MinecraftServer server;
     private final Path directory;
@@ -50,17 +47,7 @@ final class PeerScenario {
     private Loot.Target target;
     private long started = -1;
 
-    static CampaignTeams accounts(AdmissionStore store, String phase) {
-        String[] names = System.getProperty("mceft.peers").split(",");
-        int remote = phase.equals("apart") ? 3 : 2;
-        check(names.length == 2 && !names[0].equals(names[1]), "unknown pair");
-        return new CampaignTeams(store, n -> n == 1 ? UUIDUtil.createOfflinePlayerUUID(names[0])
-                : n == remote ? UUIDUtil.createOfflinePlayerUUID(names[1]) : id(n));
-    }
-
     PeerScenario(MinecraftServer server, Path dir, String phase, AdmissionStore store, TrialGround west, TrialGround east) {
-        check(server.getLocalIp().equals("127.0.0.1") && server.getPort() >= 1024
-                && server.getPlayerList().isUsingWhitelist() && server.getMaxPlayers() == 2, "loopback only");
         this.server = server;
         directory = dir;
         this.store = store;
@@ -70,27 +57,15 @@ final class PeerScenario {
         fields = store.fields();
         apart = phase.equals("apart");
         second = phase.equals("second");
-        people = accounts(store, phase);
+        people = PeerHost.accounts(store, phase);
         a = new Seat(1, 1);
         b = new Seat(2, apart ? 3 : 2);
         peers = List.of(a, b);
         giver = second ? b : a;
         receiver = second ? a : b;
-        server.overworld().setDefaultSpawnPos(WaitingArea.FEET.east(), 0);
-        server.getGameRules().getRule(GameRules.RULE_SPAWN_RADIUS).set(0, server);
-        server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
-        server.getGameRules().getRule(GameRules.RULE_NATURAL_REGENERATION).set(false, server);
-        CampaignClock.bind(store, CampaignClock.START + (second ? 60 : 0));
-        try {
-            Files.writeString(dir.resolveSibling(phase + ".port"), Integer.toString(server.getPort()),
-                    StandardOpenOption.CREATE_NEW);
-        } catch (IOException ex) {
-            throw new IllegalStateException("Cannot announce trial", ex);
-        }
-        LOG.info("C9 waiting for two local clients {}", phase);
     }
 
-    void intent(ServerPlayer p, Intent msg) {
+    @Override public void intent(ServerPlayer p, Intent msg) {
         if (!server.isRunning() || server.isStopped()) return;
         check(server.isSameThread(), "off-thread input");
         for (var peer : peers) if (peer.player == p) peer.receive(msg);
@@ -152,7 +127,7 @@ final class PeerScenario {
             room = location;
             room.seats.add(this);
             lease = PlayerBoundary.enter(player, store, session, room.site, room.run.key());
-            pilot = new FieldPilot(store, player, session, room.run);
+            pilot = new FieldPilot(store, player, session, room.run, room.site);
             pilot.measure(room.run);
             var listener = pilot.listener();
             token = listener.subscription();
@@ -386,7 +361,7 @@ final class PeerScenario {
         mark(HOME);
     }
 
-    boolean test(String name) {
+    @Override public boolean test(String name) {
         age++;
         if (age % 100 == 0) {
             LOG.info("C9 waiting {} age={} ready={}/{} x={}/{}", cue, age, a.ready, b.ready,

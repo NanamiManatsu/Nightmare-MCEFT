@@ -50,7 +50,7 @@ Set-Location modules
 
 [双人动作与交接](../tests/raid-field-motion.md)用独立的 `motion` 阶段复跑同场动作、碰撞、搜索、听者隔离和实际撤离计时。
 
-[双客户端联机](../tests/raid-field-peers.md)使用 `runPeerServer` 与两个独立的 `runPeerClient`，验证同一只背包连续两局的归属和异场可见性。只检查报文时执行 `peerTest`。
+[双客户端联机](../tests/raid-field-peers.md)使用 `runPeerServer` 与两个独立的 `runPeerClient`，验证同一只背包连续两局的归属和异场可见性。用 [rejoin](../tests/raid-field-rejoin.md) 复测实际断线、离线撤离和主项目按键。只检查报文时执行 `peerTest`。
 
 ## M3 B 单人动作路线
 

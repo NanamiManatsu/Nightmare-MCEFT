@@ -3,6 +3,7 @@ package io.github.nanamimanatsu.depot;
 import io.github.nanamimanatsu.mceft.motion.Avatar;
 import io.github.nanamimanatsu.mceft.DepotBridge;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
+import io.github.nanamimanatsu.mceft.motion.MotionDevice;
 import io.github.nanamimanatsu.mceft.motion.ControlFiles;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 import io.github.nanamimanatsu.mceft.motion.HeadLook;
@@ -186,7 +187,7 @@ public final class DepotControls {
             if (action == GLFW_PRESS && active.focused) active.select(key == GLFW_KEY_F9 ? PERSONAL : DEFAULT);
             return true;
         }
-        if (active.edge(DepotDevice.key(key), action)) return true;
+        if (active.edge(MotionDevice.key(key), action)) return true;
         if (MC.screen != null) return false;
         return key != GLFW_KEY_ESCAPE && key != GLFW_KEY_T && key != GLFW_KEY_SLASH
                 && key != GLFW_KEY_F1 && key != GLFW_KEY_F2 && key != GLFW_KEY_F3 && key != GLFW_KEY_F11;
@@ -194,7 +195,7 @@ public final class DepotControls {
 
     public static boolean button(long window, int button, int action) {
         if (window != MC.getWindow().getWindow() || !owns(MC.player)) return false;
-        return active.edge(DepotDevice.button(button), action) || MC.screen == null;
+        return active.edge(MotionDevice.button(button), action) || MC.screen == null;
     }
 
     public static boolean scroll(long window, double amount) {

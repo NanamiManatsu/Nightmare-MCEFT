@@ -63,7 +63,7 @@ final class MotionScenario {
             client = host.login(n);
             host.seed(client.player, n);
             lease = PlayerBoundary.enter(client.player, store, session, site, run.key());
-            pilot = new FieldPilot(store, client.player, session, run);
+            pilot = new FieldPilot(store, client.player, session, run, site);
             receiver = new FieldFootsteps.Receiver(pilot.listener(), run);
         }
 
