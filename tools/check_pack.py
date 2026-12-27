@@ -76,7 +76,7 @@ def copy(source, target):
     shutil.copyfile(source, target)
 
 
-def stage(instance, case, paired, size, inventory, *, field=False):
+def stage(instance, case, paired, size, inventory, *, field=False, without_maps=False):
     require(re.fullmatch(r"[a-z0-9]{1,32}", case) and case != "unset", "Invalid case")
     root = BUILD / "pack-trials" / ("case-" + case)
     require(root.resolve() == root and not root.exists(), "Use a fresh isolated case")
@@ -90,15 +90,22 @@ def stage(instance, case, paired, size, inventory, *, field=False):
     client, server = root / "client", root / "server"
     root.mkdir(parents=True)
     found = set()
+    require(not without_maps or field, "Map-free control requires an isolated field")
+    included = []
     for file in mods:
+        ids = identify(file)
+        if without_maps and ids & {"xaeroworldmap", "xaerominimap"}:
+            continue
+        included.append(file)
         copy(file, client / "mods" / file.name)
-        selected = identify(file) & SERVER_IDS
+        selected = ids & SERVER_IDS
         if selected:
             require(not (selected & found), "Duplicate server mod")
             found.update(selected)
             copy(file, server / "mods" / file.name)
     require(found == SERVER_IDS, "Missing server mod")
-    require(fingerprint((client / "mods").glob("*.jar")) == EXPECTED, "Copy mismatch")
+    require(len(included) == (17 if without_maps else 19)
+            and fingerprint((client / "mods").glob("*.jar")) == fingerprint(included), "Copy mismatch")
     copy(packs[0], client / "resourcepacks" / packs[0].name)
     for config in ("connector.json", "hiddennames-client.toml", "cadeditor-client.json",
                    "farmersdelight-client.toml", "farmersdelight-common.toml", "rusticdelight-common.toml"):

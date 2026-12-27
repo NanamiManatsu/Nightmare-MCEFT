@@ -25,16 +25,50 @@ import static org.lwjgl.glfw.GLFW.*;
 final class ControlExercise {
     private final Path dir;
     private final MotionKeys keys;
+    private final boolean previous;
     private FieldInput input;
     private int hostStep, delay, tested;
     private String saved;
     private double stopped = Double.NaN;
     private boolean checkedBag;
+    private final boolean maps = ModList.get().isLoaded("xaerominimap") && ModList.get().isLoaded("xaeroworldmap");
+    private final int[] hostCalls = new int[FieldNavigation.Channel.values().length];
+
+    // Fixed mod pair and fresh defaults only. Callback counts alone missed a separate NeoForge HUD.
+    private boolean border(String frame) throws IOException {
+        var image = javax.imageio.ImageIO.read(dir.resolve(frame + ".png").toFile());
+        for (int y = 2; y < 40; y++) {
+            int count = 0;
+            for (int x = 0; x < 350; x++)
+                if ((image.getRGB(x, y) & 0xffffff) == 0x939393 && (image.getRGB(x, y - 2) & 0xffffff) == 0)
+                    count++;
+            if (count >= 100) return true;
+        }
+        return false;
+    }
+
+    private void navigation(boolean after) throws IOException {
+        if (after) {
+            for (var frame : List.of("outside", "returned")) require(border(frame) == maps, "host map " + frame);
+            for (var frame : List.of("ENTER", "OBSERVE", "CROSS")) require(!border(frame), "field map " + frame);
+        }
+        if (!maps) return;
+        var report = new StringBuilder();
+        for (var c : FieldNavigation.Channel.values()) {
+            if (after) require(c.allowed() > hostCalls[c.ordinal()] && c.blocked() > 0,
+                    "missing navigation boundary " + c + " " + c.allowed() + "/" + c.blocked());
+            else hostCalls[c.ordinal()] = c.allowed();
+            report.append(c).append('\t').append(hostCalls[c.ordinal()]).append('\t')
+                    .append(c.blocked()).append('\t').append(c.allowed()).append('\n');
+        }
+        if (after) write("navigation.tsv", report.toString().stripTrailing());
+    }
 
     ControlExercise(Path dir, MotionKeys keys, boolean personal) {
         require(personal && dir.equals(Path.of("").toAbsolutePath()) && Files.isRegularFile(dir.resolveSibling("field")),
                 "Use the isolated launcher with the personal test profile");
         this.dir = dir;
+        this.previous = Files.isRegularFile(dir.resolveSibling("revisit"));
         this.keys = keys;
     }
 
@@ -88,6 +122,7 @@ final class ControlExercise {
 
     boolean host(Minecraft mc, boolean after) throws IOException {
         if (delay-- > 0) return false;
+        require(!FieldNavigation.inField(), "navigation still blocked in host world");
         if (hostStep == 0) {
             if (mc.screen != null || mc.getOverlay() != null || !after && mc.player.tickCount < 220) return false;
             require(!FieldInput.owns(), "still routing field keys");
@@ -116,7 +151,27 @@ final class ControlExercise {
             require(mc.screen instanceof InventoryScreen, "host inventory blocked");
             picture(mc, after ? "HOME" : "LOBBY");
             mc.player.closeContainer();
+        } else if (maps && hostStep == 3) {
+            if (!after && !previous) key(GLFW_KEY_B, GLFW_PRESS);
+        } else if (maps && hostStep == 4) {
+            if (!after && !previous) {
+                key(GLFW_KEY_B, GLFW_RELEASE);
+                require(mc.screen != null && mc.screen.getClass().getSimpleName().equals("GuiAddWaypoint"), "no marker editor");
+                for (char c : "M3Saved".toCharArray()) mc.screen.charTyped(c, 0);
+                picture(mc, "marker");
+                mc.screen.keyPressed(GLFW_KEY_ENTER, 0, 0);
+            }
+        } else if (maps && hostStep == 5) {
+            require(mc.screen == null, "unconfirmed waypoint");
+            key(GLFW_KEY_M, GLFW_PRESS);
+        } else if (maps && hostStep == 6) {
+            key(GLFW_KEY_M, GLFW_RELEASE);
+            var name = mc.screen == null ? "none" : mc.screen.getClass().getName();
+            require(name.startsWith("xaero.map.gui.GuiMap"), "host map did not open " + name);
+            picture(mc, after ? "mapBack" : "mapBefore");
+            mc.screen.onClose();
         } else {
+            navigation(after);
             require(mc.screen == null && mc.mouseHandler.isMouseGrabbed() && saved.equals(settings(mc)), "mouse or keys changed");
             if (after) {
                 require(checkedBag && tested > 5, "incomplete controls");
@@ -124,7 +179,7 @@ final class ControlExercise {
             }
             return true;
         }
-        delay = 6;
+        delay = hostStep == 5 ? 25 : 6;
         hostStep++;
         return false;
     }
@@ -149,10 +204,11 @@ final class ControlExercise {
     boolean checkKeys(Minecraft mc) {
         require(FieldInput.owns() && mc.screen == null, "lost focus to external mod");
         if (!mc.isWindowActive()) return false;
+        require(FieldNavigation.inField(), "unrestricted field");
         if (++tested == 1) {
             int slot = mc.player.getInventory().selected;
             var host = queues(mc);
-            for (int code : new int[] {GLFW_KEY_R, GLFW_KEY_U, GLFW_KEY_M, GLFW_KEY_KP_ADD, GLFW_KEY_E,
+            for (int code : new int[] {GLFW_KEY_R, GLFW_KEY_U, GLFW_KEY_M, GLFW_KEY_B, GLFW_KEY_KP_ADD, GLFW_KEY_E,
                     GLFW_KEY_I, GLFW_KEY_RIGHT_SHIFT, GLFW_KEY_1, GLFW_KEY_T}) {
                 key(code, GLFW_PRESS);
                 require(host.equals(queues(mc)), "key leaked on press " + code);

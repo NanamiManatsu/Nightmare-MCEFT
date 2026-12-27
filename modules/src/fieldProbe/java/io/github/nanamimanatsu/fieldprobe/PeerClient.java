@@ -61,6 +61,7 @@ public final class PeerClient {
     private boolean done, forward, bag, dropped, sat, rose, held, stale, sawPeer, opened, proved, lowEye;
 
     public PeerClient(IEventBus bus) throws IOException {
+        NeoForge.EVENT_BUS.addListener(FieldNavigation::opening);
         var profiles = ControlFiles.load(Path.of(System.getProperty("mceft.motion.controls")));
         var selection = profiles.trial(true);
         personal = selection == ControlFiles.Selection.PERSONAL;

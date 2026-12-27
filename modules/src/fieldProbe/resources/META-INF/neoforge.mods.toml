@@ -10,6 +10,14 @@ displayName="MCEFT development field checks"
 [[mixins]]
 config="mceft_fields.mixins.json"
 
+[[mixins]]
+config="mceft_fields.minimap.json"
+requiredMods=["xaerominimap"]
+
+[[mixins]]
+config="mceft_fields.worldmap.json"
+requiredMods=["xaeroworldmap"]
+
 [[dependencies.mceft_fields]]
 modId="mceft"
 type="required"
