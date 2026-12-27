@@ -2,6 +2,9 @@ package io.github.nanamimanatsu.fieldprobe.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import io.github.nanamimanatsu.fieldprobe.WaitingArea;
+import io.github.nanamimanatsu.fieldprobe.PlayerBoundary;
+import net.minecraft.world.entity.player.Player;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.storage.PlayerDataStorage;
 import org.spongepowered.asm.mixin.Mixin;
@@ -13,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 abstract class FieldPlayerDataMixin {
     @ModifyArg(method = "save", index = 0, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/nbt/NbtIo;writeCompressed(Lnet/minecraft/nbt/CompoundTag;Ljava/nio/file/Path;)V"))
-    private CompoundTag mceftFields$saveOutsideField(CompoundTag tag) {
-        return WaitingArea.redirect(tag);
+    private CompoundTag mceftFields$saveOutsideField(CompoundTag tag, @Local(argsOnly = true) Player player) {
+        return PlayerBoundary.saving(player, tag);
     }
 
     @ModifyExpressionValue(method = "load(Lnet/minecraft/world/entity/player/Player;Ljava/lang/String;)Ljava/util/Optional;",

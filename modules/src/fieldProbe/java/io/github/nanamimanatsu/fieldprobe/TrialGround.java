@@ -160,6 +160,14 @@ final class TrialGround {
         if (level.getEntity(scene.sentry()) == null) spawn(run, scene.sentry(), sentry());
         for (var b : scene.bodies()) {
             var entity = level.getEntity(b.participation());
+            var online = PlayerBoundary.controller(run.key(), b.participation());
+            if (online != null) {
+                check(entity == null && b.outcome() == ALIVE && online.serverLevel() == level, "overlapping field bodies");
+                var point = b.position();
+                online.setPos(point.x(), point.y(), point.z());
+                online.setHealth(b.health());
+                continue;
+            }
             if (b.outcome() != ALIVE) {
                 if (entity != null && entity.getTags().contains(tag(run))) entity.discard();
                 continue;
@@ -173,6 +181,9 @@ final class TrialGround {
     }
 
     private boolean actorMatches(FieldRun run, UUID id, Point at, int health) {
+        var p = PlayerBoundary.controller(run.key(), id);
+        if (p != null) return level.getEntity(id) == null && level.getEntity(p.getUUID()) == p && p.isAlive()
+                && p.getHealth() == health && p.distanceToSqr(at.x(), at.y(), at.z()) < 1e-6;
         return level.getEntity(id) instanceof Villager v && v.getTags().contains(tag(run)) && v.isAlive()
                 && v.getHealth() == health && v.distanceToSqr(at.x(), at.y(), at.z()) < 1e-6;
     }

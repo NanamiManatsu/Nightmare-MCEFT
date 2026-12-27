@@ -10,6 +10,38 @@ import static io.github.nanamimanatsu.mceft.storage.Insurance.Trader.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InsurancePolicyTest extends InsuranceFixture {
+    @Test void hostBoundaryUsesOneServerPriceForOneRecordedPurchase() throws Exception {
+        funding = 20;
+        prepare();
+        var first = await(insurance.quote(a, PRAPOR, List.of(CELL)));
+        assertEquals(22, first.total());
+        var prices = new HashMap<>(Map.of("mceft:cell", 23L));
+        var applied = insurance.priceList(prices);
+        prices.clear();
+        await(applied);
+        rejects(VERSION_CHANGED, insurance.buy(a, id(971), first));
+        var current = await(insurance.quote(a, PRAPOR, List.of(CELL)));
+        assertEquals(5, current.total());
+        var order = await(insurance.buy(a, id(972), current));
+        assertEquals(15L, await(insurance.balance(a)));
+        closePool();
+        openPool();
+        a = await(store.connect(A));
+        assertEquals(order, await(insurance.buy(a, id(972), current)));
+        assertEquals(15L, await(insurance.balance(a)));
+        assertEquals(101L, await(insurance.quote(a, PRAPOR, List.of(CELL))).lines().getFirst().base());
+    }
+
+    @Test void aPriceOverrideCannotQualifyAnUnknownItemOrChangeAPreviousPriceOnFailure() throws Exception {
+        prepare();
+        await(insurance.priceList(Map.of("mceft:cell", 23L)));
+        rejects(FORBIDDEN, insurance.priceList(Map.of("minecraft:diamond", 42L)));
+        var bad = assertThrows(java.util.concurrent.CompletionException.class,
+                () -> await(insurance.priceList(Map.of("mceft:cell", 0L))));
+        assertInstanceOf(IllegalArgumentException.class, bad.getCause());
+        assertEquals(5, await(insurance.quote(a, PRAPOR, List.of(CELL))).total());
+    }
+
     @Test void ratesRoundUpEachPartIndependently() {
         int[][] fees = {{21,20,19,18}, {28,27,26,23}, {45,43,41,39}};
         for (var t : Trader.values()) {

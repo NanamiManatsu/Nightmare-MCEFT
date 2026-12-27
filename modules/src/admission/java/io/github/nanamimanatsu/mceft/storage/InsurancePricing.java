@@ -23,6 +23,16 @@ final class InsurancePricing {
         this.admissions = admissions;
     }
 
+    private Map<String, Long> prices = Map.of();
+
+    void priceList(Map<String, Long> values) {
+        for (var entry : values.entrySet()) {
+            price(entry.getKey()); // Only templates already eligible for the trial.
+            if (entry.getValue() <= 0) throw new IllegalArgumentException("Invalid trial price");
+        }
+        prices = values;
+    }
+
     private static long price(String template) {
         return switch (template) {
             case "mceft:canvas_pack" -> 18_397;
@@ -64,7 +74,8 @@ final class InsurancePricing {
                     SELECT o.trader FROM policies p JOIN insurance_orders o ON o.request=p.request
                     WHERE p.player=? AND p.item=? AND p.ended IS NULL
                     """, rs -> Trader.valueOf(rs.getString(1)), player, id.value()).orElse(null);
-            long base = price(e.item().template().key());
+            String key = e.item().template().key();
+            long base = prices.getOrDefault(key, price(key));
             long fee = old == null ? trader.fee(base, tier) : 0;
             lines.add(new Line(id, e.item().version(), base, fee, old));
             total = Math.addExact(total, fee);

@@ -39,6 +39,14 @@ public final class InsuranceStore {
         probe = Objects.requireNonNull(hook);
     }
 
+    CompletionStage<Void> priceList(Map<String, Long> values) {
+        var prices = Map.copyOf(values);
+        return store.submit(() -> {
+            ledger.pricing.priceList(prices);
+            return null;
+        });
+    }
+
     /** Idempotent trial setup. Reopening never funds a participant a second time. */
     public CompletionStage<Void> setup(UUID player, long balance, int tier, boolean allowed) {
         return store.submit(() -> sql.transaction(() -> {

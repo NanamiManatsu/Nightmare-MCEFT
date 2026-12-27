@@ -30,6 +30,10 @@ record CampaignTeams(AdmissionStore store) {
     }
 
     void seed(Path directory, ItemCatalog catalog) throws IOException {
+        seed(directory, catalog, 100_000);
+    }
+
+    void seed(Path directory, ItemCatalog catalog, long funding) throws IOException {
         var copies = new ArrayList<PreparationCopy>();
         for (int i = 1; i <= 4; i++) {
             var path = directory.resolve("preparation-" + i);
@@ -62,7 +66,7 @@ record CampaignTeams(AdmissionStore store) {
             copies.add(PreparationCopy.read(path, id(i), i == 1 ? Set.of(BAG, CELL) : Set.of()));
         }
         check(await(store.importCopies(copies)) == 4, "expected four new profiles");
-        for (int i = 1; i <= 4; i++) await(store.insurance().setup(id(i), 100_000, 1, true));
+        for (int i = 1; i <= 4; i++) await(store.insurance().setup(id(i), funding, 1, true));
     }
 
     Session login(int n) { return await(store.connect(id(n))); }

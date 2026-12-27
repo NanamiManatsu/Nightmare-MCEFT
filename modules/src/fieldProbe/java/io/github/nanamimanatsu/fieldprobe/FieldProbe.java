@@ -32,11 +32,13 @@ public final class FieldProbe {
     private Stage trial;
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
+    private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private boolean passed;
     private int ticks;
 
     public FieldProbe(IEventBus bus) {
         bus.addListener(tickets::register);
+        if (boundary) PlayerBoundary.install(NeoForge.EVENT_BUS);
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
         NeoForge.EVENT_BUS.addListener(this::open);
         NeoForge.EVENT_BUS.addListener(this::start);
@@ -60,7 +62,11 @@ public final class FieldProbe {
         try {
             var file = dir.resolve("fields.sqlite");
             var catalog = ItemCatalog.load(dir.resolve("templates"));
-            if (campaign) {
+            if (boundary) {
+                store = step.equals("isolate") ? AdmissionStore.createScheduled(file, catalog, 32)
+                        : AdmissionStore.openScheduled(file, catalog, 32);
+                if (step.equals("isolate")) new CampaignTeams(store).seed(dir, catalog, 20);
+            } else if (campaign) {
                 store = step.equals("exchange") ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
                 if (step.equals("exchange")) new CampaignTeams(store).seed(dir, catalog);
@@ -85,7 +91,8 @@ public final class FieldProbe {
         WaitingArea.build(server.overworld());
         var west = ground(server, WEST);
         var east = ground(server, EAST);
-        trial = campaign ? new CampaignScenario(store, west, east)::test
+        trial = boundary ? new BoundaryScenario(server, store, west, east)::test
+                : campaign ? new CampaignScenario(store, west, east)::test
                 : new FieldScenario(server, store, tickets, west, east)::test;
     }
 
@@ -110,7 +117,7 @@ public final class FieldProbe {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);
