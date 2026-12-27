@@ -99,9 +99,11 @@ record BoundaryPlayers(MinecraftServer server) {
         check(p.serverLevel() == p.server.overworld(), "host entered a running raid");
     }
 
-    static void blocked(ServerPlayer p, TrialGround site) {
+    static void blocked(ServerPlayer p, TrialGround site) { blocked(p, site, 20); }
+
+    static void blocked(ServerPlayer p, TrialGround site, int health) {
         check(PlayerBoundary.inside(p) && p.serverLevel() == site.level && p.getInventory().isEmpty()
-                && p.getEnderChestInventory().isEmpty() && p.getScore() == 0 && p.totalExperience == 0 && p.getHealth() == 20
+                && p.getEnderChestInventory().isEmpty() && p.getScore() == 0 && p.totalExperience == 0 && p.getHealth() == health
                 && p.getActiveEffects().isEmpty() && p.getFoodData().getFoodLevel() == 20, "host assets visible in raid");
         var item = new ItemStack(Items.EMERALD);
         check(!p.getInventory().add(item) && item.getCount() == 1, "native inventory accepted deposit");

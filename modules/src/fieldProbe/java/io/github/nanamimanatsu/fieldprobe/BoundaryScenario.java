@@ -52,17 +52,17 @@ final class BoundaryScenario {
             east.endInspection();
             CampaignClock.bind(store, CampaignClock.START);
             await(TrialAccounts.fixedPrice(store));
-            if (name.equals("isolate")) {
+            if (name.equals("isolate") || name.equals("cut")) {
                 isolate();
                 ticks++;
                 return false;
             }
-            if (name.equals("swapRoles")) swap();
-            else if (name.equals("home")) audit();
+            if (name.equals("swapRoles") || name.equals("resumeCut")) swap(name.equals("resumeCut"));
+            else if (name.equals("home") || name.equals("auditCut")) audit();
             else throw new IllegalArgumentException(name);
         } else {
             if (++ticks < 21) return false;
-            logout();
+            leaveOrCut(name.equals("cut"));
         }
         return true;
     }
@@ -107,13 +107,14 @@ final class BoundaryScenario {
         home(player, 1, false);
     }
 
-    private void logout() throws IOException {
+    private void leaveOrCut(boolean cut) throws IOException {
         var a = first.player;
         var before = host.saved(1);
         var run = west.read();
         var actor = run.scene().bodies().getFirst().participation();
         check(west.level.getEntity(actor) == null, "proxy still present");
         run = await(fields.advance(run.stamp(), 5_000));
+        if (cut) run = await(fields.sample(run.stamp(), actor, run.scene().body(actor).position(), 6));
         west.project(run);
         a.getFoodData().setFoodLevel(4);
         a.giveExperiencePoints(9);
@@ -123,6 +124,16 @@ final class BoundaryScenario {
         var file = host.saved(1);
         check(file.get("Inventory").equals(before.get("Inventory")) && file.get("active_effects").equals(before.get("active_effects")),
                 "host effects advanced while playing");
+        if (cut) {
+            var target = BoundaryCut.target();
+            if (target == EXTRACTED) run = await(fields.advance(run.stamp(), 10_000));
+            if (target == DEAD) run = await(fields.sample(run.stamp(), actor, run.scene().body(actor).position(), 14));
+            var result = run.scene().body(actor);
+            check(result.outcome() == target && result.recorded() == (target != ALIVE), "wrong cut");
+            if (target == ALIVE) intact(((InRaid) await(store.view(pair.leader()))).carried());
+            else verifyPack(pair.leader(), target == DEAD);
+            BoundaryCut.stop(server, host, run);
+        }
         var replacement = people.login(1);
         first.close();
         check(await(fields.presence(replacement)).orElseThrow().controls(), "old logout disconnected the new session");
@@ -141,25 +152,65 @@ final class BoundaryScenario {
         LogUtils.getLogger().info("C7 native host 100, trial 20 minus 5 once, 20 ticks isolated, disconnect at 5000");
     }
 
-    private void swap() throws IOException {
+    private static void rejected(Reason expected, Runnable call) {
+        try {
+            call.run();
+            throw new AssertionError("expected " + expected);
+        } catch (CompletionException failure) {
+            check(failure.getCause() instanceof Rejected r && r.reason() == expected,
+                    "unexpected rejection " + failure.getCause());
+        }
+    }
+
+    private void swap(boolean interrupted) throws IOException {
         var run = west.read();
+        if (interrupted) BoundaryCut.compare(server, host, west, run);
+        var firstBody = run.scene().bodies().getFirst();
+        var actor = firstBody.participation();
+        var session = people.login(1);
+        if (interrupted) {
+            var key = run.key();
+            if (firstBody.outcome() == ALIVE) {
+                rejected(Reason.FIELD_UNVERIFIED, () -> await(fields.presence(session)));
+                check(run.scene().elapsedMs() == 5_000 && firstBody.enteredMs() == 0, "wrong interrupted exit time");
+            }
+            rejected(Reason.FIELD_UNVERIFIED, () -> await(fields.subscribe(session, key)));
+            BoundaryCut.challenge(west, run);
+            rejected(Reason.FIELD_UNVERIFIED, () -> await(fields.subscribe(session, key)));
+        }
+        check(west.resume(run), "missing or conflicting bodies on restart");
+        check(!west.actor(run.scene().sentry()).getPersistentData().contains(TrialGround.CONTROL),
+                "left a stale controller");
         west.verify(run);
         try (var a = host.login(1); var b = host.login(3)) {
             home(a.player, 1, false);
             home(b.player, 3, false);
-            var session = people.login(1);
-            var actor = run.scene().bodies().getFirst().participation();
-            var live = PlayerBoundary.enter(a.player, store, session, west, run.key());
-            blocked(a.player, west);
-            check(a.player.distanceToSqr(13.5, 64, 7.5) < 1e-5 && west.level.getEntity(actor) == null,
-                    "rejoin missed body");
-            run = await(fields.advance(run.stamp(), 10_000));
-            check(run.scene().body(actor).outcome() == EXTRACTED && live.finish(), "live extraction");
-            home(a.player, 1, false);
-            a.player.getInventory().setItem(9, new ItemStack(Items.APPLE, 2));
-            check(!live.finish(), "double restore");
+            if (firstBody.outcome() == ALIVE) {
+                var current = (InRaid) await(store.view(session));
+                check(current.receipt().raid().equals(run.key().raid()) && current.receipt().participation().equals(actor)
+                        && west.actor(actor).isAlive(), "different participation or missing replacement");
+                intact(current.carried());
+                var live = PlayerBoundary.enter(a.player, store, session, west, run.key());
+                blocked(a.player, west, interrupted ? 14 : 20);
+                check(a.player.distanceToSqr(13.5, 64, 7.5) < 1e-5 && west.level.getEntity(actor) == null,
+                        "rejoin missed body");
+                var nextRun = await(fields.advance(run.stamp(), 10_000));
+                check(nextRun.scene().body(actor).outcome() == EXTRACTED && live.finish(), "live extraction");
+                home(a.player, 1, false);
+                a.player.getInventory().setItem(9, new ItemStack(Items.APPLE, 2));
+                check(!live.finish(), "double restore");
+            } else {
+                boolean extracted = firstBody.outcome() == EXTRACTED;
+                check(interrupted && (extracted || firstBody.outcome() == DEAD) && firstBody.recorded()
+                        && run.scene().elapsedMs() == (extracted ? 10_000 : 5_000) && west.level.getEntity(actor) == null
+                        && await(fields.presence(session)).isEmpty(), "settled player resurrected");
+                rejected(Reason.FORBIDDEN, () -> await(fields.subscribe(session, run.key())));
+                a.player.getInventory().setItem(9, new ItemStack(Items.APPLE, 2));
+            }
+            var stale = new Stamp(run.key(), run.stamp().sequence() - 1);
+            rejected(Reason.STALE_FIELD, () -> await(fields.advance(stale, 10_000)));
             home(a.player, 1, true);
-            verifyPack(session);
+            verifyPack(session, firstBody.outcome() == DEAD);
             var second = people.boundary(3);
             check(await(fields.reserve(second.leader(), second.plan())).isEmpty(), "used unverified east site");
             check(east.read().phase() == Phase.FREE && east.clean(), "unexpected east baseline");
@@ -187,13 +238,14 @@ final class BoundaryScenario {
             var retired = site.reset(await(fields.beginCleanup(sealed.stamp())));
             check(retired.phase() == Phase.RETIRED && site.clean(), "dirty shutdown");
         }
-        LogUtils.getLogger().info("C7 rejoin and extract, other account dies, vanilla items survive, new progress saved");
+        LogUtils.getLogger().info("{} returned from {}, other account dies, vanilla items survive, new progress saved",
+                interrupted ? "C26" : "C7", firstBody.outcome());
     }
 
-    private void verifyPack(Session session) {
+    private void verifyPack(Session session, boolean died) {
         var result = (Preparation) await(store.view(session));
-        intact(result.equipment());
-        check(result.equipment().entries().size() == 2 && result.stash().entries().isEmpty()
+        if (!died) intact(result.equipment());
+        check(result.equipment().entries().size() == (died ? 0 : 2) && result.stash().entries().isEmpty()
                 && await(store.insurance().balance(session)) == 15, "wrong extracted stock");
     }
 
@@ -203,7 +255,7 @@ final class BoundaryScenario {
             home(a.player, 1, true);
             atFallback(b.player);
             var owner = people.login(1);
-            verifyPack(owner);
+            verifyPack(owner, west.read().scene().bodies().getFirst().outcome() == DEAD);
             var other = people.login(3);
             var result = (Preparation) await(store.view(other));
             check(result.equipment().entries().isEmpty() && result.stash().entries().isEmpty()
@@ -213,6 +265,7 @@ final class BoundaryScenario {
             home(a.player, 1, true);
             atFallback(b.player);
         }
-        LogUtils.getLogger().info("C7 restart: host scores 100/100, trial 15/20, one pack with cell at 72, death isolated");
+        LogUtils.getLogger().info("Host audit: scores 100/100, trial 15/20, leader outcome {}",
+                west.read().scene().bodies().getFirst().outcome());
     }
 }

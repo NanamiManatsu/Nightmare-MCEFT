@@ -124,6 +124,7 @@ public final class PlayerBoundary {
             player.teleportTo(site.level, pos.x(), pos.y(), pos.z(), 0, 0);
             entry.movingTo = null;
             site.verify(run);
+            site.markControllers(run);
             return entry;
         } catch (RuntimeException | Error failure) {
             entry.returnHome();
@@ -169,6 +170,9 @@ public final class PlayerBoundary {
 
     private void restoreBody() {
         var run = site.read();
-        if (run.phase() == FieldRun.Phase.RUNNING && key.equals(run.key())) site.project(run);
+        if (run.phase() == FieldRun.Phase.RUNNING && key.equals(run.key())) {
+            site.project(run);
+            site.markControllers(run);
+        }
     }
 }

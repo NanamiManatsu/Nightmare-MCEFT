@@ -32,7 +32,8 @@ public final class FieldProbe {
     private Stage trial;
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
-    private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
+    private final boolean interrupted = java.util.Set.of("cut", "resumeCut", "auditCut").contains(step);
+    private final boolean boundary = interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
     private final boolean handoff = "handoff".equals(step);
     private final boolean landing = "landing".equals(step);
@@ -81,9 +82,10 @@ public final class FieldProbe {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);
             } else if (boundary) {
-                store = step.equals("isolate") ? AdmissionStore.createScheduled(file, catalog, 32)
+                boolean fresh = step.equals("isolate") || step.equals("cut");
+                store = fresh ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
-                if (step.equals("isolate")) new CampaignTeams(store).seed(dir, catalog, 20);
+                if (fresh) new CampaignTeams(store).seed(dir, catalog, 20);
             } else if (campaign) {
                 store = step.equals("exchange") ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
@@ -144,6 +146,7 @@ public final class FieldProbe {
         if (landing) return "C25";
         if (handoff) return "C23";
         if (motion) return "C8";
+        if (interrupted) return "C26";
         if (boundary) return "C7";
         return campaign ? "C6" : "A2";
     }
@@ -152,6 +155,10 @@ public final class FieldProbe {
         try {
             if (store != null) store.close();
             if (passed) {
+                if (step.equals("home") || step.equals("auditCut")) {
+                    boolean death = step.equals("auditCut") && Files.readString(dir.resolve("cut.ready")).equals("death");
+                    CampaignAudit.boundary(dir.resolve("fields.sqlite"), death);
+                }
                 if (step.equals("reconcile") || step.equals("finalStock")) {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }

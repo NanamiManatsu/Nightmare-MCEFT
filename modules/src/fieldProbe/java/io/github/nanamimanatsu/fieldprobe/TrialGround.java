@@ -8,6 +8,7 @@ import io.github.nanamimanatsu.mceft.storage.FieldStore;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
@@ -263,18 +264,80 @@ final class TrialGround {
                 && v.getHealth() == health && v.distanceToSqr(at.x(), at.y(), at.z()) < 1e-6;
     }
 
-    void verify(FieldRun run) {
+    // Only the managed sentry shares the lifetime and entity storage of this allocation's stand-ins.
+    // It carries participation IDs, never host items, profiles, positions, or the recovery test's witness.
+    static final String CONTROL = "mceft_fields:control";
+
+    private static CompoundTag seats(FieldRun run, Set<UUID> actors) {
+        var data = new CompoundTag();
+        data.putString("Site", run.key().dimension());
+        data.putLong("Batch", run.key().batch());
+        data.putUUID("Raid", run.key().raid());
+        for (var id : actors) data.putBoolean(id.toString(), true);
+        return data;
+    }
+
+    /** Called only after a verified handover, including normal logout. */
+    void markControllers(FieldRun run) {
+        var controlled = new HashSet<UUID>();
+        for (var b : run.scene().bodies()) {
+            if (b.outcome() == ALIVE && PlayerBoundary.controller(run.key(), b.participation()) != null)
+                controlled.add(b.participation());
+        }
+        var metadata = actor(run.scene().sentry()).getPersistentData();
+        if (controlled.isEmpty()) metadata.remove(CONTROL);
+        else metadata.put(CONTROL, seats(run, controlled));
+    }
+
+    /** Before any connection can enter this field. Never repair terrain, foreign entities or missing NPCs. */
+    boolean resume(FieldRun run) {
         requireCurrent(run);
+        check(run.phase() == RUNNING && level.players().isEmpty() && resting.isEmpty(), "not a cold field");
+        await(fields.verify(run.stamp(), false));
         var scene = run.scene();
-        boolean ok = tickets.holds(level, run) && matches(scene) && actorMatches(run, scene.sentry(), sentry(), 20);
+        if (!(level.getEntity(scene.sentry()) instanceof Villager guard)) return false;
+        var metadata = guard.getPersistentData();
+        var missing = new HashSet<UUID>();
+        if (metadata.contains(CONTROL)) {
+            var saved = metadata.getCompound(CONTROL);
+            var controlled = new HashSet<UUID>();
+            for (var b : scene.bodies()) {
+                var id = b.participation();
+                if (saved.getBoolean(id.toString())) {
+                    controlled.add(id);
+                    if (b.outcome() == ALIVE) missing.add(id);
+                }
+            }
+            if (controlled.isEmpty() || !saved.equals(seats(run, controlled))) return false;
+        }
+        if (!matchesActors(run, missing)) return false;
+        for (var id : missing) {
+            var body = scene.body(id);
+            spawn(run, id, body.position()).setHealth(body.health());
+        }
+        verify(run);
+        metadata.remove(CONTROL);
+        return true;
+    }
+
+    private boolean matchesActors(FieldRun run, Set<UUID> absent) {
+        var scene = run.scene();
+        if (!tickets.holds(level, run) || !matches(scene) || !actorMatches(run, scene.sentry(), sentry(), 20))
+            return false;
         int expected = 1;
         for (var b : scene.bodies()) {
-            if (b.outcome() == ALIVE) {
+            var id = b.participation();
+            if (b.outcome() == ALIVE && !absent.contains(id)) {
                 expected++;
-                ok &= actorMatches(run, b.participation(), b.position(), b.health());
-            } else ok &= level.getEntity(b.participation()) == null;
+                if (!actorMatches(run, id, b.position(), b.health())) return false;
+            } else if (level.getEntity(id) != null || PlayerBoundary.controller(run.key(), id) != null) return false;
         }
-        ok &= actors().size() == expected;
+        return actors().size() == expected;
+    }
+
+    void verify(FieldRun run) {
+        requireCurrent(run);
+        boolean ok = matchesActors(run, Set.of());
         await(fields.verify(run.stamp(), ok));
         check(ok, "field differs from committed scene " + site);
     }

@@ -24,10 +24,28 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def previous = [prepare: null, recover: 'prepare', audit: 'recover',
                     exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
+                    cut: null, resumeCut: 'cut', auditCut: 'resumeCut',
                     isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null, landing: null]
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
+    if (step == 'cut') {
+        def point = providers.gradleProperty('fieldCut').getOrNull()
+        if (!(point in ['active', 'settled', 'death']) || label == 'local') {
+            throw new GradleException('Use a fresh named fieldCase and -PfieldCut=active, settled or death')
+        }
+        systemProperty 'mceft.field.cut', point
+        ignoreExitValue = true
+        doLast {
+            def ready = new File(work, 'cut.ready')
+            if (executionResult.get().exitValue != 73 || !ready.isFile() || ready.text != point ||
+                    !new File(work, 'cut.witness').isFile() || !passed.createNewFile()) {
+                throw new GradleException('Expected an interrupted development child at the requested boundary')
+            }
+            passed.text = step
+            logger.lifecycle("C26 interrupted isolated child at ${point} (exit 73), resumeCut is required")
+        }
+    }
     standardInput = System.in
     systemProperty 'mceft.field.server', work.absolutePath
     doFirst {
