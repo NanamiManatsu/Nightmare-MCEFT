@@ -33,6 +33,7 @@ final class PeerScenario implements PeerHost {
     private static final Logger LOG = LogUtils.getLogger();
     private final MinecraftServer server;
     private final Path directory;
+    private final JumpAudit jump;
     private final AdmissionStore store;
     private final FieldStore fields;
     private final TrialGround west, east;
@@ -61,6 +62,7 @@ final class PeerScenario implements PeerHost {
         a = new Seat(1, 1);
         b = new Seat(2, apart ? 3 : 2);
         solo = phase.equals("controls");
+        jump = solo && Boolean.getBoolean("mceft.trial.jump") ? new JumpAudit() : null;
         peers = solo ? List.of(a) : List.of(a, b);
         giver = second ? b : a;
         receiver = second ? a : b;
@@ -279,6 +281,7 @@ final class PeerScenario implements PeerHost {
                 PacketDistributor.sendToPlayer(peer.player, sound);
                 if (step.sequence() == 1) PacketDistributor.sendToPlayer(peer.player, sound);
             }
+            if (jump != null && cue == CLOSED) jump.record(run.scene().elapsedMs(), a.pilot.frame, a.self);
             seats.forEach(Seat::returned);
         }
 
@@ -365,6 +368,7 @@ final class PeerScenario implements PeerHost {
                     && !two.run.scene().open() && one.run.scene().elapsedMs() == two.run.scene().elapsedMs(),
                     "cross-field observation");
         } else check(a.self > 0 && b.self > 0 && a.self == b.other && a.other == b.self, "missing peer contacts");
+        if (jump != null) jump.finish(directory);
         one.close();
         if (apart) two.close();
         mark(HOME);

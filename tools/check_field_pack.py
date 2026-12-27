@@ -236,13 +236,13 @@ def verify_paper(root, player, loadout, size):
                 "Navigation item settled twice, missing or carried out from stash")
 
 
-def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings):
+def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings, jump):
     """The second match reuses the first match's local clients, identities, map state and server data."""
     prefix = "" if phase == "controls" else phase + "-"
     server_log = root / (prefix + "server.log")
     with server_log.open("xb") as out:
         host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true",
-                                 "-PtrialNavigation=" + (navigation or "off").upper()],
+                                 "-PtrialNavigation=" + (navigation or "off").upper(), "-PtrialJump=" + str(jump).lower()],
                                 cwd=MODULES, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 180
@@ -263,6 +263,8 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                              "-Dmceft.peer.pack=true", "-Dmceft.peer.port=" + str(port)]
                 if navigation:
                     args.insert(1, "-Dmceft.trial.paper=true")
+                if jump:
+                    args.insert(1, "-Dmceft.trial.jump=true")
                 if editors:
                     args.insert(1, "-Dmceft.trial.editors=true")
                 if recordings:
@@ -381,9 +383,11 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
         require((blocked == 0) == (phase in ("apart", "rejoin")), f"Unexpected name events {row}")
 
 
-def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False, editors=False, recordings=False):
+def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False,
+        editors=False, recordings=False, jump=False):
     require(not recordings or editors and (RECORDINGS / "sounds.tsv").is_file(),
             "Reloading local recordings needs --editors and the prepared sound library")
+    require(not jump or navigation, "Jump checks require a navigation exercise")
     require(not editors or navigation, "Editor input checks require a navigation exercise")
     require(not without_host_ui or not pair, "Host UI controls use a single guest")
     require(not navigation or not pair, "Navigation exercises use a single guest")
@@ -413,13 +417,16 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
         phases = ["first", "second"] if pair == "rounds" else [pair]
     print("Prepared field", case, flush=True)
     for phase in phases:
-        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors, recordings)
+        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors, recordings, jump)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
             verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation))
         if navigation:
             verify_paper(root, str(guest_id(player)), navigation, size)
+        if jump:
+            from verify_field_jump import verify_jump
+            verify_jump(root)
         if editors:
             verify_editors(root, size, recordings)
         if pair:
@@ -436,6 +443,7 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--pair", choices=["rounds", "apart", "rejoin"], help="contest, split fields or live reconnect")
     parser.add_argument("--navigation", choices=["bare", "wrong", "depot"], help="solo carried chart and compass")
+    parser.add_argument("--jump", action="store_true", help="check Space and Tab through the authoritative field")
     parser.add_argument("--recordings", action="store_true", help="load the prepared local recording bank, still muted")
     parser.add_argument("--editors", action="store_true", help="check editor inputs and resource reload on the bag page")
     parser.add_argument("--without-host-ui", action="store_true", help="omit magic, core and trial in this copy")

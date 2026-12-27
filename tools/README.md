@@ -7,3 +7,5 @@
 [check_field_pack.py](check_field_pack.py) 复用基线和隔离副本，验证[单人入局和按键交接](../tests/pack-field-controls.md)。用 `--revisit` 和 `--without-maps` 分别验证[旧地图和无导航模组的环境](../tests/pack-navigation.md)。`--pair rounds` 和 `--pair apart` 用于[双人场地](../tests/pack-peers.md)。`--pair rejoin` 用于[交替入场和重接](../tests/pack-rejoin.md)。`--navigation bare`、`wrong`、`depot` 分别检验[三种随身导航条件](../tests/pack-paper.md)。单人回放也检查[主项目玩法提示](../tests/pack-host-ui.md)，`--without-host-ui` 仅在副本去掉魔法、核心及审判三个模组。
 
 在 `--navigation` 的单人流程上加 `--editors`，检查[工程模组按键、鼠标和资源重载](../tests/pack-editors.md)。可选 `--recordings` 从开发目录加载本地录音。副本保持静音。
+
+单人 `--navigation` 可加 `--jump`，通过[联机动作回放](../tests/pack-jump.md)核对起跳与开包。[逐刻核对工具](verify_field_jump.py)由回放脚本自动调用。

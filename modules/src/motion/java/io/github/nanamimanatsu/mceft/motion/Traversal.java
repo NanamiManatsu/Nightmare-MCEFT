@@ -4,6 +4,7 @@ import java.util.List;
 
 /** One server-owned press stream and one physical action per actor. Advance once, then report contact. */
 public final class Traversal {
+    public static final int JUMP_RELEASE_MS = 600;
     public enum Phase { FREE, WINDUP, JUMP, VAULT, CLIMB, FALL }
     public enum Reject { NONE, LONG_PRESS, AIR, HEALTH, STAMINA, OBSTRUCTED, CANCELLED }
     public record Health(boolean medicating, boolean treatingLeg, boolean noJump,
@@ -30,6 +31,12 @@ public final class Traversal {
     private boolean airborne;
     private Crossing.Plan plan;
     private Crossing.Space path;
+
+    /** New connection, same body. An uncommitted press cannot survive the change of input owner. */
+    public void resetInput() {
+        seen = pending = 0;
+        if (phase == Phase.WINDUP) cancel(Reject.CANCELLED);
+    }
 
     public State state() {
         return new State(phase, reject, id, prepared, jumps, vaults, climbs, landings, interrupted,
@@ -74,7 +81,7 @@ public final class Traversal {
                 if (cross(keys, body, carry, health, floor, space)) break;
                 id = pending;
                 pending = 0;
-                if (edge.millis() > 600) reject = Reject.LONG_PRESS;
+                if (edge.millis() > JUMP_RELEASE_MS) reject = Reject.LONG_PRESS;
                 else if (body.prone() || !Jump.mayLaunch(body.height())) rise = true;
                 else if (!floor) reject = Reject.AIR;
                 else if (!health.jump()) reject = Reject.HEALTH;

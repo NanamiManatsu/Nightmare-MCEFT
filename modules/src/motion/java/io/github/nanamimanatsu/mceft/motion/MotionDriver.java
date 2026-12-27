@@ -66,6 +66,8 @@ public final class MotionDriver {
 
     public void resize(EntityEvent.Size event) { avatar.resize(event); }
 
+    public void resetInput() { traversal.resetInput(); }
+
     public boolean needsClearance() { return body.prone() && !avatar.fits(1); }
 
     public void release() { avatar.release(); }

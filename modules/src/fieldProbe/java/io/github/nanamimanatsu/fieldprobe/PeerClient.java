@@ -51,6 +51,7 @@ public final class PeerClient {
     private final ControlExercise controls;
     private final ControlExercise pack;
     private final NavigationExercise navigation;
+    private final JumpExercise jump;
     private final boolean personal;
     private Avatar avatar;
     private Bind binding;
@@ -73,6 +74,7 @@ public final class PeerClient {
         navigation = controls != null && Boolean.getBoolean("mceft.trial.paper")
                 ? new NavigationExercise(dir, controls, keys) : null;
         if (navigation != null) NeoForge.EVENT_BUS.addListener(navigation.book::render);
+        jump = navigation != null && Boolean.getBoolean("mceft.trial.jump") ? new JumpExercise(dir, controls) : null;
         // Each client runs its own movement script. A background window must not borrow OS focus
         // for that script. Exercise actual user input independently on both distribution clients.
         pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack")
@@ -337,6 +339,7 @@ public final class PeerClient {
         walk(false);
         tap("Tab");
         if (!keys.takeInventory()) throw new IllegalStateException("Missing inventory binding");
+        if (!active && Minecraft.getInstance().screen instanceof PaperScreen sheet) sheet.onClose();
         bag = active;
         if (controls != null) controls.bag(active);
         else keys.focus(active ? MotionKeys.Focus.BAG : MotionKeys.Focus.FIELD);
@@ -362,7 +365,12 @@ public final class PeerClient {
                     op = Op.READY;
             }
             case CLOSED -> {
-                if (n == 1) {
+                if (jump != null && jump.active()) {
+                    jump.advance(mc, view, active -> {
+                        open(active);
+                        if (active) navigation.book.open(mc);
+                    });
+                } else if (n == 1) {
                     walk(true);
                     if (x > 2.69 && age >= 23) op = Op.OPEN;
                 }
@@ -419,6 +427,7 @@ public final class PeerClient {
                 + Math.round(view.stamina()) + "    " + (view.charge() < 0 ? "" : view.charge() + "%")
                 + (view.exitMs() < 0 ? "" : "    撤离  " + (10_000 - view.exitMs()) / 1000.0 + " s")), false);
         var input = keys.sample(time());
+        if (cue == CLOSED && jump != null && jump.active()) jump.record(mc, view, input);
         if (bag && !input.blocked()) throw new IllegalStateException("Bag did not stop walking");
         send(op, held || apart && n == 2 ? MotionInput.STOP : input);
     }

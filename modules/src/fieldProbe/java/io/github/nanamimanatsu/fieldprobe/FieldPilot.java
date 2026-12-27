@@ -23,6 +23,7 @@ public final class FieldPilot {
     private final ServerPlayer player;
     private final MotionDriver driver;
     private MotionMailbox inputs;
+    private PeerPresses presses;
     private long last;
     private Listener listener;
     final Session session;
@@ -61,8 +62,14 @@ public final class FieldPilot {
         var presence = await(store.fields().presence(session)).orElseThrow();
         check(presence.controls() && presence.stamp().equals(run.stamp())
                 && PlayerBoundary.controller(run.key(), presence.self().participation()) == player, "pilot changed");
+        boolean replacing = listener != null;
         listener = await(store.fields().subscribe(session, run.key()));
         inputs = new MotionMailbox(player.getYRot());
+        presses = new PeerPresses();
+        if (replacing) {
+            driver.resetInput();
+            inputs.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
+        }
         last = 0;
         return listener;
     }
@@ -118,7 +125,7 @@ public final class FieldPilot {
         check(pilots.get(player) == this && listener.key().equals(run.key())
                 && PlayerBoundary.controller(run.key(), listener.actor()) == player
                 && await(store.fields().accepts(run.stamp(), listener)), "stale pilot");
-        frame = driver.advance(inputs.take(), carry());
+        frame = driver.advance(presses.sample(inputs.take(), run.scene().elapsedMs()), carry());
         feet.update(frame);
         var pos = frame.feet();
         return new FieldRun.Point(pos.x, pos.y, pos.z);

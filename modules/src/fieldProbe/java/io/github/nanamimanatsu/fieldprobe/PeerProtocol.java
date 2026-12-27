@@ -22,7 +22,7 @@ final class PeerProtocol {
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
                          Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps) {
-        var wire = event.registrar("3");
+        var wire = event.registrar("4");
         wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
@@ -91,6 +91,12 @@ final class PeerProtocol {
             b.writeBoolean(m.input.blocked());
             b.writeVarInt(m.input.actions().size());
             for (var action : m.input.actions()) b.writeEnum(action);
+            b.writeVarInt(m.input.space().size());
+            for (var edge : m.input.space()) {
+                b.writeVarLong(edge.id());
+                b.writeEnum(edge.phase());
+                if (edge.phase() == MotionInput.Phase.UP) b.writeVarInt((int) edge.millis());
+            }
             b.writeFloat(m.yaw); b.writeFloat(m.pitch);
             b.writeEnum(m.op); b.writeVarLong(m.version);
         }, b -> {
@@ -103,14 +109,27 @@ final class PeerProtocol {
             if (count < 0 || count > 8) throw new IllegalArgumentException("Too many edges");
             var edges = new MotionInput.Action[count];
             for (int i = 0; i < count; i++) edges[i] = b.readEnum(MotionInput.Action.class);
-            var input = new MotionInput(forward, right, fine, stopped, List.of(edges));
+            int size = b.readVarInt();
+            if (size < 0 || size > 8 - count) throw new IllegalArgumentException("Too many Space edges");
+            var space = new MotionInput.Space[size];
+            for (int i = 0; i < size; i++) {
+                long id = b.readVarLong();
+                var phase = b.readEnum(MotionInput.Phase.class);
+                int held = phase == MotionInput.Phase.UP ? b.readVarInt() : 0;
+                if (held > PeerPresses.LONG) throw new IllegalArgumentException("Invalid Space duration");
+                space[i] = new MotionInput.Space(id, phase, held);
+            }
+            var input = new MotionInput(forward, right, fine, stopped, List.of(edges), List.of(space));
             return new Intent(token, cue, n, input, b.readFloat(), b.readFloat(), b.readEnum(Op.class), b.readVarLong());
         });
 
         Intent {
             if (serial < 1 || version < 0 || !Float.isFinite(yaw) || !Float.isFinite(pitch)
-                    || Math.abs(yaw) > 360 || Math.abs(pitch) > 90 || input.actions().size() > 8 || !input.space().isEmpty())
+                    || Math.abs(yaw) > 360 || Math.abs(pitch) > 90
+                    || input.actions().size() > 8 - input.space().size()
+                    || input.actions().contains(MotionInput.Action.JUMP))
                 throw new IllegalArgumentException("Invalid route input");
+            input = PeerPresses.onWire(input);
         }
 
         @Override public Type<Intent> type() { return TYPE; }
