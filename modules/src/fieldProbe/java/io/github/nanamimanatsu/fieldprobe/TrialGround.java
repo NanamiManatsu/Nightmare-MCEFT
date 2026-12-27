@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.fieldprobe;
 
 import io.github.nanamimanatsu.mceft.environment.MapLayout;
+import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
 import io.github.nanamimanatsu.mceft.storage.FieldRun;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
 import io.github.nanamimanatsu.mceft.storage.FieldStore;
@@ -166,6 +167,29 @@ final class TrialGround {
 
     private Point sentry() { return new Point(guard.getX() + 0.5, guard.getY(), guard.getZ() + 0.5); }
 
+    /** Commit all physical bodies and advance the clock in the same field transaction. */
+    FieldRun drive(FieldRun run, Map<Session, Point> measured) {
+        if (resting.isEmpty()) return await(fields.drive(run.stamp(), measured));
+        requireCurrent(run);
+        var proxies = new LinkedHashMap<UUID, Point>();
+        for (var entry : resting.entrySet()) {
+            var id = entry.getKey();
+            var saved = entry.getValue();
+            var body = run.scene().body(id);
+            if (body.outcome() != ALIVE) continue;
+            check(run.key().equals(saved.key()) && saved.atMs() == run.scene().elapsedMs()
+                    && PlayerBoundary.controller(run.key(), id) == null
+                    && actorMatches(run, id, body.position(), body.health()), "stale disconnected body");
+            var pos = saved.body().advance(actor(id));
+            proxies.put(id, new Point(pos.x, pos.y, pos.z));
+        }
+        var next = await(fields.drive(run.stamp(), measured, proxies));
+        resting.entrySet().removeIf(e -> next.scene().body(e.getKey()).outcome() != ALIVE);
+        resting.replaceAll((id, saved) -> new FieldPilot.Rest(next.key(), next.scene().elapsedMs(), saved.body()));
+        if (next.phase() == RUNNING) project(next);
+        return next;
+    }
+
     void project(FieldRun run) {
         requireCurrent(run);
         check(run.phase() == RUNNING && tickets.holds(level, run), "missing running ticket");
@@ -185,6 +209,7 @@ final class TrialGround {
                 continue;
             }
             if (b.outcome() != ALIVE) {
+                resting.remove(b.participation());
                 if (entity != null && entity.getTags().contains(tag(run))) entity.discard();
                 continue;
             }
@@ -192,6 +217,8 @@ final class TrialGround {
             check(actor.getTags().contains(tag(run)), "wrong actor owner");
             actor.setPos(b.position().x(), b.position().y(), b.position().z());
             actor.setHealth(b.health());
+            var saved = resting.get(b.participation());
+            if (saved != null) saved.body().project(actor);
         }
         verify(run);
     }

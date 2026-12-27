@@ -34,7 +34,8 @@ public final class FieldProbe {
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
-    private final boolean motion = network || "motion".equals(step);
+    private final boolean handoff = "handoff".equals(step);
+    private final boolean motion = network || handoff || "motion".equals(step);
     private PeerHost peers;
     private boolean passed;
     private int ticks;
@@ -112,7 +113,8 @@ public final class FieldProbe {
             trial = peers::test;
             return;
         }
-        trial = motion ? new MotionScenario(server, store, west, east)::test
+        trial = handoff ? new HandoffScenario(server, store, west, east)::test
+                : motion ? new MotionScenario(server, store, west, east)::test
                 : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
                 : new FieldScenario(server, store, tickets, west, east)::test;
@@ -141,7 +143,7 @@ public final class FieldProbe {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "controls".equals(step) ? "C15" : "rejoin".equals(step) ? "C10" : network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "controls".equals(step) ? "C15" : "rejoin".equals(step) ? "C10" : network ? "C9" : handoff ? "C23" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);

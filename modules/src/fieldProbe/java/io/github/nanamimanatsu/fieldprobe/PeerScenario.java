@@ -271,7 +271,7 @@ final class PeerScenario implements PeerHost {
                 measured.put(pilot.session, p);
                 sources.put(pilot.listener(), pilot.feet);
             }
-            run = await(fields.drive(run.stamp(), measured));
+            run = site.drive(run, measured);
             check(run.phase() == FieldRun.Phase.RUNNING, "route timed out");
             for (var step : footsteps.route(run, await(fields.listeners(run.key())), sources)) {
                 var peer = seats.stream().filter(p -> p.pilot.listener().equals(step.recipient())).findFirst().orElseThrow();

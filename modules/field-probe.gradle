@@ -24,7 +24,7 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def previous = [prepare: null, recover: 'prepare', audit: 'recover',
                     exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
-                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null]
+                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null]
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step

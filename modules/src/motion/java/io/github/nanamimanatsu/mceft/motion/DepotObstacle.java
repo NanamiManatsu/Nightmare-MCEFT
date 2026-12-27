@@ -1,6 +1,6 @@
 package io.github.nanamimanatsu.mceft.motion;
 
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -11,12 +11,14 @@ import java.util.Comparator;
 final class DepotObstacle implements Crossing.Space {
     private record Interval(double enter, double exit, double height) {}
     private static final double EPS = .00001;
-    private final ServerPlayer player;
+    private Entity player;
     final Vec3 heading;
     private final Vec3 feet;
     private final AABB bounds;
 
-    DepotObstacle(ServerPlayer player, float yaw) {
+    void bind(Entity actor) { player = actor; }
+
+    DepotObstacle(Entity player, float yaw) {
         this.player = player;
         heading = new Vec3(0, 0, 1).yRot((float) -Math.toRadians(yaw));
         feet = player.position();

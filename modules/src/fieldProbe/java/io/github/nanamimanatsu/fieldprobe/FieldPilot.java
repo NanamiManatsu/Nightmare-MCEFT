@@ -30,7 +30,7 @@ public final class FieldPilot {
     final FieldFootsteps.Feet feet;
     MotionDriver.Frame frame;
 
-    record Rest(FieldRun.Key key, long sinceMs, MotionDriver.Rest body) {}
+    record Rest(FieldRun.Key key, long atMs, MotionDriver.Rest body) {}
 
     FieldPilot(AdmissionStore store, ServerPlayer player, Session session, FieldRun run, TrialGround site) {
         check(PlayerBoundary.inside(player) && !pilots.containsKey(player), "invalid pilot");
@@ -46,14 +46,14 @@ public final class FieldPilot {
         if (saved == null) {
             driver = new MotionDriver(player, carry(), 60);
         } else {
-            long elapsed = run.scene().elapsedMs() - saved.sinceMs();
-            check(saved.key().equals(run.key()) && elapsed >= 0, "stale motion state");
-            driver = saved.body().resume(player, carry(), Math.toIntExact(elapsed / 50));
+            check(saved.key().equals(run.key()) && saved.atMs() == run.scene().elapsedMs(), "stale motion state");
+            driver = saved.body().resume(player);
             inputs = new MotionMailbox(player.getYRot());
             inputs.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
         }
         feet = new FieldFootsteps.Feet(player);
         pilots.put(player, this);
+        if (saved != null) driver.restorePose();
     }
 
     Listener listener() { return listener; }

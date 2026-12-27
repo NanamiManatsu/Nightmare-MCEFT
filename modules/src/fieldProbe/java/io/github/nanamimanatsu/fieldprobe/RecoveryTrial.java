@@ -186,7 +186,7 @@ final class RecoveryTrial implements PeerHost {
 
     private void drive() {
         var point = pilot.measure(run);
-        run = await(fields.drive(run.stamp(), Map.of(session, point)));
+        run = site.drive(run, Map.of(session, point));
         var f = pilot.frame;
         check(!f.inWall() && !f.body().prone(), "bad trial pose");
         if (stage == RESUME) {
@@ -238,11 +238,10 @@ final class RecoveryTrial implements PeerHost {
 
     private void recover() {
         if (!offline && server.getPlayerList().getPlayer(active.id) == null) lost();
-        run = await(fields.advance(run.stamp(), now() + 50));
+        run = site.drive(run, Map.of());
         check(run.phase() == Phase.RUNNING && body().enteredMs() == inside && body().position().equals(last),
                 "offline time or position drift");
         if (!offline) return;
-        site.project(run);
         if (!active.join(false)) return;
         active.sync(BACK);
         if (!active.ready) return;
@@ -261,7 +260,8 @@ final class RecoveryTrial implements PeerHost {
         check(old.actor().equals(next.actor()) && old.key().equals(next.key())
                 && !old.subscription().equals(next.subscription()) && !old.connection().equals(next.connection())
                 && !await(fields.accepts(run.stamp(), old)) && await(fields.accepts(run.stamp(), next))
-                && proxy.isRemoved() && !site.resting.containsKey(old.actor()) && active.player.getHealth() == 14,
+                && proxy.isRemoved() && !site.resting.containsKey(old.actor()) && active.player.getHealth() == 14
+                && Math.abs(active.player.getBoundingBox().getYsize() - 1.35) < .01,
                 "non-exclusive return");
         intact(((InRaid) await(store.view(session))).carried());
         stage(RESUME);
