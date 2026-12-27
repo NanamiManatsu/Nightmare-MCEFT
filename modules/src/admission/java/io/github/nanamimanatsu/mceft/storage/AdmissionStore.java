@@ -24,6 +24,7 @@ public final class AdmissionStore implements AutoCloseable {
     private final AdmissionSql sql;
     private final AdmissionLedger ledger;
     private final FieldStore fields;
+    private final LootStore loot;
     private final ThreadPoolExecutor writer;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Plan> confirmed = new HashMap<>();
@@ -56,11 +57,30 @@ public final class AdmissionStore implements AutoCloseable {
 
     AdmissionStore(Path file, ItemCatalog catalog, int capacity, boolean create, Consumer<AdmissionLedger.Cut> probe,
                    boolean withFields) throws SQLException, IOException {
+        this(file, catalog, capacity, create, probe, withFields ? 2 : 1, cut -> {});
+    }
+
+    public static AdmissionStore createLoot(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 3, cut -> {});
+    }
+
+    public static AdmissionStore openLoot(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 3, cut -> {});
+    }
+
+    public LootStore loot() {
+        if (loot == null) throw new IllegalStateException("No shared loot in this store");
+        return loot;
+    }
+
+    AdmissionStore(Path file, ItemCatalog catalog, int capacity, boolean create, Consumer<AdmissionLedger.Cut> probe,
+                   int schema, Consumer<LootStore.Cut> moves) throws SQLException, IOException {
         var backlog = new ArrayBlockingQueue<Runnable>(capacity);
-        sql = new AdmissionSql(file, create, withFields);
+        sql = new AdmissionSql(file, create, schema);
         try {
             ledger = new AdmissionLedger(sql, Objects.requireNonNull(catalog), Objects.requireNonNull(probe));
-            fields = withFields ? new FieldStore(this, sql, ledger) : null;
+            fields = schema >= 2 ? new FieldStore(this, sql, ledger) : null;
+            loot = sql.sharedLoot() ? new LootStore(this, sql, ledger, Objects.requireNonNull(moves)) : null;
             writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, backlog,
                     Thread.ofPlatform().name("mceft-admission").factory());
         } catch (SQLException | RuntimeException failure) {
@@ -115,6 +135,7 @@ public final class AdmissionStore implements AutoCloseable {
 
     private void withdraw(UUID player) throws SQLException {
         if (fields != null) fields.unsubscribe(player);
+        if (loot != null) loot.disconnect(player);
         var pending = confirmed.values().stream().filter(p -> p.includes(player)).findFirst();
         if (pending.isPresent() && fields != null) {
             var reservation = fields.pending(pending.get());

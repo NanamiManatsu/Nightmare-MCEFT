@@ -52,6 +52,7 @@ public final class FieldStore {
             if (matches && run.phase() != ISOLATED && run.phase() != CLEANING) verified.put(site, run.key());
             else {
                 verified.remove(site);
+                if (sql.sharedLoot()) store.loot().invalidate(run.key());
                 subscriptions.values().removeIf(l -> l.key().dimension().equals(site));
             }
             return null;
@@ -59,6 +60,14 @@ public final class FieldStore {
     }
 
     private boolean verified(Key key) { return key.equals(verified.get(key.dimension())); }
+
+    FieldRun live(Key key) throws SQLException {
+        var run = ledger.latest(key.dimension());
+        if (!run.key().equals(key)) throw reject(STALE_FIELD);
+        if (!verified(key)) throw reject(FIELD_UNVERIFIED);
+        run.require(RUNNING);
+        return run;
+    }
 
     private FieldRun checked(Stamp stamp) throws SQLException {
         var run = ledger.current(stamp);
@@ -177,10 +186,16 @@ public final class FieldStore {
 
     private CompletionStage<FieldRun> change(Stamp stamp, UnaryOperator<FieldRun> operation) {
         return store.submit(() -> {
-            var next = sql.transaction(() -> {
+            record Update(FieldRun run, Runnable committed) {}
+            var update = sql.transaction(() -> {
                 var run = checked(stamp);
-                return FieldLedger.save(sql, run, operation.apply(run));
+                var next = FieldLedger.save(sql, run, operation.apply(run));
+                // Expose partial timers only after the durable discoveries and clock have committed together.
+                Runnable after = sql.sharedLoot() ? store.loot().simulate(next) : () -> {};
+                return new Update(next, after);
             });
+            update.committed().run();
+            var next = update.run();
             for (int i = 0; i < 2; i++) {
                 if (next.scene().bodies().get(i).outcome() != Outcome.ALIVE) {
                     unsubscribe(next.plan().members().get(i).player());

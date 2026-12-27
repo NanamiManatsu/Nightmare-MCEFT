@@ -21,6 +21,9 @@ final class AdmissionSql implements AutoCloseable {
 
     private static final int APPLICATION_ID = 0x4D434531; // MCE1
     private final Connection db;
+    private final int schemaVersion;
+
+    boolean sharedLoot() { return schemaVersion >= 3; }
 
     AdmissionSql(Path file) throws SQLException, IOException {
         this(file, false);
@@ -31,6 +34,12 @@ final class AdmissionSql implements AutoCloseable {
     }
 
     AdmissionSql(Path file, boolean create, boolean fields) throws SQLException, IOException {
+        this(file, create, fields ? 2 : 1);
+    }
+
+    AdmissionSql(Path file, boolean create, int schemaVersion) throws SQLException, IOException {
+        if (schemaVersion < 1 || schemaVersion > 3) throw new IllegalArgumentException("Unknown schema");
+        this.schemaVersion = schemaVersion;
         // Reserve a new name exactly once. Opening an absent or empty save must fail closed.
         if (create) Files.createFile(file);
         if (!Files.isRegularFile(file)) throw new IOException("Admission file is missing");
@@ -43,12 +52,12 @@ final class AdmissionSql implements AutoCloseable {
             int version = integer("PRAGMA user_version");
             int application = integer("PRAGMA application_id");
             if (create ? version != 0 || application != 0 || integer("SELECT count(*) FROM sqlite_schema") != 0
-                    : version != (fields ? 2 : 1) || application != APPLICATION_ID) {
+                    : version != schemaVersion || application != APPLICATION_ID) {
                 throw new SQLException("Wrong trial database or unsupported schema version");
             }
             expect("PRAGMA journal_mode=WAL", "PRAGMA journal_mode", "wal");
             expect("PRAGMA synchronous=FULL", "PRAGMA synchronous", "2");
-            if (create) createSchema(fields);
+            if (create) createSchema();
             if (!one("PRAGMA integrity_check", rs -> rs.getString(1)).equals("ok")
                     || !list("PRAGMA foreign_key_check", rs -> rs.getString(1)).isEmpty()) {
                 throw new SQLException("Failed admission database integrity check");
@@ -73,8 +82,10 @@ final class AdmissionSql implements AutoCloseable {
         }
     }
 
-    private void createSchema(boolean fields) throws SQLException, IOException {
-        String sql = schema("admission-v1") + (fields ? schema("field-v2") : "");
+    private void createSchema() throws SQLException, IOException {
+        boolean fields = schemaVersion >= 2;
+        String sql = schema("admission-v1") + (fields ? schema("field-v2") : "")
+                + (sharedLoot() ? schema("loot-v3") : "");
         transaction(() -> {
             execute("PRAGMA application_id=" + APPLICATION_ID);
             for (var command : sql.split(";")) if (!command.isBlank()) execute(command);

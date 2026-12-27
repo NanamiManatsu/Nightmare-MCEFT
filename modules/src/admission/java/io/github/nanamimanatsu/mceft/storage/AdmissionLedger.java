@@ -28,12 +28,14 @@ final class AdmissionLedger {
 
     private static final Gson JSON = new Gson();
     private final AdmissionSql sql;
-    private final AdmissionInventory inventory;
+    final AdmissionInventory inventory;
+    final LootLedger loot;
     private final Consumer<Cut> probe;
 
     AdmissionLedger(AdmissionSql sql, ItemCatalog catalog, Consumer<Cut> probe) throws SQLException {
         this.sql = sql;
         this.inventory = new AdmissionInventory(sql, catalog);
+        this.loot = sql.sharedLoot() ? new LootLedger(sql, inventory) : null;
         this.probe = probe;
         audit();
     }
@@ -89,7 +91,9 @@ final class AdmissionLedger {
         var profile = inventory.profile(player);
         var receipt = current(player);
         if (receipt.isEmpty()) return inventory.preparation(profile);
-        return new InRaid(receipt.get(), inventory.stock(receipt.get().carried(), profile.slots()));
+        var who = receipt.get();
+        var all = inventory.stock(who.carried(), profile.slots());
+        return new InRaid(who, loot == null ? all : loot.visible(who.participation(), all, item -> true));
     }
 
     void requireAvailable(Plan plan) throws SQLException {
@@ -127,6 +131,10 @@ final class AdmissionLedger {
                 var carried = inventory.carry(inventory.profile(member.player()), member.equipmentVersion());
                 sql.update("INSERT INTO participants(id,raid,player,carried) VALUES (?,?,?,?)",
                         UUID.randomUUID(), raid, member.player(), carried.value());
+                if (loot != null) {
+                    var initial = current(member.player()).orElseThrow();
+                    loot.initial(initial, inventory.stock(carried, inventory.profile(member.player()).slots()));
+                }
                 if (member.equals(plan.leader())) probe.accept(Cut.FIRST_MEMBER);
             }
             audit();
@@ -143,21 +151,22 @@ final class AdmissionLedger {
     }
 
     /** Full census for the small A1 data set. Disconnected cycles are invisible to root traversal. */
-    private void audit() throws SQLException {
+    void audit() throws SQLException {
         inventory.checkDefinitions();
         var roots = new HashSet<RootId>();
         int items = 0;
         int participants = 0;
         for (var d : sql.list("SELECT * FROM admissions", AdmissionLedger::decision)) {
             if (d.cancelled()) continue;
-            if (!roots.add(d.ground) || inventory.version(d.ground) != 0) {
+            if (!roots.add(d.ground) || loot == null && inventory.version(d.ground) != 0) {
                 throw new SQLException("Invalid shared ground");
             }
+            if (loot != null) items += loot.audit(d.raid, d.ground);
             for (var member : d.plan.members()) {
                 var receipt = current(member.player()).orElseThrow(() -> new SQLException("Partial admission"));
                 var gear = inventory.profile(member.player()).equipment();
                 if (!receipt.raid().equals(d.raid) || inventory.version(gear) != Math.incrementExact(member.equipmentVersion())
-                        || inventory.version(receipt.carried()) != 1) throw new SQLException("Inconsistent admission");
+                        || loot == null && inventory.version(receipt.carried()) != 1) throw new SQLException("Inconsistent admission");
                 participants++;
             }
         }

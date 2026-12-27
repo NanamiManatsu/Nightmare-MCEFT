@@ -24,6 +24,10 @@ Set-Location modules
 
 在 [A2 验收记录](../tests/raid-fields.md)查看复跑命令和实测边界。单台本机专用服依次执行 `prepare`、`recover`、`audit`，每阶段自动停服。独立目录为 `build/field-trials/case-<编号>/`。仅 [runFieldServer](field-probe.gradle) 加载两个维度、[服务器夹具](src/fieldProbe/)、[消息编解码检查](src/fieldWire/)和 SQLite 驱动。普通 `runServer`、客户端及发布 JAR 保留原入口和存档。
 
+## M3 C1 同局搜包
+
+[同局搜包和争用](../tests/raid-loot.md)沿用 `admissionTest`，在单独的 v3 库核对两份整备档的个人发现、共享物品和重启恢复。无需启动客户端。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。

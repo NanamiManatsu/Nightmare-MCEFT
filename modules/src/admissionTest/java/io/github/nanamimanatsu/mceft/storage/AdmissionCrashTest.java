@@ -36,7 +36,7 @@ class AdmissionCrashTest extends AdmissionFixture {
         throw new AssertionError("Missed crash probe " + stop);
     }
 
-    static void crashChild(Class<?> main, Path file, Cut cut) throws Exception {
+    static void crashChild(Class<?> main, Path file, Enum<?> cut) throws Exception {
         var java = ProcessHandle.current().info().command().orElseThrow();
         var log = file.resolveSibling("child.log");
         var child = new ProcessBuilder(java, "-cp", System.getProperty("mceft.admission.classpath"),
