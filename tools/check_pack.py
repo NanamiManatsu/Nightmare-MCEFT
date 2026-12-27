@@ -211,16 +211,20 @@ def compare(baseline, root):
 def verify_screen(root, size, inventory):
     width, height = map(int, size.split("x"))
     require((root / "client/pixels").read_text(encoding="utf-8").strip() == size, "Unexpected framebuffer")
-    if inventory:
+    equipped = (root / "equipped").is_file()
+    if inventory or equipped:
         require((root / "client/inventory.tsv").is_file(), "Missing action trace")
-        for name in ("context", "detail", "pack", "split", "hold", "nested", "use", "reload"):
+        captures = ("full", "intoCase", "packed", "source", "green", "invalid", "nestedSlot") if equipped else (
+            "context", "detail", "pack", "split", "hold", "nested", "use", "reload")
+        for name in captures:
             with (root / "client" / (name + ".png")).open("rb") as file:
                 header = file.read(24)
             require(header[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(header[16:20]) == width
                     and int.from_bytes(header[20:24]) == height, "Wrong screenshot dimensions " + name)
 
 
-def run(instance, case, baseline, size, inventory):
+def run(instance, case, baseline, size, inventory, equipped):
+    require(not equipped or (baseline and not inventory), 'Choose one paired exercise')
     require(not inventory or baseline, 'Inventory needs a clean comparison case')
     paired = baseline is not None
     if paired:
@@ -228,6 +232,7 @@ def run(instance, case, baseline, size, inventory):
         reference = BUILD / "pack-trials" / ("case-" + baseline)
         require(reference.resolve() == reference and (reference / "server/passed").exists()
                 and not (reference / "paired").exists(), "Run a baseline first")
+        require(table(reference / "client/pixels") == [size], "Compare at the same resolution")
     require(os.name == "nt", "This distribution targets Windows x64")
     home = Path(os.environ["JAVA_HOME"]).resolve()
     java = home / "bin/java.exe"
@@ -235,6 +240,8 @@ def run(instance, case, baseline, size, inventory):
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
     subprocess.run([*task, "packCheckJar", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance.resolve(strict=True), case, paired, size, inventory)
+    if equipped:
+        (root / "equipped").touch()
     if paired:
         subprocess.run([*task, "seedPackCheck", "-PpackCase=" + case], cwd=MODULES, check=True, timeout=90)
     print("Prepared", case, "paired" if paired else "baseline", flush=True)
@@ -273,4 +280,5 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", help="Add the ordinary JAR on both sides and compare with this clean case")
     parser.add_argument("--size", choices=["1280x800", "1280x720", "1920x1080"], default="1280x800")
     parser.add_argument("--inventory", action="store_true", help="Run the extended stash exercise")
+    parser.add_argument("--equipped", action="store_true", help="Start fully equipped with all stash cells used")
     run(**vars(parser.parse_args()))

@@ -2,4 +2,4 @@
 
 存放配置校验、内容编辑和测试辅助工具。每个工具记录运行环境、输入、输出及调用示例。
 
-[check_pack.py](check_pack.py) 在 Windows 上按本地分发创建一次性副本，先跑无 MCEFT 的基线，再核对配对构建。环境、命令、结果和限制见[整合包验证](../tests/pack-check.md)。`--inventory` 的复跑步骤见[整备鼠标回放](../tests/pack-inventory.md)。
+[check_pack.py](check_pack.py) 在 Windows 上按本地分发创建一次性副本，先跑无 MCEFT 的基线，再核对配对构建。环境、命令、结果和限制见[整合包验证](../tests/pack-check.md)。`--inventory` 的复跑步骤见[整备鼠标回放](../tests/pack-inventory.md)。`--equipped` 复测[已装备容器和满仓](../tests/pack-equipment.md)，两项分开运行。

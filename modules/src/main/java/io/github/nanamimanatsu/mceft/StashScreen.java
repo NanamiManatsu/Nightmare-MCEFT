@@ -110,6 +110,16 @@ final class StashScreen extends Screen {
         scroll = Math.min(scroll, maxScroll());
     }
 
+    private int slotTop(String key) {
+        int row = switch (key) {
+            case "rig" -> panel.rig();
+            case "bag" -> panel.bag();
+            case "secure" -> panel.secure();
+            default -> throw new IllegalArgumentException("Unknown equipment slot");
+        };
+        return row + 20 - equipmentScroll;
+    }
+
     private String slotAt(int x, int y) {
         if (windows.at(x,y)!=null) return null;
         if (x >= 656 && x < 784 && y >= 50 && y < layout.bottom()) {
@@ -141,13 +151,8 @@ final class StashScreen extends Screen {
         }
         if (x<791 || x>=1213 || y<50 || y>=layout.bottom()) return null;
         for (var bag : equipped.values()) {
-            int top = switch (bag.slot()) {
-                case "rig" -> panel.rig();
-                case "bag" -> panel.bag();
-                default -> panel.secure();
-            };
             var grid = new GridPreview(bag);
-            var s=grid.surface(x,y,791,top+20-equipmentScroll,grid.scale());
+            var s=grid.surface(x,y,791,slotTop(bag.slot()),grid.scale());
             if (s!=null) return s;
         }
         return null;
@@ -376,15 +381,17 @@ final class StashScreen extends Screen {
             pressY=y;
             if (hit.grid()==null) return true;
         }
-        if (hit != null && hit.grid()!=null) {
+        if (hit == null) return selectOrOpen(null);
+        if (hit.slot()!=null) {
+            held = GridDrag.fromSlot(hit,x-656,y-slotTop(hit.slot()));
+        } else {
             var s = surface(x,y);
             split=ctrl && hit.template().maxStack()>1;
             held = new GridDrag(hit,s.col(x)-hit.grid().x(),s.row(y)-hit.grid().y(),hit.grid().rotation());
-            dragX=pressX=x;
-            dragY=pressY=y;
-            return true;
         }
-        return selectOrOpen(hit);
+        dragX=pressX=x;
+        dragY=pressY=y;
+        return true;
     }
 
     private boolean transfer(Entry item) {
@@ -413,7 +420,8 @@ final class StashScreen extends Screen {
 
     private void toggle(Entry i) {
         if (Mceft.INBOX.waiting() || !StashMenu.canToggle(i,equipped.keySet())) return;
-        PacketDistributor.sendToServer(Mceft.INBOX.begin((i.slot() == null ? "equip " : "unequip ") + i.id()));
+        if (i.slot()!=null) transfer(i);
+        else PacketDistributor.sendToServer(Mceft.INBOX.begin("equip " + i.id()));
         selected = null;
     }
 
@@ -961,9 +969,14 @@ final class StashScreen extends Screen {
             }
             return;
         }
-        header(g,656,y,128,label,true);
-        drawItem(g,item,656,y+20,128,128);
-        outline(g,656,y+20,128,128,highlighted(item) ? GOLD : 0xff59636a);
+        if (dragging && held.item().id().equals(item.id())) {
+            slot(g,656,y,128,128,label,ghost);
+            outline(g,656,y+20,128,128,validDrop ? 0xff73eb99 : 0xffff6256);
+        } else {
+            header(g,656,y,128,label,true);
+            drawItem(g,item,656,y+20,128,128);
+            outline(g,656,y+20,128,128,highlighted(item) ? GOLD : 0xff59636a);
+        }
         var grid = new GridPreview(item);
         g.pose().pushPose();
         g.pose().translate(791,y+20,0);

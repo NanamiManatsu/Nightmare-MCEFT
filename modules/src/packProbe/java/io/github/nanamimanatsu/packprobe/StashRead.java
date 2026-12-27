@@ -57,7 +57,7 @@ final class StashRead {
     Point floating(int col) {
         Object front = layers().getLast();
         UUID id = (UUID) field(field(field(front, "grid"), "item"), "id");
-        int gridWidth = id.equals(id("canvas_pack")) ? 322 : 126;
+        int gridWidth = id.equals(id("canvas_pack")) ? 322 : 189;
         return new Point((int) field(front, "x") + ((int) field(front, "w") - gridWidth) / 2 + 31 + 63 * col,
                 (int) field(front, "y") + 26 + 31);
     }

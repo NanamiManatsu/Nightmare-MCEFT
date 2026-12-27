@@ -20,6 +20,7 @@ final class StashPlayback {
     private final ArrayDeque<Action> actions = new ArrayDeque<>();
     private final StringBuilder trace = new StringBuilder();
     private final Minecraft mc;
+    private final String route;
     private final StashMouse mouse;
     private final StashRead ui;
     private long version = 7; // C11 already rotated the original bag.
@@ -27,10 +28,16 @@ final class StashPlayback {
     private UUID beads;
     private CompletableFuture<?> reload;
 
-    StashPlayback(Minecraft mc) {
+    StashPlayback(Minecraft mc, boolean equipped) {
         this.mc = mc;
+        route = equipped ? "C13 " : "C12 ";
         mouse = new StashMouse(mc);
         ui = new StashRead(mc);
+        if (equipped) {
+            version = 0;
+            equipment();
+            return;
+        }
         ordinary();
         shortcut();
         nested();
@@ -56,7 +63,7 @@ final class StashPlayback {
         }
         var action = actions.remove();
         String event = version + "\t" + action.name();
-        System.out.println("C12 " + event);
+        System.out.println(route + event);
         trace.append(event).append('\n');
         action.run().run();
         if (action.commits()) version++;
@@ -95,6 +102,123 @@ final class StashPlayback {
             check(ui.state("selected") == null && ui.layers().size() == layers + 1 && ui.id(id).equals(
                     field(field(field(ui.layers().getLast(), "grid"), "item"), "id")), "Expected space of " + id);
         } else check(ui.id(id).equals(ui.state("selected")) && ui.layers().size() == layers, "Expected detail");
+    }
+
+    private void equipment() {
+        Point grip = new Point(681, 552), caseGrip = new Point(680, 702), safeCell = new Point(822, 710);
+        step("full equipped", () -> {
+            ctrl(BAG_SLOT, GLFW_KEY_LEFT_CONTROL);
+            boolean notified = (long) ui.state("noSpaceUntil") > Util.getMillis();
+            check(notified, "Missing full slot feedback");
+        });
+        step("full contents", () -> {
+            check(ui.hasParent(CELL, BAG), "Missing battery");
+            long previous = (long) ui.state("noSpaceUntil");
+            ctrl(bagCell(0), GLFW_KEY_LEFT_CONTROL);
+            check((long) ui.state("noSpaceUntil") > previous, "Missing full stash feedback");
+        });
+        picture("full");
+        change("first carry to case", () -> {
+            mouse.drag(bagCell(0), safeCell, 0);
+            mouse.release(0);
+        });
+        change("first carry back", () -> {
+            check(ui.hasParent(CELL, SAFE), "Battery not in case");
+            mouse.drag(safeCell, bagCell(0), 0);
+            mouse.release(0);
+        });
+        for (int x = 0; x < 3; x++) {
+            int col = x;
+            change("clear column " + col, () -> {
+                check(ui.hasParent(CELL, BAG) && ui.number(CELL, "charge") == 72, "Changed battery");
+                ctrl(root(col, 0), GLFW_KEY_LEFT_CONTROL);
+            });
+        }
+        // Grab bottom left. The pack covers rows 0-2 when the pointer reaches the case's last row.
+        step("first whole pack into case", () -> mouse.drag(grip, new Point(822, 836), 0));
+        picture("intoCase");
+        change("release inside case", () -> {
+            check((boolean) ui.state("validDrop") && "bag".equals(field(ui.named(BAG), "slot")),
+                    "Pack should fit the 3x3 interior");
+            mouse.release(0);
+        });
+        picture("packed");
+        change("return from collapsed panel", () -> {
+            check(ui.hasParent(BAG, SAFE) && ui.hasParent(CELL, BAG), "Lost pack or contents");
+            // The case rose by 61 pixels when the pack left its slot.
+            ctrl(new Point(822, 649), GLFW_KEY_RIGHT_CONTROL);
+        });
+        change("re-equip whole pack", () -> {
+            ui.location(BAG, 0, 0);
+            check(ui.hasParent(CELL, BAG), "Lost cell");
+            ctrl(ui.item(BAG), GLFW_KEY_RIGHT_ALT);
+        });
+        step("pull from slot", () -> mouse.drag(grip, root(0, 0), 0));
+        picture("source");
+        step("turn pack", () -> {
+            check((boolean) ui.state("dragging"), "Drag never started on equipped bag");
+            check(!(boolean) ui.state("validDrop"), "2x3 should not fit a 3x2 gap");
+            ClientCheck.press(mc, GLFW_KEY_R);
+        });
+        picture("green");
+        change("drop on first cell", () -> {
+            check((boolean) ui.state("dragging") && (boolean) ui.state("validDrop")
+                    && "bag".equals(field(ui.named(BAG), "slot")), "Changed before valid release");
+            mouse.release(0);
+        });
+        change("wear again", () -> {
+            ui.location(BAG, 0, 0);
+            check("QUARTER_TURN".equals(field(field(ui.named(BAG), "grid"), "rotation").toString()),
+                    "Expected rotated pack");
+            ctrl(ui.item(BAG), GLFW_KEY_LEFT_ALT);
+        });
+        for (int x = 1; x <= 3; x++) {
+            int col = x;
+            change("return flask " + col, () -> ctrl(bagCell(col), GLFW_KEY_LEFT_CONTROL));
+        }
+        step("inspect slot", () -> {
+            twice(BAG_SLOT, BAG, true);
+            escape();
+            menu(BAG_SLOT, BAG);
+            escape();
+        });
+        step("above case bounds", () -> mouse.drag(grip, safeCell, 0));
+        picture("invalid");
+        step("release outside case", () -> {
+            check((boolean) ui.state("dragging") && !(boolean) ui.state("validDrop"), "Accepted negative top row");
+            mouse.release(0);
+        });
+        step("cancel escape", () -> {
+            mouse.drag(caseGrip, BAG_SLOT, 0);
+            escape();
+            mouse.release(0);
+            check(ui.state("held") == null && !(boolean) ui.state("dragging"), "Escape did not cancel");
+        });
+        step("cancel right", () -> {
+            mouse.drag(caseGrip, BAG_SLOT, 0);
+            mouse.click(BAG_SLOT, 1, 0);
+            mouse.release(0);
+            check(ui.state("held") == null && ui.state("menu") == null, "Right did not cancel");
+        });
+        change("nest equipped case", () -> {
+            mouse.drag(caseGrip, BAG_SLOT, 0);
+            mouse.release(0);
+        });
+        step("attempt cycle", () -> {
+            check(ui.hasParent(SAFE, BAG), "Expected nested case");
+            mouse.drag(grip, bagCell(1), 0);
+        });
+        picture("nestedSlot");
+        step("block cycle", () -> {
+            check((boolean) ui.state("dragging") && !(boolean) ui.state("validDrop"), "Accepted cycle");
+            mouse.release(0);
+        });
+        step("full window", () -> {
+            twice(BAG_SLOT, BAG, true);
+            ctrl(ui.floating(0), GLFW_KEY_RIGHT_CONTROL);
+            check((long) ui.state("noSpaceUntil") > Util.getMillis(), "No feedback in floating window");
+            escape();
+        });
     }
 
     private void ordinary() {

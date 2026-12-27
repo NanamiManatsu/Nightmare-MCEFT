@@ -23,6 +23,10 @@ public final class PackFixture {
         Path seed = root.resolve("initial");
         if (args[0].equals("seed")) {
             Files.createDirectory(seed);
+            if (Files.exists(root.resolve("equipped"))) {
+                FullStash.seed(seed, catalog, player);
+                return;
+            }
             try (var service = new StashService(seed, catalog)) {
                 var session = service.handle(player, false, null, 0, "enter").view();
                 var reply = service.handle(player, true, session.session(), 0, "sample");
@@ -37,6 +41,11 @@ public final class PackFixture {
         try (var previous = new StashService(seed, catalog); var current = new StashService(stashes, catalog)) {
             var start = previous.handle(player, false, null, 0, "enter").view();
             var end = current.handle(player, false, null, 0, "enter").view();
+            if (Files.exists(root.resolve("equipped"))) {
+                FullStash.audit(start, end);
+                Files.writeString(root.resolve("verified"), "0 -> 14\n", StandardOpenOption.CREATE_NEW);
+                return;
+            }
             boolean inventory = Files.exists(root.resolve("inventory"));
             var expected = start.items().stream().map(entry -> {
                 if (inventory) {

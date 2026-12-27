@@ -21,6 +21,7 @@ import java.nio.file.Files;
 public final class ClientCheck {
     private enum Phase { JOIN, CHAT, BEFORE, OPEN, CLOSE, STASH, ROTATED, MOVED, ACTIONS, BACK, CHAT_BACK, AFTER, RETURN, DONE }
     private static StashPlayback inventory;
+    private static boolean equipped;
     private static Phase phase = Phase.JOIN;
     private static int ticks;
     private static boolean paired;
@@ -49,7 +50,9 @@ public final class ClientCheck {
                 paired = PackCheck.recordMods();
                 var target = mc.getMainRenderTarget();
                 PackCheck.write("pixels", target.width + "x" + target.height);
-                if (Files.exists(PackCheck.ROOT.resolve("inventory"))) inventory = new StashPlayback(mc);
+                equipped = Files.exists(PackCheck.ROOT.resolve("equipped"));
+                if (equipped || Files.exists(PackCheck.ROOT.resolve("inventory")))
+                    inventory = new StashPlayback(mc, equipped);
                 keys = mappings(mc);
                 PackCheck.write("keys.tsv", keys);
                 PackCheck.write("packs.txt", String.join("\n", mc.getResourcePackRepository().getSelectedIds()));
@@ -84,6 +87,10 @@ public final class ClientCheck {
             case STASH -> {
                 if (!screen.equals("io.github.nanamimanatsu.mceft.StashScreen")) return;
                 screenshot(mc, "stash");
+                if (equipped) {
+                    next(Phase.ACTIONS);
+                    return;
+                }
                 moveBag(mc);
                 checkR(mc);
                 next(Phase.ROTATED);
@@ -101,7 +108,16 @@ public final class ClientCheck {
                 else leave(mc);
             }
             case ACTIONS -> {
-                if (inventory.tick()) leave(mc);
+                try {
+                    if (inventory.tick()) leave(mc);
+                } catch (IllegalStateException failure) {
+                    failure.printStackTrace();
+                    PackCheck.write("failed", failure.toString());
+                    next(Phase.DONE);
+                    mc.level.disconnect();
+                    mc.disconnect(new TitleScreen());
+                    mc.stop();
+                }
             }
             case BACK -> {
                 if (mc.screen != null) return;
