@@ -2,7 +2,7 @@
 
 2026-12-26 · 6.4、6.5 · 验证顺序已确认，实机待验 · [清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [跟踪 #101](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/101) · [已有验证](../../tests/README.md)
 
-第 0 步已用独立 Java 进程和合成档案做过[建局与中断验证](../../tests/raid-admission.md)。[A2 隔离开发服](../../tests/raid-fields.md)已核对同坐标两局、两次重启、重登首包及旧批次拦截。[B 单人路线](../../tests/solo-movement.md)使用一个独立开发客户端和内置服务端。主项目整合包只做静态复查。真人联机、重登画面与听感、个人结算仍待实测。日常用单客户端。只有双人争用、观察者、另一局和未参局隔离才需要第二个客户端。
+第 0 步已用独立 Java 进程和合成档案做过[建局与中断验证](../../tests/raid-admission.md)。[A2 隔离开发服](../../tests/raid-fields.md)已核对同坐标两局、两次重启、重登首包及旧批次拦截。[B 单人路线](../../tests/solo-movement.md)使用一个独立开发客户端和内置服务端。[双客户端回环](../../tests/raid-field-peers.md)已验证同包两局与[实际断线重接](../../tests/raid-field-rejoin.md)。[主项目整合包副本](../../tests/pack-check.md)已测整备和 R 键。真人联机、主项目整合包的局内隔离与听感仍待实测。日常用单客户端。只有双人争用、观察者、另一局和未参局隔离才需要第二个客户端。
 
 ## 6.4　正式包和输入
 
@@ -11,7 +11,7 @@
 | 现场依据 | 后续在隔离副本验证 |
 | --- | --- |
 | Connector 2.0.0-beta.17 有内嵌 JAR，Forgified Fabric API 0.116.15 含多个依赖。Axiom 6.1.5 有 Fabric 描述 | 先跑无 MCEFT 基线，再加入同版双方构建，记录实际加载 ID、版本、两端依赖与握手。不可照搬客户端 JAR 列表到服务端 |
-| majomagic 2.0.0 的 ClientEvents 注册魔法键 R、接受键 U。ClientTicker 在客户端 tick 后消费两项按键。当前[整备页面](../../modules/src/main/java/io/github/nanamimanatsu/mceft/StashScreen.java#L213-L237)拖动时 R 旋转 | 查玩家实际绑定，分别测主项目、菜单、局内无菜单、改键录入和退出后第一帧。检查既有动作、积压点击、重绑后冲突，以及切换窗口时按住的键。未确认实际冲突已经发生 |
+| majomagic 2.0.0 的 ClientEvents 注册魔法键 R、接受键 U。ClientTicker 在客户端 tick 后消费两项按键。当前[整备页面](../../modules/src/main/java/io/github/nanamimanatsu/mceft/StashScreen.java#L213-L237)拖动时 R 旋转 | 查玩家实际绑定，分别测主项目、菜单、局内无菜单、改键录入和退出后第一帧。检查既有动作、积压点击、重绑后冲突，以及切换窗口时按住的键。已验证拖动时只旋转一次，三个外部 R 映射均未收到点击，其余场景仍待验 |
 | Xaero 世界地图 1.41.2、小地图 26.1.0、Hidden Names 1.0.6、Forgematica 0.4.3、Past Dimension 1.0.2 | 检查换维度、旧航点和地图缓存、实体标识、蓝图叠加、传送与回城。尤其复用同一维度后不能泄露上局的玩家或物资。验证下述地图与姓名规则，退出后检查原有配置 |
 | YSM 2.6.5、独立 Armory 待联调 | 先无可选模型，再启用 YSM，最后接批准的 Armory 版本。对照空手、普通道具与武器，镜头、手臂、手持物和落脚声都只表现一次。退出恢复主项目模型 |
 

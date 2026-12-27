@@ -1,0 +1,105 @@
+// Only this observer belongs to the development classpath. Load the candidate as a normal JAR on both sides.
+sourceSets {
+    packProbe {}
+    packFixture {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += output + sourceSets.main.runtimeClasspath
+    }
+}
+configurations.packProbeImplementation.extendsFrom configurations.implementation
+
+def observer = tasks.register('packCheckJar', Jar) {
+    archiveFileName = 'pack-check.jar'
+    destinationDirectory = layout.buildDirectory.dir('pack-check')
+    from(sourceSets.packProbe.output)
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+check.dependsOn observer, tasks.named('packFixtureClasses')
+
+def label = providers.gradleProperty('packCase').getOrElse('unset')
+if (!(label ==~ /[a-z0-9]{1,32}/)) throw new GradleException('Invalid packCase')
+def root = layout.buildDirectory.dir("pack-trials/case-${label}").get().asFile
+def server = new File(root, 'server')
+['seed', 'audit'].each { action ->
+    tasks.register(action + 'PackCheck', JavaExec) {
+        classpath = sourceSets.packFixture.runtimeClasspath
+        mainClass = 'io.github.nanamimanatsu.packfixture.PackFixture'
+        workingDir root
+        args action
+        doFirst {
+            if (label == 'unset' || root.canonicalFile != root.absoluteFile || server.canonicalFile != server.absoluteFile ||
+                    !new File(root, 'prepared').isFile() || !new File(root, 'paired').isFile())
+                throw new GradleException('Expected a fresh pack check with MCEFT')
+        }
+    }
+}
+// NeoGradle normally adds main to every run, including the baseline. Keep its other defaults intact.
+def autoMain = providers.gradleProperty('neogradle.subsystems.conventions.sourcesets.automatic-inclusion')
+if (autoMain.orNull == 'false') {
+    runs.configureEach { run ->
+        if (!(run.name in ['peerServer', 'peerClient', 'motionClient', 'fieldServer', 'packServer']))
+            run.modSources.add('mceft', sourceSets.main)
+    }
+}
+runs {
+    packServer {
+        runType 'server'
+        workingDirectory server
+        arguments.add('--nogui')
+        modSources.add('mceft_check', sourceSets.packProbe)
+    }
+}
+
+tasks.matching { it.name == 'runPackServer' }.configureEach {
+    jvmArgs '-XX:ActiveProcessorCount=4', '-Xmx3G'
+    systemProperty 'mceft.check.work', server.absolutePath
+    doFirst {
+        if (autoMain.orNull != 'false' || label == 'unset' || server.canonicalFile != server.absoluteFile || workingDir.canonicalFile != server
+                || !new File(root, 'prepared').isFile() || new File(server, 'trial').exists()
+                || new File(server, 'server.properties').exists() || new File(server, 'whitelist.json').exists()
+                || !new File(server, 'started').createNewFile())
+            throw new GradleException('Requires a freshly prepared isolated pack case')
+        if (new File(root, 'paired').isFile()) {
+            def seed = new File(root, 'initial')
+            if (!seed.isDirectory() || seed.canonicalFile != seed.absoluteFile)
+                throw new GradleException('Missing example stash')
+            project.copy {
+                from seed
+                into new File(server, 'trial/mceft/stashes')
+                include '*/inventory.v1'
+            }
+        }
+        def address = InetAddress.getByName('127.0.0.1')
+        int port = new ServerSocket(0, 1, address).withCloseable { it.localPort }
+        def whitelist = new File(server, 'whitelist.json')
+        def name = new File(root, 'prepared').text.trim()
+        if (!(name ==~ /Pack[0-9a-f]{10}/)) throw new GradleException('Unexpected player name')
+        def id = UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).bytes)
+        whitelist.text = groovy.json.JsonOutput.toJson([[name: name, uuid: id.toString()]])
+        def neo = new File(server, 'config/neoforge-server.toml')
+        neo.parentFile.mkdirs()
+        if (!neo.createNewFile()) throw new GradleException('Expected a new config')
+        neo.text = 'advertiseDedicatedServerToLan = false\n'
+        new File(server, 'server.properties').text = "server-port=$port\n" + '''server-ip=127.0.0.1
+level-name=trial
+level-type=minecraft:flat
+generator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains","structures":{}}
+online-mode=false
+white-list=true
+enforce-whitelist=true
+max-players=1
+difficulty=peaceful
+spawn-protection=0
+simulation-distance=3
+view-distance=3
+enable-rcon=false
+enable-query=false
+generate-structures=false
+'''
+    }
+    doLast {
+        if (!new File(server, 'passed').isFile()) throw new GradleException('Check the pack trial diagnostics')
+    }
+}

@@ -1,0 +1,255 @@
+"""Rehearse one local Windows distribution. Do not read launcher arguments, profiles or player data."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import shutil
+import subprocess
+import time
+import tomllib
+import uuid
+import zipfile
+
+MODULES = Path(__file__).resolve().parents[1] / "modules"
+BUILD = MODULES / "build"
+EXPECTED = "97025ec939d2b495e2907af308ed80240f7af97287eea65f751416c70b766d04"
+SERVER_IDS = {
+    "farmersdelight", "rusticdelight", "mcwfurnitures", "architectury", "badpackets",
+    "majomagic", "curtaincall", "majotrial", "pastdimension", "hiddennames", "cadeditor", "yes_steve_model",
+}
+FML = ["--fml.neoForgeVersion", "21.1.265", "--fml.fmlVersion", "4.0.45",
+       "--fml.mcVersion", "1.21.1", "--fml.neoFormVersion", "20240808.144430",
+       "--launchTarget", "forgeclient"]
+MAIN = "cpw.mods.bootstraplauncher.BootstrapLauncher"
+NAME = "LocalPack"
+OPTIONS = """version:3955
+onboardAccessibility:false
+skipMultiplayerWarning:true
+tutorialStep:none
+pauseOnLostFocus:false
+autoJump:false
+soundCategory_master:0.0
+soundCategory_music:0.0
+lang:zh_cn
+renderDistance:4
+simulationDistance:5
+guiScale:2
+maxFps:35
+enableVsync:false
+overrideWidth:1280
+overrideHeight:800
+"""
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(file, algo="sha256"):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, algo).hexdigest()
+
+
+def fingerprint(files):
+    listing = "".join(value + "\n" for value in sorted(map(digest, files)))
+    return hashlib.sha256(listing.encode("ascii")).hexdigest()
+
+
+def identify(file):
+    with zipfile.ZipFile(file) as archive:
+        path = "META-INF/neoforge.mods.toml"
+        if path not in archive.namelist():
+            return set()
+        info = tomllib.loads(archive.read(path).decode("utf-8-sig"))
+        return {mod["modId"] for mod in info["mods"]}
+
+
+def copy(source, target):
+    require(source.is_file() and not source.is_symlink() and not target.exists(), "Unexpected file or symlink")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
+def stage(instance, case, paired):
+    require(re.fullmatch(r"[a-z0-9]{1,32}", case) and case != "unset", "Invalid case")
+    root = BUILD / "pack-trials" / ("case-" + case)
+    require(root.resolve() == root and not root.exists(), "Use a fresh isolated case")
+    manifest = json.loads((instance / (instance.name + ".json")).read_text("utf-8-sig"))
+    require(manifest["mainClass"] == MAIN and manifest["arguments"]["game"][-10:] == FML
+            and manifest["assetIndex"]["id"] == "17", "Unrecognised client version")
+    mods = sorted((instance / "mods").glob("*.jar"))
+    packs = list((instance / "resourcepacks").glob("*.zip"))
+    require(len(mods) == 19 and fingerprint(mods) == EXPECTED and len(packs) == 1,
+            "Package changed. Recheck dependencies, configuration and fingerprint first")
+    client, server = root / "client", root / "server"
+    root.mkdir(parents=True)
+    found = set()
+    for file in mods:
+        copy(file, client / "mods" / file.name)
+        selected = identify(file) & SERVER_IDS
+        if selected:
+            require(not (selected & found), "Duplicate server mod")
+            found.update(selected)
+            copy(file, server / "mods" / file.name)
+    require(found == SERVER_IDS, "Missing server mod")
+    require(fingerprint((client / "mods").glob("*.jar")) == EXPECTED, "Copy mismatch")
+    copy(packs[0], client / "resourcepacks" / packs[0].name)
+    for config in ("connector.json", "hiddennames-client.toml", "cadeditor-client.json",
+                   "farmersdelight-client.toml", "farmersdelight-common.toml", "rusticdelight-common.toml"):
+        copy(instance / "config" / config, client / "config" / config)
+    for config in ("hiddennames-server.toml", "farmersdelight-common.toml", "rusticdelight-common.toml"):
+        copy(instance / "config" / config, server / "config" / config)
+    (client / "config" / "fml.toml").write_text("earlyWindowControl = false\n", encoding="utf-8")
+    resource = ["vanilla", "fabric", "mod_resources", "file/" + packs[0].name]
+    selected = next(line.split(":", 1)[1] for line in (instance / "options.txt").read_text(
+        "utf-8-sig").splitlines() if line.startswith("resourcePacks:"))
+    require(resource == json.loads(selected), "Recheck resource pack selection")
+    (client / "options.txt").write_text(OPTIONS + "resourcePacks:" + json.dumps(
+        resource, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    copy(BUILD / "pack-check" / "pack-check.jar", client / "mods" / "pack-check.jar")
+    if paired:
+        jar = BUILD / "libs" / "mceft-0.1.0-SNAPSHOT.jar"
+        for side in (client, server):
+            target = side / "mods" / jar.name
+            copy(jar, target)
+            require(digest(target) == digest(jar), "Candidate mismatch")
+        (root / "paired").write_text(digest(jar), encoding="ascii")
+    player = "Pack" + secrets.token_hex(5)
+    (root / "prepared").write_text(player, encoding="ascii")
+    return root, manifest, player
+
+
+def libraries(base, manifest):
+    classes, modules = {}, []
+    for lib in manifest["libraries"]:
+        if lib.get("rules") and lib["rules"] != [{"action": "allow", "os": {"name": "windows"}}]:
+            continue
+        if lib["name"].endswith(("-windows-x86", "-windows-arm64")):
+            continue
+        artifact = lib["downloads"]["artifact"]
+        relative = PurePosixPath(artifact["path"])
+        jar = base.joinpath(*relative.parts)
+        require(jar.resolve().is_relative_to(base.resolve()) and jar.suffix == ".jar"
+                and ";" not in str(jar) and digest(jar, "sha1") == artifact["sha1"], "Check client libraries")
+        classes[str(jar)] = None
+        if lib["name"].startswith(("cpw.mods:bootstraplauncher:", "cpw.mods:securejarhandler:",
+                                  "org.ow2.asm:", "net.neoforged:JarJarFileSystems:")):
+            modules.append(str(jar))
+    require(len(modules) == 8, "Unexpected bootstrap module path")
+    return list(classes), modules
+
+
+def client_args(instance, java, root, manifest, player, port):
+    require(1024 <= port <= 65535, "Invalid port")
+    client = root / "client"
+    shared = instance.parent.parent
+    base = shared / "libraries"
+    classes, modules = libraries(base, manifest)
+    source = instance / (instance.name + ".jar")
+    require(digest(source, "sha1") == "30c73b1c5da787909b2f73340419fdf13b9def88", "Verify Minecraft version")
+    target = client / (NAME + ".jar")
+    copy(source, target)
+    natives = client / "natives"
+    natives.mkdir()
+    offline = uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + player).encode(), usedforsecurity=False).digest(),
+                        version=3)
+    return [str(java), "-Xmx4G", "-XX:ActiveProcessorCount=4", "-Dfile.encoding=UTF-8",
+            "-Dmceft.check.work=" + str(client), "-Djava.library.path=" + str(natives),
+            "-Dorg.lwjgl.system.SharedLibraryExtractPath=" + str(natives),
+            "-DignoreList=client-extra," + target.name, "-DlibraryDirectory=" + str(base),
+            "-p", os.pathsep.join(modules), "--add-modules", "ALL-MODULE-PATH",
+            "--add-opens", "java.base/java.util.jar=cpw.mods.securejarhandler",
+            "--add-opens", "java.base/java.lang.invoke=cpw.mods.securejarhandler",
+            "--add-exports", "java.base/sun.security.util=cpw.mods.securejarhandler",
+            "--add-exports", "jdk.naming.dns/com.sun.jndi.dns=java.naming",
+            "-cp", os.pathsep.join(classes + [str(target)]), MAIN, "--username", player, "--version", NAME,
+            "--gameDir", str(client), "--assetsDir", str(shared / "assets"), "--assetIndex", "17",
+            "--uuid", offline.hex, "--accessToken", "0", "--userType", "legacy", "--versionType", "release",
+            "--quickPlayMultiplayer", "127.0.0.1:" + str(port), *FML]
+
+
+def table(path):
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+def compare(baseline, root):
+    require((baseline / "server/passed").is_file() and (baseline / "client/passed").is_file()
+            and not (baseline / "paired").exists(), "Baseline has not passed or already included MCEFT")
+    for side in ("client", "server"):
+        before = table(baseline / side / "mods.tsv")
+        after = table(root / side / "mods.tsv")
+        require(after == sorted(before + ["mceft\t0.1.0-SNAPSHOT"]), f"Unexpected {side} mod difference")
+    require(table(baseline / "client/keys.tsv") == table(root / "client/keys.tsv"), "Changed key bindings")
+    # Axiom may load translations asynchronously. Compare the explicitly selected packs, in load order.
+    def selected(test):
+        return [entry for entry in table(test / "client/packs.txt") if entry != "axiom_translations"]
+
+    packs = selected(baseline)
+    require(len(packs) == 4 and packs[-1].startswith("file/") and selected(root) == packs,
+            "Unexpected enabled resource packs")
+
+    def outside(test):
+        return [row for row in table(test / "client/r.tsv")
+                if row.split("\t")[0] in ("JOIN", "BEFORE", "BACK", "AFTER")]
+
+    ordinary = outside(baseline)
+    require(len(ordinary) == 8 and outside(root) == ordinary, "Unexpected R behaviour outside the stash")
+    (root / "compared").write_text(baseline.name + "\n", encoding="ascii")
+
+
+def run(instance, case, baseline):
+    paired = baseline is not None
+    if paired:
+        require(re.fullmatch(r"[a-z0-9]{1,32}", baseline), "Invalid baseline name")
+        reference = BUILD / "pack-trials" / ("case-" + baseline)
+        require(reference.resolve() == reference and (reference / "server/passed").exists()
+                and not (reference / "paired").exists(), "Run a baseline first")
+    require(os.name == "nt", "This distribution targets Windows x64")
+    home = Path(os.environ["JAVA_HOME"]).resolve()
+    java = home / "bin/java.exe"
+    require('JAVA_VERSION="21.' in (home / "release").read_text("utf-8"), "Select JDK 21")
+    task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
+    subprocess.run([*task, "packCheckJar", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
+    root, manifest, player = stage(instance.resolve(strict=True), case, paired)
+    if paired:
+        subprocess.run([*task, "seedPackCheck", "-PpackCase=" + case], cwd=MODULES, check=True, timeout=90)
+    print("Prepared", case, "paired" if paired else "baseline", flush=True)
+    with (root / "server.log").open("wb") as out, (root / "client.log").open("wb") as output:
+        server = subprocess.Popen([*task, "runPackServer", "-PpackCase=" + case,
+                                   "-Pneogradle.subsystems.conventions.sourcesets.automatic-inclusion=false"], cwd=MODULES,
+                                  stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 180
+            port = root / "server/port"
+            while not port.exists() or not port.stat().st_size:
+                require(server.poll() is None and time.monotonic() < deadline, "Read server.log")
+                time.sleep(.25)
+            print("Loopback ready", flush=True)
+            args = client_args(instance.resolve(), java, root, manifest, player, int(port.read_text("ascii")))
+            client = subprocess.run(args, cwd=root / "client", stdin=subprocess.DEVNULL,
+                                    stdout=output, stderr=subprocess.STDOUT, timeout=240)
+            require(client.returncode == 0 and (root / "client/passed").is_file(), "Read client.log")
+            require(server.wait(timeout=90) == 0 and (root / "server/passed").is_file(), "Read server.log")
+        finally:
+            if server.poll() is None:
+                (root / "stop").touch()
+                server.wait(timeout=180)
+    if paired:
+        subprocess.run([*task, "auditPackCheck", "-PpackCase=" + case], cwd=MODULES, check=True, timeout=90)
+        compare(reference, root)
+    require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED, "Recheck source distribution")
+    print(case, "PASS")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("instance", type=Path, help="Local version directory")
+    parser.add_argument("case")
+    parser.add_argument("--baseline", help="Add the ordinary JAR on both sides and compare with this clean case")
+    run(**vars(parser.parse_args()))

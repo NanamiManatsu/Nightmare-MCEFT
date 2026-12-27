@@ -1,0 +1,12 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="mceft_check"
+version="1.0.0"
+displayName="MCEFT local pack observer"
+description="Disposable loopback test, no gameplay or networking."
+
+[[mixins]]
+config="packcheck.mixins.json"
