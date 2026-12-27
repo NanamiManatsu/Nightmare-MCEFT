@@ -8,7 +8,6 @@ import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
 import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.CompletionStage;
-import java.util.function.UnaryOperator;
 
 import static io.github.nanamimanatsu.mceft.storage.Admission.Reason.*;
 import static io.github.nanamimanatsu.mceft.storage.Admission.reject;
@@ -69,7 +68,7 @@ public final class FieldStore {
         return run;
     }
 
-    private FieldRun checked(Stamp stamp) throws SQLException {
+    FieldRun checked(Stamp stamp) throws SQLException {
         var run = ledger.current(stamp);
         if (!verified(run.key())) throw reject(FIELD_UNVERIFIED);
         return run;
@@ -184,23 +183,31 @@ public final class FieldStore {
         });
     }
 
-    private CompletionStage<FieldRun> change(Stamp stamp, UnaryOperator<FieldRun> operation) {
+    interface Transition { FieldRun apply(FieldRun before) throws SQLException; }
+
+    CompletionStage<FieldRun> change(Stamp stamp, Transition operation) {
         return store.submit(() -> {
-            record Update(FieldRun run, Runnable committed) {}
+            record Update(FieldRun run, Runnable committed, boolean settled) {}
             var update = sql.transaction(() -> {
                 var run = checked(stamp);
-                var next = FieldLedger.save(sql, run, operation.apply(run));
+                var proposed = operation.apply(run);
+                var next = FieldLedger.save(sql, run, sql.settles() ? proposed.recordTerminals() : proposed);
+                boolean settled = sql.settles() && store.results().finish(run, next);
                 // Expose partial timers only after the durable discoveries and clock have committed together.
                 Runnable after = sql.sharedLoot() ? store.loot().simulate(next) : () -> {};
-                return new Update(next, after);
+                if (settled) store.results().probe(SettlementStore.Cut.BEFORE_COMMIT);
+                return new Update(next, after, settled);
             });
             update.committed().run();
             var next = update.run();
             for (int i = 0; i < 2; i++) {
                 if (next.scene().bodies().get(i).outcome() != Outcome.ALIVE) {
-                    unsubscribe(next.plan().members().get(i).player());
+                    // A survivor can already be listening in a later raid while this one winds down.
+                    subscriptions.computeIfPresent(next.plan().members().get(i).player(),
+                            (player, listener) -> listener.key().equals(next.key()) ? null : listener);
                 }
             }
+            if (update.settled()) store.results().probe(SettlementStore.Cut.AFTER_COMMIT);
             return next;
         });
     }
@@ -226,7 +233,10 @@ public final class FieldStore {
     }
 
     public CompletionStage<FieldRun> environment(Stamp stamp, Weather weather, boolean open, boolean broken, boolean take) {
-        return change(stamp, run -> run.change(weather, open, broken, take));
+        return change(stamp, run -> {
+            if (sql.settles() && take) throw reject(FORBIDDEN);
+            return run.change(weather, open, broken, take);
+        });
     }
 
     /** Acknowledge only this trial's terminal body summary. A1 inventory is still held for a later settlement. */

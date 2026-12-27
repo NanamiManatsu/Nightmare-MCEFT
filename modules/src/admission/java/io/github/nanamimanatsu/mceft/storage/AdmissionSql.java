@@ -24,6 +24,7 @@ final class AdmissionSql implements AutoCloseable {
     private final int schemaVersion;
 
     boolean sharedLoot() { return schemaVersion >= 3; }
+    boolean settles() { return schemaVersion >= 4; }
 
     AdmissionSql(Path file) throws SQLException, IOException {
         this(file, false);
@@ -38,7 +39,7 @@ final class AdmissionSql implements AutoCloseable {
     }
 
     AdmissionSql(Path file, boolean create, int schemaVersion) throws SQLException, IOException {
-        if (schemaVersion < 1 || schemaVersion > 3) throw new IllegalArgumentException("Unknown schema");
+        if (schemaVersion < 1 || schemaVersion > 4) throw new IllegalArgumentException("Unknown schema");
         this.schemaVersion = schemaVersion;
         // Reserve a new name exactly once. Opening an absent or empty save must fail closed.
         if (create) Files.createFile(file);
@@ -85,7 +86,7 @@ final class AdmissionSql implements AutoCloseable {
     private void createSchema() throws SQLException, IOException {
         boolean fields = schemaVersion >= 2;
         String sql = schema("admission-v1") + (fields ? schema("field-v2") : "")
-                + (sharedLoot() ? schema("loot-v3") : "");
+                + (sharedLoot() ? schema("loot-v3") : "") + (settles() ? schema("pmc-v4") : "");
         transaction(() -> {
             execute("PRAGMA application_id=" + APPLICATION_ID);
             for (var command : sql.split(";")) if (!command.isBlank()) execute(command);

@@ -165,6 +165,21 @@ public record FieldRun(Stamp stamp, Plan plan, Phase phase, Scene scene) {
                 scene.taken || take, scene.loot, scene.sentry, scene.bodies));
     }
 
+    long completionMs(Body body) {
+        if (body.outcome() == ALIVE) throw reject(FIELD_BUSY);
+        return body.outcome() == EXTRACTED ? Math.addExact(body.enteredMs(), ROUTE.gate(exit()).holdMs())
+                : scene.elapsedMs();
+    }
+
+    /** A v4 terminal body and its inventory result share one mutation and one field sequence. */
+    FieldRun recordTerminals() {
+        Scene updated = scene;
+        for (var body : scene.bodies()) {
+            if (body.outcome() != ALIVE && !body.recorded()) updated = updated.replace(body.recordResult());
+        }
+        return updated == scene ? this : new FieldRun(stamp, plan, phase, updated);
+    }
+
     FieldRun acknowledge(UUID participation) {
         require(SEALED);
         var body = scene.body(participation);

@@ -25,6 +25,7 @@ public final class AdmissionStore implements AutoCloseable {
     private final AdmissionLedger ledger;
     private final FieldStore fields;
     private final LootStore loot;
+    private final SettlementStore results;
     private final ThreadPoolExecutor writer;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Plan> confirmed = new HashMap<>();
@@ -68,6 +69,19 @@ public final class AdmissionStore implements AutoCloseable {
         return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 3, cut -> {});
     }
 
+    public static AdmissionStore createCampaign(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 4, cut -> {});
+    }
+
+    public static AdmissionStore openCampaign(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 4, cut -> {});
+    }
+
+    public SettlementStore results() {
+        if (results == null) throw new IllegalStateException("No settlement service");
+        return results;
+    }
+
     public LootStore loot() {
         if (loot == null) throw new IllegalStateException("No shared loot in this store");
         return loot;
@@ -81,6 +95,7 @@ public final class AdmissionStore implements AutoCloseable {
             ledger = new AdmissionLedger(sql, Objects.requireNonNull(catalog), Objects.requireNonNull(probe));
             fields = schema >= 2 ? new FieldStore(this, sql, ledger) : null;
             loot = sql.sharedLoot() ? new LootStore(this, sql, ledger, Objects.requireNonNull(moves)) : null;
+            results = sql.settles() ? new SettlementStore(this, sql, ledger) : null;
             writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, backlog,
                     Thread.ofPlatform().name("mceft-admission").factory());
         } catch (SQLException | RuntimeException failure) {

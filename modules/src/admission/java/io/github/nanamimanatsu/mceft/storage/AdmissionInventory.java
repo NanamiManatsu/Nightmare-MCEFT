@@ -184,7 +184,9 @@ final class AdmissionInventory {
         for (var branch : branches) {
             if (!used.add(branch.id())) throw new SQLException("Shared private root");
             for (var entry : branch.entries()) {
-                if (branch != stash && branch != gear && entry.foundInRaid()) {
+                if (branch != stash && branch != gear && entry.foundInRaid()
+                        && (!sql.settles() || sql.integer("SELECT count(*) FROM field_pickups WHERE item=? AND actor=?",
+                        entry.item().id().value(), receipt.orElseThrow().participation()) != 1)) {
                     throw new SQLException("Imported PMC item still marked after admission");
                 }
                 var p = entry.placement();

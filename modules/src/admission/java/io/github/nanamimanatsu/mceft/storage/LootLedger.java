@@ -73,7 +73,7 @@ final class LootLedger {
                 m.carriedVersion(), m.groundVersion(), point.x(), point.y(), point.z());
     }
 
-    private void bump(RootId root, long version) throws SQLException {
+    void bump(RootId root, long version) throws SQLException {
         if (sql.update("UPDATE roots SET version=? WHERE id=? AND version=?", Math.incrementExact(version),
                 root.value(), version) != 1) throw reject(VERSION_CHANGED);
     }
@@ -140,10 +140,24 @@ final class LootLedger {
             owners.put(entry.getKey(), entry.getValue());
             versions.put(entry.getKey(), 1L);
         }
+        var pickups = new HashMap<UUID, Long>();
+        var closed = new HashSet<UUID>();
+        if (sql.settles()) {
+            for (var pickup : sql.list("SELECT actor,carried_before FROM field_pickups WHERE raid=?",
+                    rs -> Map.entry(uuid(rs, "actor"), rs.getLong("carried_before")), raid)) {
+                pickups.put(pickup.getKey(), pickup.getValue());
+            }
+            closed.addAll(sql.list("SELECT id FROM participants WHERE raid=? AND active=0", rs -> uuid(rs, "id"), raid));
+        }
         var last = new HashMap<ItemId, Change>();
         long sequence = 0;
         for (var move : moves) {
             var prev = last.put(move.item, move);
+            var current = versions.get(move.actor);
+            if (current != null && pickups.remove(move.actor, current)) versions.put(move.actor, current + 1);
+            if (sql.settles() && prev == null && sql.integer("""
+                    SELECT count(*) FROM pmc_entry WHERE actor=? AND item=? AND revision=? AND direct=1
+                    """, move.actor, move.item.value(), move.before) != 1) throw new SQLException("Unowned first drop");
             if (move.ground != sequence++ || !Objects.equals(versions.get(move.actor), move.carried)
                     || (prev == null ? move.direction != DROP
                     : move.before != prev.before + 1 || move.direction == prev.direction
@@ -153,9 +167,20 @@ final class LootLedger {
             versions.put(move.actor, move.carried + 1);
         }
         for (var actor : owners.keySet()) {
-            if (inventory.version(owners.get(actor)) != versions.get(actor)) throw new SQLException("Invalid carried version");
+            long before = versions.get(actor);
+            if (pickups.remove(actor, before)) before++;
+            long expected = before + (closed.contains(actor) ? 1 : 0);
+            if (inventory.version(owners.get(actor)) != expected) throw new SQLException("Invalid carried version");
         }
+        if (!pickups.isEmpty()) throw new SQLException("Invalid pickup sequence");
         for (var move : last.values()) {
+            if (move.direction != DROP && closed.contains(move.actor)) {
+                if (sql.integer("""
+                        SELECT count(*) FROM pmc_items WHERE actor=? AND item=? AND revision=?
+                        AND fate IN ('CARRIED_OUT','LOST')
+                        """, move.actor, move.item.value(), move.before + 1) != 1) throw new SQLException("Missing final fate");
+                continue; // A later raid may now own this item.
+            }
             var owner = move.direction == DROP ? id : owners.get(move.actor);
             if (sql.integer("SELECT count(*) FROM items WHERE id=? AND version=? AND root=?",
                     move.item.value(), move.before + 1, owner.value()) != 1) throw new SQLException("Lost transfer");

@@ -30,12 +30,14 @@ final class AdmissionLedger {
     private final AdmissionSql sql;
     final AdmissionInventory inventory;
     final LootLedger loot;
+    final SettlementLedger settlements;
     private final Consumer<Cut> probe;
 
     AdmissionLedger(AdmissionSql sql, ItemCatalog catalog, Consumer<Cut> probe) throws SQLException {
         this.sql = sql;
         this.inventory = new AdmissionInventory(sql, catalog);
         this.loot = sql.sharedLoot() ? new LootLedger(sql, inventory) : null;
+        this.settlements = sql.settles() ? new SettlementLedger(sql, this) : null;
         this.probe = probe;
         audit();
     }
@@ -70,12 +72,22 @@ final class AdmissionLedger {
         return saved;
     }
 
+    private static final String RECEIPTS = """
+            SELECT a.request, a.raid, p.id, p.carried, a.ground
+            FROM participants p JOIN admissions a ON a.raid=p.raid WHERE p.player=?
+            """;
+
+    private static Receipt receipt(ResultSet rs) throws SQLException {
+        return new Receipt(uuid(rs, "request"), uuid(rs, "raid"), uuid(rs, "id"),
+                root(rs, "carried"), root(rs, "ground"));
+    }
+
     Optional<Receipt> current(UUID player) throws SQLException {
-        return sql.find("""
-                SELECT a.request, a.raid, p.id, p.carried, a.ground
-                FROM participants p JOIN admissions a ON a.raid=p.raid WHERE p.player=?
-                """, rs -> new Receipt(uuid(rs, "request"), uuid(rs, "raid"), uuid(rs, "id"),
-                root(rs, "carried"), root(rs, "ground")), player);
+        return sql.find(RECEIPTS + (sql.settles() ? " AND p.active=1" : ""), AdmissionLedger::receipt, player);
+    }
+
+    Receipt historical(UUID player, UUID raid) throws SQLException {
+        return sql.one(RECEIPTS + " AND p.raid=?", AdmissionLedger::receipt, player, raid);
     }
 
     Optional<Receipt> result(UUID player, Plan plan) throws SQLException {
@@ -83,8 +95,7 @@ final class AdmissionLedger {
         var saved = decision(plan);
         if (saved.isEmpty()) return Optional.empty();
         if (saved.get().cancelled()) throw reject(CANCELLED);
-        return Optional.of(current(player).filter(r -> r.request().equals(plan.request()))
-                .orElseThrow(() -> new SQLException("Missing participant receipt")));
+        return Optional.of(historical(player, saved.get().raid));
     }
 
     View view(UUID player) throws SQLException {
@@ -133,16 +144,18 @@ final class AdmissionLedger {
                         UUID.randomUUID(), raid, member.player(), carried.value());
                 if (loot != null) {
                     var initial = current(member.player()).orElseThrow();
-                    loot.initial(initial, inventory.stock(carried, inventory.profile(member.player()).slots()));
+                    var stock = inventory.stock(carried, inventory.profile(member.player()).slots());
+                    loot.initial(initial, stock);
+                    if (settlements != null) settlements.enter(initial, stock);
                 }
                 if (member.equals(plan.leader())) probe.accept(Cut.FIRST_MEMBER);
             }
-            audit();
             var result = result(plan.leader().player(), plan).orElseThrow();
             if (reservation != null) {
                 var partner = result(plan.partner().player(), plan).orElseThrow();
                 FieldLedger.save(sql, reservation, reservation.start(result.participation(), partner.participation()));
             }
+            audit();
             probe.accept(Cut.BEFORE_COMMIT);
             return result;
         });
@@ -162,15 +175,18 @@ final class AdmissionLedger {
                 throw new SQLException("Invalid shared ground");
             }
             if (loot != null) items += loot.audit(d.raid, d.ground);
+            if (settlements != null) settlements.auditCensus(d.raid, d.ground);
             for (var member : d.plan.members()) {
-                var receipt = current(member.player()).orElseThrow(() -> new SQLException("Partial admission"));
+                var receipt = historical(member.player(), d.raid);
                 var gear = inventory.profile(member.player()).equipment();
-                if (!receipt.raid().equals(d.raid) || inventory.version(gear) != Math.incrementExact(member.equipmentVersion())
+                if (settlements != null) items += settlements.audit(member, receipt, roots);
+                else if (inventory.version(gear) != Math.incrementExact(member.equipmentVersion())
                         || loot == null && inventory.version(receipt.carried()) != 1) throw new SQLException("Inconsistent admission");
                 participants++;
             }
         }
         for (UUID player : sql.list("SELECT player FROM profiles", rs -> uuid(rs, "player"))) {
+            if (settlements != null) settlements.auditEquipment(player);
             items += inventory.validate(inventory.profile(player), current(player), roots);
         }
         if (items != sql.integer("SELECT count(*) FROM items")
