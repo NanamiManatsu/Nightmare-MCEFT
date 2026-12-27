@@ -5,6 +5,9 @@ import io.github.nanamimanatsu.mceft.domain.Placement.Grid;
 import io.github.nanamimanatsu.mceft.domain.Placement.Rotation;
 import io.github.nanamimanatsu.mceft.storage.StashService;
 
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.Tag;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,14 +18,19 @@ import java.util.UUID;
 public final class PackFixture {
     public static void main(String[] args) throws Exception {
         Path root = Path.of("").toAbsolutePath();
-        String name = Files.readString(root.resolve("prepared")).trim();
+        if (args[0].equals("seed")) Files.createDirectory(root.resolve("initial"));
+        run(root, args[0], "prepared", "verified");
+        if (Files.isRegularFile(root.resolve("partner"))) run(root, args[0], "partner", "other-verified");
+    }
+
+    private static void run(Path root, String action, String identity, String report) throws Exception {
+        String name = Files.readString(root.resolve(identity)).trim();
         if (!name.matches("Pack[0-9a-f]{10}") || Files.notExists(root.resolve("paired")))
             throw new IllegalStateException("Expected an isolated paired pack trial");
         UUID player = UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
         var catalog = ItemCatalog.load(root.resolve("builtin"));
         Path seed = root.resolve("initial");
-        if (args[0].equals("seed")) {
-            Files.createDirectory(seed);
+        if (action.equals("seed")) {
             if (Files.exists(root.resolve("equipped"))) {
                 FullStash.seed(seed, catalog, player);
                 return;
@@ -35,6 +43,17 @@ public final class PackFixture {
             }
             return;
         }
+        if (Files.exists(root.resolve("partner"))) {
+            // The isolated server has stopped. Read exactly this guest's saved hotbar.
+            boolean first = identity.equals("prepared");
+            var data = NbtIo.readCompressed(root.resolve("server/trial/playerdata/" + player + ".dat"),
+                    NbtAccounter.create(16L * 1024 * 1024));
+            var inventory = data.getList("Inventory", Tag.TAG_COMPOUND);
+            var stack = inventory.getCompound(0);
+            if (inventory.size() != 1 || stack.getByte("Slot") != 3 || stack.getInt("count") != (first ? 3 : 7)
+                    || !stack.getString("id").equals(first ? "minecraft:clay_ball" : "minecraft:stick"))
+                throw new IllegalStateException("Original hotbar not restored");
+        }
         Path stashes = root.resolve("server/trial/mceft/stashes");
         if (!Files.isRegularFile(root.resolve("server/passed")) || !Files.isDirectory(stashes.resolve(player.toString())))
             throw new IllegalStateException("Expected a completed trial with a persistent stash");
@@ -43,7 +62,7 @@ public final class PackFixture {
             var end = current.handle(player, false, null, 0, "enter").view();
             if (Files.exists(root.resolve("equipped"))) {
                 FullStash.audit(start, end);
-                Files.writeString(root.resolve("verified"), "0 -> 14\n", StandardOpenOption.CREATE_NEW);
+                Files.writeString(root.resolve(report), "0 -> 14\n", StandardOpenOption.CREATE_NEW);
                 return;
             }
             boolean inventory = Files.exists(root.resolve("inventory"));
@@ -68,7 +87,7 @@ public final class PackFixture {
             }).toList();
             if (end.version() != start.version() + (inventory ? 18 : 1) || !expected.equals(end.items()))
                 throw new IllegalStateException("Mismatch in stash commits, identities, coordinates or charges");
-            Files.writeString(root.resolve("verified"), start.version() + " -> " + end.version() + "\n",
+            Files.writeString(root.resolve(report), start.version() + " -> " + end.version() + "\n",
                     StandardOpenOption.CREATE_NEW);
         }
     }

@@ -150,9 +150,8 @@ def libraries(base, manifest):
     return list(classes), modules
 
 
-def client_args(instance, java, root, manifest, player, port):
+def client_args(instance, java, client, manifest, player, port):
     require(1024 <= port <= 65535, "Invalid port")
-    client = root / "client"
     shared = instance.parent.parent
     base = shared / "libraries"
     classes, modules = libraries(base, manifest)
@@ -208,6 +207,82 @@ def compare(baseline, root):
     (root / "compared").write_text(baseline.name + "\n", encoding="ascii")
 
 
+def prepare_partner(root, first):
+    name = "Pack" + secrets.token_hex(5)
+    require(name != first, "Duplicate guest")
+    source, target = root / "client", root / "other"
+    for f in source.rglob("*"):
+        if f.is_file():
+            copy(f, target / f.relative_to(source))
+    (root / "partner").write_text(name, encoding="ascii")
+    return name
+
+
+def clients(instance, java, root, manifest, guests, port):
+    started = {}
+    try:
+        for folder, name in guests.items():
+            work = root / folder
+            args = client_args(instance, java, work, manifest, name, port)
+            with (root / (folder + ".log")).open("wb") as out:
+                started[folder] = subprocess.Popen(args, cwd=work, stdin=subprocess.DEVNULL,
+                                                   stdout=out, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 240
+        while started:
+            for folder, child in list(started.items()):
+                if child.poll() is not None:
+                    require(child.returncode == 0 and (root / folder / "passed").is_file(), f"Read {folder}.log")
+                    del started[folder]
+            require(time.monotonic() < deadline, "Timed out waiting for client")
+            if started:
+                time.sleep(.25)
+    finally:
+        for child in started.values():
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+
+
+def verify_duo(reference, root):
+    require(int((root / "server/together").read_text("ascii")) >= 20, "No overlapping guests")
+    original = set()
+    for folder, identity in (("client", "prepared"), ("other", "partner")):
+        work = root / folder
+        name = (root / identity).read_text("ascii").strip()
+        player = uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + name).encode(), usedforsecurity=False).digest(),
+                           version=3)
+        sample = root / "initial" / str(player) / "inventory.v1"
+        items = json.loads(sample.read_bytes().splitlines()[0])["items"]
+        ids = {entry["id"]["value"] for entry in items}
+        bag, = [entry["id"]["value"] for entry in items if entry["template"]["key"] == "mceft:canvas_pack"]
+        require(len(ids) == 6 and not original.intersection(ids)
+                and table(work / "holding") == [bag], "Player saw the wrong stash")
+        original.update(ids)
+        require(int((work / "observed").read_text("ascii")) >= 3, "No host hotbar")
+        peer = [row.split("\t")[1:] for row in table(work / "r.tsv") if row.startswith("WATCH_")]
+        control = [row.split("\t")[1:] for row in table(reference / "client/r.tsv")
+                   if row.split("\t")[0] in ("CHAT", "BEFORE")]
+        require(len(peer) == 4 and peer == control, "R changed while neighbor was in stash")
+        require(table(work / "pixels") == ["1280x720"], "Unexpected client size")
+        require([x for x in table(work / "packs.txt") if x != "axiom_translations"]
+                == [x for x in table(reference / "client/packs.txt") if x != "axiom_translations"],
+                "Guest pack selection mismatch")
+        require([x for x in table(work / "r.tsv") if x.split("\t")[0] in ("CHAT", "BEFORE", "CHAT_BACK", "AFTER")]
+                == table(reference / "client/r.tsv"), "Guest outside keys did not recover")
+        for key in ("mods.tsv", "keys.tsv"):
+            require(table(work / key) == table(root / "client" / key), f"Guest mismatch {key}")
+        for picture in ("host", "hostInventory", "drag", "moved"):
+            verify_image(work, picture, 1280, 720)
+    require(table(root / "verified") == table(root / "other-verified") == ["6 -> 7"], "Duo audit missing")
+
+
+def verify_image(folder, name, width, height):
+    with (folder / (name + ".png")).open("rb") as file:
+        header = file.read(24)
+    require(header[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(header[16:20]) == width
+            and int.from_bytes(header[20:24]) == height, "Wrong screenshot dimensions " + name)
+
+
 def verify_screen(root, size, inventory):
     width, height = map(int, size.split("x"))
     require((root / "client/pixels").read_text(encoding="utf-8").strip() == size, "Unexpected framebuffer")
@@ -217,13 +292,12 @@ def verify_screen(root, size, inventory):
         captures = ("full", "intoCase", "packed", "source", "green", "invalid", "nestedSlot") if equipped else (
             "context", "detail", "pack", "split", "hold", "nested", "use", "reload")
         for name in captures:
-            with (root / "client" / (name + ".png")).open("rb") as file:
-                header = file.read(24)
-            require(header[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(header[16:20]) == width
-                    and int.from_bytes(header[20:24]) == height, "Wrong screenshot dimensions " + name)
+            verify_image(root / "client", name, width, height)
 
 
-def run(instance, case, baseline, size, inventory, equipped):
+def run(instance, case, baseline, size, inventory, equipped, duo):
+    require(not duo or (baseline and size == "1280x720" and not inventory and not equipped),
+            "Duo needs a 720p control and its own run")
     require(not equipped or (baseline and not inventory), 'Choose one paired exercise')
     require(not inventory or baseline, 'Inventory needs a clean comparison case')
     paired = baseline is not None
@@ -240,12 +314,15 @@ def run(instance, case, baseline, size, inventory, equipped):
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
     subprocess.run([*task, "packCheckJar", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance.resolve(strict=True), case, paired, size, inventory)
+    guests = {"client": player}
+    if duo:
+        guests["other"] = prepare_partner(root, player)
     if equipped:
         (root / "equipped").touch()
     if paired:
         subprocess.run([*task, "seedPackCheck", "-PpackCase=" + case], cwd=MODULES, check=True, timeout=90)
     print("Prepared", case, "paired" if paired else "baseline", flush=True)
-    with (root / "server.log").open("wb") as out, (root / "client.log").open("wb") as output:
+    with (root / "server.log").open("wb") as out:
         server = subprocess.Popen([*task, "runPackServer", "-PpackCase=" + case,
                                    "-Pneogradle.subsystems.conventions.sourcesets.automatic-inclusion=false"], cwd=MODULES,
                                   stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
@@ -256,10 +333,7 @@ def run(instance, case, baseline, size, inventory, equipped):
                 require(server.poll() is None and time.monotonic() < deadline, "Read server.log")
                 time.sleep(.25)
             print("Loopback ready", flush=True)
-            args = client_args(instance.resolve(), java, root, manifest, player, int(port.read_text("ascii")))
-            client = subprocess.run(args, cwd=root / "client", stdin=subprocess.DEVNULL,
-                                    stdout=output, stderr=subprocess.STDOUT, timeout=240)
-            require(client.returncode == 0 and (root / "client/passed").is_file(), "Read client.log")
+            clients(instance.resolve(), java, root, manifest, guests, int(port.read_text("ascii")))
             require(server.wait(timeout=90) == 0 and (root / "server/passed").is_file(), "Read server.log")
         finally:
             if server.poll() is None:
@@ -269,6 +343,8 @@ def run(instance, case, baseline, size, inventory, equipped):
     if paired:
         subprocess.run([*task, "auditPackCheck", "-PpackCase=" + case], cwd=MODULES, check=True, timeout=90)
         compare(reference, root)
+        if duo:
+            verify_duo(reference, root)
     require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED, "Recheck source distribution")
     print(case, "PASS")
 
@@ -281,4 +357,5 @@ if __name__ == "__main__":
     parser.add_argument("--size", choices=["1280x800", "1280x720", "1920x1080"], default="1280x800")
     parser.add_argument("--inventory", action="store_true", help="Run the extended stash exercise")
     parser.add_argument("--equipped", action="store_true", help="Start fully equipped with all stash cells used")
+    parser.add_argument("--duo", action="store_true", help="Two guests switch roles in the same isolated host")
     run(**vars(parser.parse_args()))

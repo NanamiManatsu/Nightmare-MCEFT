@@ -12,11 +12,12 @@ import java.nio.file.Files;
 public final class ServerCheck {
     private static boolean joined, stopping;
     private static long deadline;
+    private static final DuoGuard duo = PackCheck.DUO ? new DuoGuard() : null;
 
     @SubscribeEvent
     public static void ready(ServerStartedEvent event) {
         var server = event.getServer();
-        if (!"127.0.0.1".equals(server.getLocalIp()) || server.getMaxPlayers() != 1)
+        if (!"127.0.0.1".equals(server.getLocalIp()) || server.getMaxPlayers() != (duo == null ? 1 : 2))
             throw new IllegalStateException("Not a local test server");
         PackCheck.recordMods();
         deadline = System.nanoTime() + 300_000_000_000L;
@@ -27,12 +28,15 @@ public final class ServerCheck {
     public static void tick(ServerTickEvent.Post event) {
         if (stopping || deadline == 0) return;
         var server = event.getServer();
-        if (server.getPlayerCount() == 1) joined = true;
+        if (duo != null) duo.check(server);
+        if (server.getPlayerCount() == server.getMaxPlayers()) joined = true;
         boolean done = joined && server.getPlayerCount() == 0;
         if (done || System.nanoTime() >= deadline || Files.exists(PackCheck.ROOT.resolve("stop"))) {
             stopping = true;
-            if (done && Files.isRegularFile(PackCheck.ROOT.resolve("client/passed")))
+            if (done && Files.isRegularFile(PackCheck.ROOT.resolve("client/passed"))) {
+                if (duo != null) duo.finish();
                 PackCheck.write("passed", "join leave");
+            }
             server.halt(false);
         }
     }

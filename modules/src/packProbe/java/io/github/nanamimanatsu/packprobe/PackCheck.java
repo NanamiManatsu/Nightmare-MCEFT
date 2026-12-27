@@ -20,6 +20,8 @@ public final class PackCheck {
             throw new IllegalStateException("Pack observer requires an isolated local trial");
     }
 
+    static final boolean DUO = Files.isRegularFile(ROOT.resolve("partner"));
+
     static void write(String name, String value) {
         try {
             Files.writeString(WORK.resolve(name), value + "\n", StandardOpenOption.CREATE_NEW);

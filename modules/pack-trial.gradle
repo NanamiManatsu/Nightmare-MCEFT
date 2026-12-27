@@ -76,20 +76,28 @@ tasks.matching { it.name == 'runPackServer' }.configureEach {
         def whitelist = new File(server, 'whitelist.json')
         def name = new File(root, 'prepared').text.trim()
         if (!(name ==~ /Pack[0-9a-f]{10}/)) throw new GradleException('Unexpected player name')
-        def id = UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).bytes)
-        whitelist.text = groovy.json.JsonOutput.toJson([[name: name, uuid: id.toString()]])
+        def players = [name]
+        def partner = new File(root, 'partner')
+        if (partner.isFile()) {
+            def other = partner.text.trim()
+            if (!(other ==~ /Pack[0-9a-f]{10}/) || other == name || !new File(root,'paired').isFile())
+                throw new GradleException('Expected a second isolated pack guest')
+            players << other
+        }
+        whitelist.text = groovy.json.JsonOutput.toJson(players.collect { guest ->
+            [name: guest, uuid: UUID.nameUUIDFromBytes(("OfflinePlayer:" + guest).bytes).toString()]
+        })
         def neo = new File(server, 'config/neoforge-server.toml')
         neo.parentFile.mkdirs()
         if (!neo.createNewFile()) throw new GradleException('Expected a new config')
         neo.text = 'advertiseDedicatedServerToLan = false\n'
-        new File(server, 'server.properties').text = "server-port=$port\n" + '''server-ip=127.0.0.1
+        new File(server, 'server.properties').text = "server-port=$port\nmax-players=${players.size()}\n" + '''server-ip=127.0.0.1
 level-name=trial
 level-type=minecraft:flat
 generator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains","structures":{}}
 online-mode=false
 white-list=true
 enforce-whitelist=true
-max-players=1
 difficulty=peaceful
 spawn-protection=0
 simulation-distance=3

@@ -19,7 +19,16 @@ import java.nio.file.Files;
 
 @EventBusSubscriber(modid = PackCheck.ID, value = Dist.CLIENT)
 public final class ClientCheck {
-    private enum Phase { JOIN, CHAT, BEFORE, OPEN, CLOSE, STASH, ROTATED, MOVED, ACTIONS, BACK, CHAT_BACK, AFTER, RETURN, DONE }
+    private enum Phase { JOIN, CHAT, BEFORE, OPEN, CLOSE, STASH, ROTATED, MOVED, ACTIONS, BACK, CHAT_BACK, AFTER, RETURN,
+        WATCH, WATCH_CHAT, WATCH_R, WATCH_OPEN, WATCH_CLOSE, SWITCH, FINISH, DONE }
+    private static final DuoClient duo = PackCheck.DUO ? new DuoClient() : null;
+
+    @SubscribeEvent
+    public static void layer(net.neoforged.neoforge.client.event.RenderGuiLayerEvent.Post event) {
+        if (duo != null && phase == Phase.WATCH && net.neoforged.neoforge.client.gui.VanillaGuiLayers.HOTBAR.equals(event.getName()))
+            duo.hotbar();
+    }
+
     private static StashPlayback inventory;
     private static boolean equipped;
     private static Phase phase = Phase.JOIN;
@@ -38,7 +47,7 @@ public final class ClientCheck {
             System.out.println("C11 " + phase + " " + screen);
         }
         if (phase == Phase.DONE || mc.getOverlay() != null) return;
-        if (++ticks > 900) {
+        if (++ticks > (duo != null ? 1800 : 900)) {
             screenshot(mc, "timeout");
             mc.stop();
             return;
@@ -47,6 +56,7 @@ public final class ClientCheck {
         switch (phase) {
             case JOIN -> {
                 if (mc.screen != null || mc.player.tickCount < 230) return;
+                if (duo != null) duo.outside(mc);
                 paired = PackCheck.recordMods();
                 var target = mc.getMainRenderTarget();
                 PackCheck.write("pixels", target.width + "x" + target.height);
@@ -79,10 +89,9 @@ public final class ClientCheck {
             }
             case CLOSE -> {
                 if (mc.screen != null) return;
-                if (paired) {
-                    mc.getConnection().sendCommand("mceft stash");
-                    next(Phase.STASH);
-                } else next(Phase.BACK);
+                if (!paired) next(Phase.BACK);
+                else if (duo != null && !duo.first) next(Phase.WATCH);
+                else openStash(mc);
             }
             case STASH -> {
                 if (!screen.equals("io.github.nanamimanatsu.mceft.StashScreen")) return;
@@ -96,6 +105,7 @@ public final class ClientCheck {
                 next(Phase.ROTATED);
             }
             case ROTATED -> {
+                if (duo != null && !duo.hold(mc)) return;
                 record(mc, "settled");
                 screenshot(mc, "drag");
                 if (!mc.screen.mouseReleased(gridX(mc, 4), gridY(mc, 6), 0))
@@ -142,14 +152,67 @@ public final class ClientCheck {
                 if (!(mc.screen instanceof InventoryScreen)) return;
                 if (!keys.equals(mappings(mc))) throw new IllegalStateException("Key assignment changed");
                 mc.player.closeContainer();
-                next(Phase.DONE);
-                PackCheck.write("r.tsv", trace.toString().strip());
-                PackCheck.write("passed", paired ? "R E stash drag R Esc R E" : "R E R E");
-                mc.level.disconnect();
-                mc.disconnect(new TitleScreen());
-                mc.stop();
+                if (duo != null) {
+                    duo.outside(mc);
+                    PackCheck.write("returned", "host");
+                    next(duo.first ? Phase.WATCH : Phase.FINISH);
+                } else finish(mc);
+            }
+            case WATCH -> {
+                if (!duo.watching(mc)) return;
+                screenshot(mc, "host");
+                press(mc, GLFW.GLFW_KEY_1);
+                press(mc, GLFW.GLFW_KEY_T);
+                next(Phase.WATCH_CHAT);
+            }
+            case WATCH_CHAT -> {
+                if (!(mc.screen instanceof ChatScreen)) return;
+                duo.outside(mc);
+                closeChat(mc, 0);
+                next(Phase.WATCH_R);
+            }
+            case WATCH_R -> {
+                record(mc, "settled");
+                if (mc.screen != null) mc.screen.onClose();
+                press(mc, GLFW.GLFW_KEY_E);
+                next(Phase.WATCH_OPEN);
+            }
+            case WATCH_OPEN -> {
+                if (!(mc.screen instanceof InventoryScreen)) return;
+                duo.outside(mc);
+                screenshot(mc, "hostInventory");
+                mc.player.closeContainer();
+                press(mc, GLFW.GLFW_KEY_4);
+                next(Phase.WATCH_CLOSE);
+            }
+            case WATCH_CLOSE -> {
+                duo.observed(mc);
+                next(duo.first ? Phase.FINISH : Phase.SWITCH);
+            }
+            case SWITCH -> {
+                if (duo.signalled("returned")) openStash(mc);
+            }
+            case FINISH -> {
+                if (!duo.signalled("returned")) return;
+                duo.outside(mc);
+                finish(mc);
             }
         }
+    }
+
+    private static void openStash(Minecraft mc) {
+        mc.getConnection().sendCommand("mceft stash");
+        next(Phase.STASH);
+    }
+
+    private static void finish(Minecraft mc) {
+        if (!keys.equals(mappings(mc))) throw new IllegalStateException("Key assignment changed");
+        next(Phase.DONE);
+        PackCheck.write("r.tsv", trace.toString().strip());
+        PackCheck.write("passed", paired ? "R E stash drag R Esc R E" : "R E R E");
+        mc.level.disconnect();
+        mc.disconnect(new TitleScreen());
+        mc.stop();
     }
 
     private static void closeChat(Minecraft mc, int expectedSlot) {
