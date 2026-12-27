@@ -4,12 +4,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
 
 from check_pack import (BUILD, EXPECTED, HOST_UI_IDS, MODULES, client_args, copy, digest, fingerprint, require,
                         guest_id, prepare_partner, run_clients, stage, table, verify_image)
+
+
+RECORDINGS = MODULES.parent / "dev-assets" / "audio" / "active"
 
 
 def profiles():
@@ -232,7 +236,7 @@ def verify_paper(root, player, loadout, size):
                 "Navigation item settled twice, missing or carried out from stash")
 
 
-def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation):
+def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings):
     """The second match reuses the first match's local clients, identities, map state and server data."""
     prefix = "" if phase == "controls" else phase + "-"
     server_log = root / (prefix + "server.log")
@@ -259,6 +263,10 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                              "-Dmceft.peer.pack=true", "-Dmceft.peer.port=" + str(port)]
                 if navigation:
                     args.insert(1, "-Dmceft.trial.paper=true")
+                if editors:
+                    args.insert(1, "-Dmceft.trial.editors=true")
+                if recordings:
+                    args.insert(1, "-Dmceft.devAudio=" + str(RECORDINGS))
                 launches.append((client, args, root / (prefix + client.name + ".log"), output / "peer.ok"))
             run_clients(launches, 255)
             require(host.wait(timeout=90) == 0 and table(root / "server" / (phase + ".ok")) == [phase],
@@ -267,6 +275,51 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
             if host.poll() is None:
                 (root / "stop").touch()
                 host.wait(timeout=180)
+
+
+def verify_editors(root, size, recordings):
+    client = root / "client"
+    verify_image(client, "paperReload", *map(int, size.split("x")))
+    snapshots = [row.split("\t") for row in table(client / "editors.tsv")]
+    before, field, reload, after = snapshots
+    require(before[0] == "BEFORE" and after[0] == "AFTER" and len(before) == len(after) == 4
+            and min(map(int, before[1:] + after[1:])) > 0, "Host editors not active on both sides")
+    require(field == ["FIELD", "1", "3"] and len(reload) == 2 and reload[0] == "RELOAD" and int(reload[1]) > 0,
+            "Missing field, paper or reload checks")
+
+    # The two libraries have independent bindings in addition to the 102 registered by the base pack.
+    rows = table(client / "blueprint.tsv")
+    settings = {}
+    for row in rows:
+        mod, key, active, default, policy = row.split("\t")
+        require(active == default and (mod, key) not in settings and "context" in json.loads(policy),
+                "Changed or duplicated blueprint shortcut")
+        settings[mod, key] = active
+    require(len(rows) == 82 and sum(bool(k) for k in settings.values()) == 32
+            and settings["Litematica", "openGuiMainMenu"] == "M"
+            and settings["Litematica", "openGuiSettings"] == "M,C"
+            and settings["Litematica", "toggleAllRendering"] == "M,R"
+            and settings["MaLiLib", "openGuiConfigs"] == "A,C", "Unexpected blueprint registry")
+    mapped = {name: key for name, key in (row.split("\t") for row in table(client / "keys.tsv"))
+              if name.startswith(("axiom.", "cadeditor.")) and key != "key.keyboard.unknown"}
+    expected = {"axiom.keybind.builder_tool_slot": "0", "axiom.keybind.context": "left.alt",
+                "axiom.keybind.toggle_editor_ui": "right.shift", "axiom.keybind.toggle_replace_mode_cap": "r",
+                "cadeditor.key.editor": "i", "cadeditor.key.vault": "j", "cadeditor.key.nbt_editor": "n",
+                "cadeditor.key.snbt_editor": "r"}
+    require(mapped == {k: "key.keyboard." + v for k, v in expected.items()}, "Recheck editor bindings")
+
+    # Filter by the actual ENTER / CLOSED checkpoints: Axiom can do its own earlier translation reload.
+    # Match only ASCII log identifiers and counts because the client log can be either UTF-8 or GBK.
+    log = (root / "client.log").read_bytes()
+    start = log.index(b"C9 client 1 ENTER time=")
+    end = log.index(b"C9 client 1 CLOSED time=", start)
+    expected = [498, 106, 120, 14] if recordings else [0, 0, 120, 0]
+    for part in (log[:start], log[start:end]):
+        records = [line.split(b"]: MCEFT ", 1)[1] for line in part.splitlines()
+                   if b".AudioPreviewCommands/]: MCEFT " in line]
+        require(b"Reloading ResourceManager:" in part and records
+                and all([int(n) for n in re.findall(rb"\d+", entry)] == expected for entry in records),
+                "Unexpected sound library before or during reload")
 
 
 def verify_host_ui(output, without_host_ui, paper):
@@ -328,7 +381,10 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
         require((blocked == 0) == (phase in ("apart", "rejoin")), f"Unexpected name events {row}")
 
 
-def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False):
+def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False, editors=False, recordings=False):
+    require(not recordings or editors and (RECORDINGS / "sounds.tsv").is_file(),
+            "Reloading local recordings needs --editors and the prepared sound library")
+    require(not editors or navigation, "Editor input checks require a navigation exercise")
     require(not without_host_ui or not pair, "Host UI controls use a single guest")
     require(not navigation or not pair, "Navigation exercises use a single guest")
     require(not pair or not without_maps, "Use the full map pair for peer tests")
@@ -357,13 +413,15 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
         phases = ["first", "second"] if pair == "rounds" else [pair]
     print("Prepared field", case, flush=True)
     for phase in phases:
-        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation)
+        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors, recordings)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
             verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation))
         if navigation:
             verify_paper(root, str(guest_id(player)), navigation, size)
+        if editors:
+            verify_editors(root, size, recordings)
         if pair:
             audit_peers(root, phase, [str(guest_id(name)) for name in guests.values()])
         print(case, phase, "verified", flush=True)
@@ -378,6 +436,8 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--pair", choices=["rounds", "apart", "rejoin"], help="contest, split fields or live reconnect")
     parser.add_argument("--navigation", choices=["bare", "wrong", "depot"], help="solo carried chart and compass")
+    parser.add_argument("--recordings", action="store_true", help="load the prepared local recording bank, still muted")
+    parser.add_argument("--editors", action="store_true", help="check editor inputs and resource reload on the bag page")
     parser.add_argument("--without-host-ui", action="store_true", help="omit magic, core and trial in this copy")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")

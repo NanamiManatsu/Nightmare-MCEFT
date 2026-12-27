@@ -19,6 +19,10 @@ config="mceft_fields.worldmap.json"
 requiredMods=["xaeroworldmap"]
 
 [[mixins]]
+config="mceft_fields.editors.json"
+requiredMods=["mafglib"]
+
+[[mixins]]
 config="mceft_fields.magic.json"
 requiredMods=["majomagic"]
 

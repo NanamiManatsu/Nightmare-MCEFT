@@ -45,8 +45,9 @@ final class NavigationExercise {
         check(screen instanceof PaperScreen && !book.page().map(), "bag page missing");
         controls.checkPaper(mc);
         float scale = Math.min(screen.width / 640f, screen.height / 360f);
-        check(screen.mouseClicked(screen.width * .5 - 136 * scale, screen.height * .5 - 140 * scale, 0),
-                "map tab not reachable");
+        double x = screen.width * .5 - 136 * scale, y = screen.height * .5 - 140 * scale;
+        if (controls.editors != null) controls.editors.tab(mc, x, y);
+        else check(screen.mouseClicked(x, y, 0), "map tab not reachable");
         check(book.page().map() == (atEntry.chart() == CarriedNavigation.Chart.DEPOT), "permission mismatch");
     }
 
@@ -74,6 +75,11 @@ final class NavigationExercise {
             tryMap(mc);
         } else if (step == 24) {
             capture(mc, "paperStart");
+        } else if (step == 25) {
+            if (controls.editors != null) {
+                if (!controls.editors.reload(mc, controls)) return false;
+                capture(mc, "paperReload");
+            }
             controls.tap(GLFW_KEY_TAB);
             check(keys.takeInventory(), "bag did not close");
             mc.screen.onClose();
@@ -124,11 +130,14 @@ final class NavigationExercise {
         var a = ImageIO.read(output.resolve("paperStart.png").toFile());
         var b = ImageIO.read(output.resolve("paperHall.png").toFile());
         var c = ImageIO.read(output.resolve("bearing.png").toFile());
+        var reloaded = controls.editors == null ? null : ImageIO.read(output.resolve("paperReload.png").toFile());
         int w = a.getWidth(), h = a.getHeight(), paper = 0, amber = 0;
         // At the supported 16:9 sizes, compare only the opaque part of the tab body.
         for (int y = h / 5; y < h * 9 / 10; y++) {
             for (int x = w / 12; x < w * 11 / 12; x++) {
                 check(a.getRGB(x, y) == b.getRGB(x, y), "static content changed at " + x + "/" + y);
+                if (reloaded != null)
+                    check(a.getRGB(x, y) == reloaded.getRGB(x, y), "reload changed content at " + x + "/" + y);
                 if ((a.getRGB(x, y) & 0xffffff) == 0xdedcc5) paper++;
             }
         }

@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 @Mixin(MouseHandler.class)
 public interface FieldMouseFeed {
+    @Invoker("onMove") void field$moveEvent(long window, double x, double y);
     @Invoker("onScroll") void field$scrollEvent(long window, double x, double y);
     @Invoker("onPress") void field$buttonEvent(long window, int button, int action, int mods);
 }
