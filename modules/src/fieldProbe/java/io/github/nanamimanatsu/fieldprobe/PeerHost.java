@@ -21,6 +21,10 @@ interface PeerHost {
 
     static CampaignTeams accounts(AdmissionStore store, String phase) {
         String[] names = System.getProperty("mceft.peers").split(",");
+        if (phase.equals("controls")) {
+            check(names.length == 1, "expected one pack guest");
+            return new CampaignTeams(store, n -> n == 1 ? UUIDUtil.createOfflinePlayerUUID(names[0]) : id(n));
+        }
         int remote = phase.equals("apart") || phase.equals("rejoin") ? 3 : 2;
         check(names.length == 2 && !names[0].equals(names[1]), "unknown pair");
         return new CampaignTeams(store, n -> n == 1 ? UUIDUtil.createOfflinePlayerUUID(names[0])
@@ -30,7 +34,7 @@ interface PeerHost {
     static PeerHost start(MinecraftServer server, Path dir, String phase, AdmissionStore store,
                           TrialGround west, TrialGround east) {
         check(server.getLocalIp().equals("127.0.0.1") && server.getPort() >= 1024
-                && server.getPlayerList().isUsingWhitelist() && server.getMaxPlayers() == 2, "loopback only");
+                && server.getPlayerList().isUsingWhitelist() && server.getMaxPlayers() == (phase.equals("controls") ? 1 : 2), "loopback only");
         server.overworld().setDefaultSpawnPos(WaitingArea.FEET.east(), 0);
         server.getGameRules().getRule(GameRules.RULE_SPAWN_RADIUS).set(0, server);
         server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -42,7 +46,7 @@ interface PeerHost {
         } catch (IOException ex) {
             throw new IllegalStateException("Cannot announce trial", ex);
         }
-        com.mojang.logging.LogUtils.getLogger().info("M3 waiting for two local clients {}", phase);
+        com.mojang.logging.LogUtils.getLogger().info(server.getMaxPlayers() == 1 ? "M3 waiting for one local client {}" : "M3 waiting for two local clients {}", phase);
         return phase.equals("rejoin") ? new RecoveryTrial(server, store, west, east)
                 : new PeerScenario(server, dir, phase, store, west, east);
     }

@@ -36,7 +36,7 @@ final class PeerScenario implements PeerHost {
     private final AdmissionStore store;
     private final FieldStore fields;
     private final TrialGround west, east;
-    private final boolean apart, second;
+    private final boolean apart, second, solo;
     private final Seat a, b, giver, receiver;
     private final List<Seat> peers;
     private final CampaignTeams people;
@@ -60,7 +60,8 @@ final class PeerScenario implements PeerHost {
         people = PeerHost.accounts(store, phase);
         a = new Seat(1, 1);
         b = new Seat(2, apart ? 3 : 2);
-        peers = List.of(a, b);
+        solo = phase.equals("controls");
+        peers = solo ? List.of(a) : List.of(a, b);
         giver = second ? b : a;
         receiver = second ? a : b;
     }
@@ -218,7 +219,7 @@ final class PeerScenario implements PeerHost {
                 check(body().outcome() == Outcome.EXTRACTED && body().recorded() && s.elapsedMs() - body().enteredMs() == 10_000
                         && passedRoof && slab, "incomplete traversal");
                 var home = (Preparation) await(store.view(pilot.session));
-                if (this == receiver) intact(home.equipment());
+                if (solo || this == receiver) intact(home.equipment());
                 else check(home.equipment().entries().isEmpty(), "pack duplicated");
                 if (this == b) check(home.stash().entries().size() == 6, "stash changed");
             }
@@ -299,10 +300,10 @@ final class PeerScenario implements PeerHost {
         east.endInspection();
         a.bind(one, one.pair.leader());
         if (apart) b.bind(two, two.pair.leader());
-        else b.bind(one, one.pair.partner());
+        else if (!solo) b.bind(one, one.pair.partner());
         if (!apart) {
             intact(giver.carried());
-            check(receiver.carried().entries().isEmpty(), "unexpected carried kit");
+            if (!solo) check(receiver.carried().entries().isEmpty(), "unexpected carried kit");
         }
         mark(ENTER);
     }
@@ -350,8 +351,10 @@ final class PeerScenario implements PeerHost {
     }
 
     private void home() {
-        check(a.rejectedProbe && b.rejectedProbe, "missing old-token probes");
-        if (apart) {
+        check(a.rejectedProbe && (solo || b.rejectedProbe), "missing old-token probes");
+        if (solo) {
+            check(a.self > 0 && a.other == 0, "unexpected solo contacts");
+        } else if (apart) {
             check(a.self > 0 && a.other == 0 && b.self == 0 && b.other == 0 && one.run.scene().open()
                     && !two.run.scene().open() && one.run.scene().elapsedMs() == two.run.scene().elapsedMs(),
                     "cross-field observation");
@@ -368,11 +371,11 @@ final class PeerScenario implements PeerHost {
                     a.pilot == null ? 0 : a.x(), b.pilot == null ? 0 : b.x());
         }
         if (cue == DONE) return age > 30;
-        boolean joined = a.joined() & b.joined();
+        boolean joined = a.joined() & (solo || b.joined());
         if (!joined) return false;
         for (var p : peers) check(server.getPlayerList().getPlayer(p.profile) == p.player, "lost peer");
         check(cue == LOBBY ? age < 4800 : age < 490, "peer checkpoint timeout " + cue);
-        boolean both = a.ready && b.ready;
+        boolean both = a.ready && (solo || b.ready);
         if (cue != LOBBY && cue != ENTER && cue != HOME) {
             one.step();
             if (apart) two.step();
@@ -388,12 +391,16 @@ final class PeerScenario implements PeerHost {
                 if (both) mark(CLOSED);
             }
             case APPROACH -> {
-                if (apart && a.x() > 5 && a.stopped && b.stopped) mark(OBSERVE);
+                if (solo && a.x() > 5 && a.stopped) mark(OBSERVE);
+                else if (apart && a.x() > 5 && a.stopped && b.stopped) mark(OBSERVE);
                 else if (!apart && giver.dropped && a.stopped && b.stopped && a.x() > 5 && b.x() > 4
                         && a.x() - b.x() <= 1.3 && a.x() - b.x() > .61) drop();
             }
             case OBSERVE -> {
-                if (a.seen && b.seen) home();
+                if (solo && a.seen) {
+                    check(a.stopped && a.x() < 6.9, "continued while bag open");
+                    mark(CROSS);
+                } else if (a.seen && b.seen) home();
             }
             case REVEAL -> {
                 if (started >= 0 && !await(store.loot().nearby(receiver.pilot.session, one.run.key())).revealed().isEmpty()) {
@@ -405,7 +412,7 @@ final class PeerScenario implements PeerHost {
                 if (giver.claim != null && receiver.claim != null) contest();
             }
             case CROSS -> {
-                if (a.exited && b.exited) home();
+                if (a.exited && (solo || b.exited)) home();
             }
             case HOME -> {
                 if (both) {

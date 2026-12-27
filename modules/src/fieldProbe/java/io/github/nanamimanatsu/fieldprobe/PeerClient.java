@@ -48,6 +48,7 @@ public final class PeerClient {
     private final long until = Util.getMillis() + 215_000;
     private final EnumSet<Cue> pictures = EnumSet.noneOf(Cue.class);
     private final MotionKeys keys;
+    private final ControlExercise controls;
     private final boolean personal;
     private Avatar avatar;
     private Bind binding;
@@ -64,6 +65,7 @@ public final class PeerClient {
         var selection = profiles.trial(true);
         personal = selection == ControlFiles.Selection.PERSONAL;
         keys = new MotionKeys(profiles.select(selection), ignored -> {});
+        controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal) : null;
         if (phase.equals("rejoin")) {
             new RecoveryClient(bus, dir, n, profiles.select(selection), selection);
             return;
@@ -113,6 +115,7 @@ public final class PeerClient {
     }
 
     private void release() {
+        if (controls != null) controls.release();
         if (avatar != null) {
             avatar.release();
             avatar = null;
@@ -165,8 +168,8 @@ public final class PeerClient {
             age++;
             if (cue == DONE) {
                 boolean sounds = apart && n == 2 ? duplicates + self + peer == 0
-                        : duplicates == 1 && self > 0 && (apart ? peer == 0 : peer > 0);
-                if (avatar != null || !sounds || !stale || !apart && (!sawPeer || !lowEye))
+                        : duplicates == 1 && self > 0 && (apart || controls != null ? peer == 0 : peer > 0);
+                if (avatar != null || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
                     throw new IllegalStateException("Missing client evidence");
                 Files.writeString(dir.resolve("peer.ok"), phase, StandardOpenOption.CREATE_NEW);
                 LOG.info("C9 peer PASS seat={} self={} other={} duplicates={} lowEye={} peerVisible={}",
@@ -177,11 +180,16 @@ public final class PeerClient {
                 release();
             } else if (cue == LOBBY || cue == HOME) {
                 if (cue == HOME) release();
-                if (lobby(mc)) send(Op.READY, MotionInput.STOP);
+                // The same cue may remain visible while the acknowledgement is in flight.
+                if (!proved && lobby(mc)) {
+                    proved = true;
+                    send(Op.READY, MotionInput.STOP);
+                }
             } else if (position(mc)) {
                 input(mc);
             }
         } catch (Exception | AssertionError failure) {
+            release();
             LOG.error("C9 client failed {}", n, failure);
             done = true;
             mc.stop();
@@ -190,10 +198,12 @@ public final class PeerClient {
 
     private boolean lobby(Minecraft mc) throws IOException {
         var p = mc.player;
+        int population = controls == null ? 2 : 1;
         if (p.level().dimension() != Level.OVERWORLD || age < 5 || !p.getMainHandItem().is(Items.DIAMOND)
                 || p.getMainHandItem().getCount() != 10 + n || !p.getOffhandItem().is(Items.BOOK)
                 || !p.getInventory().getItem(38).is(Items.LEATHER_CHESTPLATE)
-                || mc.getConnection().getOnlinePlayers().size() != 2 || mc.level.players().size() != 2) return false;
+                || mc.getConnection().getOnlinePlayers().size() != population || mc.level.players().size() != population) return false;
+        if (controls != null) return controls.host(mc, cue == HOME);
         if (!opened) {
             if (mc.screen != null) return false;
             mc.setScreen(new InventoryScreen(p));
@@ -202,9 +212,9 @@ public final class PeerClient {
         } else if (mc.screen instanceof InventoryScreen && age >= 5) {
             picture(mc, cue);
             mc.setScreen(null);
-            proved = true;
+            return mc.screen == null;
         }
-        return proved && mc.screen == null;
+        return false;
     }
 
     private boolean position(Minecraft mc) throws IOException {
@@ -213,7 +223,9 @@ public final class PeerClient {
         if (avatar == null || FieldPilot.local != p) {
             FieldPilot.local = p;
             avatar = new Avatar(p);
+            if (controls != null) controls.enter(mc);
         }
+        if (controls != null) controls.update();
         p.setPos(view.x(), view.y(), view.z());
         p.setYRot(view.yaw());
         p.setYHeadRot(view.yaw());
@@ -223,7 +235,7 @@ public final class PeerClient {
         if (mc.screen != null || !mc.level.hasChunkAt(DOOR) || !p.getInventory().isEmpty()) return false;
         var actual = mc.level.getBlockState(DOOR);
         if (!actual.is(Blocks.OAK_DOOR) || actual.getValue(DoorBlock.OPEN) != view.door()) return false;
-        var expected = apart ? 1 : 2;
+        var expected = apart || controls != null ? 1 : 2;
         var roster = mc.getConnection().getOnlinePlayers().size();
         var count = mc.level.players().size();
         if (cue == ENTER && (roster != expected || count != expected)) return false;
@@ -244,9 +256,20 @@ public final class PeerClient {
         return true;
     }
 
-    private long time() { return eventTime = Math.max(eventTime + 1, Util.getMillis()); }
+    private long time() {
+        if (controls != null) return controls.time();
+        return eventTime = Math.max(eventTime + 1, Util.getMillis());
+    }
 
     private void tap(String key) {
+        if (controls != null) {
+            controls.tap(switch (key) {
+                case "C" -> org.lwjgl.glfw.GLFW.GLFW_KEY_C;
+                case "Tab" -> org.lwjgl.glfw.GLFW.GLFW_KEY_TAB;
+                default -> throw new IllegalArgumentException(key);
+            });
+            return;
+        }
         keys.press(key, time());
         keys.release(key, time());
     }
@@ -254,7 +277,8 @@ public final class PeerClient {
     private void walk(boolean go) {
         if (forward == go) return;
         forward = go;
-        if (go) keys.press("W", time());
+        if (controls != null) controls.walk(go);
+        else if (go) keys.press("W", time());
         else keys.release("W", time());
     }
 
@@ -264,7 +288,8 @@ public final class PeerClient {
         tap("Tab");
         if (!keys.takeInventory()) throw new IllegalStateException("Missing inventory binding");
         bag = active;
-        keys.focus(active ? MotionKeys.Focus.BAG : MotionKeys.Focus.FIELD);
+        if (controls != null) controls.bag(active);
+        else keys.focus(active ? MotionKeys.Focus.BAG : MotionKeys.Focus.FIELD);
     }
 
     private void discard() {
@@ -282,7 +307,7 @@ public final class PeerClient {
         double x = view.x();
         switch (cue) {
             case ENTER -> {
-                if (age >= 12 && pictures.contains(ENTER)) op = Op.READY;
+                if (age >= 12 && pictures.contains(ENTER) && (controls == null || controls.checkKeys(mc))) op = Op.READY;
             }
             case CLOSED -> {
                 if (n == 1) {
@@ -297,14 +322,15 @@ public final class PeerClient {
                         .anyMatch(p -> p != mc.player && Math.abs(p.getX() - x) <= 1.24);
                 if (stop) {
                     open(true);
-                    if (owner && !apart && !dropped) {
+                    if (controls == null && owner && !apart && !dropped) {
                         discard();
                         op = Op.DROP;
                     }
                 } else walk(view.start());
             }
             case OBSERVE -> {
-                if (age >= 10 && pictures.contains(OBSERVE)) op = Op.SEEN;
+                if (controls != null && age >= 4) controls.inspectBag(mc, x);
+                if (age >= (controls == null ? 10 : 14) && pictures.contains(OBSERVE)) op = Op.SEEN;
             }
             case REVEAL -> {
                 if (!bag || view.charge() != -1 && age > 1) throw new IllegalStateException("Unsearched charge");
@@ -323,7 +349,8 @@ public final class PeerClient {
                     tap("C");
                     rose = true;
                 }
-                if (age > 2 && (view.grams() != (owner ? 0 : 930) || view.charge() != (owner ? -1 : 72)))
+                boolean empty = owner && controls == null;
+                if (age > 2 && (view.grams() != (empty ? 0 : 930) || view.charge() != (empty ? -1 : 72)))
                     throw new IllegalStateException("Incorrect load on client");
                 if (x >= (n == 1 ? 13.5 : 12.3)) {
                     walk(false);

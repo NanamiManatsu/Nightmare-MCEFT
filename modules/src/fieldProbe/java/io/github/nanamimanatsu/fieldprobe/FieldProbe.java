@@ -33,7 +33,7 @@ public final class FieldProbe {
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
-    private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin").contains(step);
+    private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
     private final boolean motion = network || "motion".equals(step);
     private PeerHost peers;
     private boolean passed;
@@ -119,6 +119,8 @@ public final class FieldProbe {
     private void tick(ServerTickEvent.Post event) {
         if (trial == null) return;
         try {
+            if (network && ticks % 20 == 0 && Files.exists(dir.resolveSibling("stop")))
+                throw new IllegalStateException("Trial cancelled");
             check(++ticks < (network ? 5200 : 600), "trial timed out");
             if (!trial.test(step)) return;
             passed = true;
@@ -137,7 +139,7 @@ public final class FieldProbe {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "rejoin".equals(step) ? "C10" : network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "controls".equals(step) ? "C15" : "rejoin".equals(step) ? "C10" : network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);

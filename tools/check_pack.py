@@ -76,7 +76,7 @@ def copy(source, target):
     shutil.copyfile(source, target)
 
 
-def stage(instance, case, paired, size, inventory):
+def stage(instance, case, paired, size, inventory, *, field=False):
     require(re.fullmatch(r"[a-z0-9]{1,32}", case) and case != "unset", "Invalid case")
     root = BUILD / "pack-trials" / ("case-" + case)
     require(root.resolve() == root and not root.exists(), "Use a fresh isolated case")
@@ -117,7 +117,16 @@ def stage(instance, case, paired, size, inventory):
         (root / "inventory").touch()
     (client / "options.txt").write_text(options + "resourcePacks:" + json.dumps(
         resource, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
-    copy(BUILD / "pack-check" / "pack-check.jar", client / "mods" / "pack-check.jar")
+    if field:
+        require(not paired and not inventory, "Field trial requires its own local builds")
+        (root / "field").touch()
+        for mod in ("mceft", "mceft_fields"):
+            name = mod + "-local-check.jar"
+            source = BUILD / "field-check" / name
+            copy(source, client / "mods" / name)
+            require(digest(source) == digest(client / "mods" / name), "Field kit copy mismatch")
+    else:
+        copy(BUILD / "pack-check" / "pack-check.jar", client / "mods" / "pack-check.jar")
     if paired:
         jar = BUILD / "libs" / "mceft-0.1.0-SNAPSHOT.jar"
         for side in (client, server):
