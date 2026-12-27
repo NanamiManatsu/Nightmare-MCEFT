@@ -21,6 +21,48 @@ class StashTest {
         return v.items().stream().filter(i -> i.id().equals(id)).findFirst().orElseThrow();
     }
 
+    @Test void slotDragKeepsTheGripAndMovesTheSameContainerOnce() throws IOException {
+        var v = seed(a);
+        var bag = item(v,"canvas_pack");
+        var cell = item(v,"cell");
+        var worn = send(v,"equip "+bag).view();
+        var packed = send(worn,"move "+cell+" "+bag+" main 0 0 0").view();
+        var source = entry(packed,bag);
+        assertThrows(IllegalArgumentException.class, () -> GridDrag.fromSlot(source,128,0));
+        assertThrows(IllegalArgumentException.class, () -> GridDrag.fromSlot(source,0,-1));
+        assertThrows(IllegalArgumentException.class, () -> GridDrag.fromSlot(entry(v,bag),0,0));
+        assertEquals(new GridDrag(source,1,2,Placement.Rotation.NORMAL),GridDrag.fromSlot(source,127,127));
+        var drag = GridDrag.fromSlot(source,20,112);
+        assertEquals(new GridDrag(source,0,2,Placement.Rotation.NORMAL),drag);
+        var turn = drag.rotate();
+        assertEquals(drag,turn.rotate());
+        assertEquals(new GridDrag(source,0,0,Placement.Rotation.QUARTER_TURN),turn);
+        var root = new GridDrag.Surface(null,"main",new Size(10,12),0,0,63);
+        assertNull(turn.insertInto(source,packed.items()));
+        assertNull(turn.target(root,8*63,10*63,packed.items()));
+        var cmd = turn.command(root,turn.target(root,7*63,10*63,packed.items()));
+        assertEquals("move "+bag+" root main 7 10 90",cmd);
+        var moved = send(packed,cmd);
+        assertEquals("saved",moved.status());
+        assertEquals(packed.version()+1,moved.view().version());
+        assertEquals("stale",send(packed,cmd).status());
+        assertEquals(entry(packed,cell),entry(moved.view(),cell));
+        assertNull(entry(moved.view(),bag).slot());
+        assertEquals(new Placement.Grid("main",7,10,Placement.Rotation.QUARTER_TURN),entry(moved.view(),bag).grid());
+    }
+
+    @Test void slotShortcutChecksRealFootprintAndOnlyTheMainGrid() throws IOException {
+        var v = seed(a);
+        var bag = item(v,"canvas_pack");
+        var worn = send(v,"equip "+bag).view();
+        var source = entry(worn,bag);
+        for (int width : List.of(2,3)) {
+            var layout = new Layout(Map.of("main",new Size(width,2),"extra",new Size(10,12)),Set.of("bag"));
+            var view = new View(worn.session(),worn.version(),layout,List.of(source));
+            assertEquals(width==3 ? "unequip "+bag : null,GridDrag.quickMove(source,view));
+        }
+    }
+
     @Test void quickMoveNeedsEquipmentAndUsesTheOppositeSide() throws IOException {
         var v=seed(a);
         var flask=item(v,"flask");
@@ -332,6 +374,7 @@ class StashTest {
         assertEquals("rejected", send(worn, "equip " + second.id().value()).status());
         var blocked = send(worn, "move " + bead.id().value() + " root main 1 1 0").view();
         assertEquals(11, blocked.version());
+        assertNull(GridDrag.quickMove(entry(blocked,first.id().value()),blocked));
         assertEquals("rejected", send(blocked, "unequip " + first.id().value()).status());
         assertEquals(blocked, enter(a));
         service.disconnect(a);

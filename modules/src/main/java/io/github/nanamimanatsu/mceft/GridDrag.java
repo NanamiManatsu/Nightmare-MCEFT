@@ -30,6 +30,14 @@ record GridDrag(Entry item, int dx, int dy, Rotation rotation) {
         }
     }
 
+    // Equipment shows every container on the same square tile. Project the grip back onto its real footprint.
+    static GridDrag fromSlot(Entry item, int x, int y) {
+        if (item.slot()==null || x<0 || y<0 || x>=128 || y>=128)
+            throw new IllegalArgumentException("Expected a grip inside an equipment slot");
+        var size = item.template().size();
+        return new GridDrag(item, x*size.width()/128, y*size.height()/128, Rotation.NORMAL);
+    }
+
     GridDrag rotate() {
         if (!item.template().rotatable()) return this;
         var size = item.template().size();
@@ -70,8 +78,15 @@ record GridDrag(Entry item, int dx, int dy, Rotation rotation) {
 
     // Follow ownership through open nested windows, independent of their screen coordinates.
     static String quickMove(Entry source, StashService.View view) {
-        if (source.slot()!=null) return "unequip "+source.id();
         var entries=view.items();
+        if (source.slot()!=null) {
+            // Match the server's firstFit on the main grid, including rotation, without moving optimistically.
+            var main = view.layout().grids().get("main");
+            if (main==null) return null;
+            var drag = new GridDrag(source,0,0,Rotation.NORMAL);
+            var root = new Layout(java.util.Map.of("main",main),Set.of());
+            return drag.transferTo(null,root,entries)==null ? null : "unequip "+source.id();
+        }
         var root=source;
         for (int depth=0;root.container()!=null;depth++) {
             if (depth>=entries.size()) return null;

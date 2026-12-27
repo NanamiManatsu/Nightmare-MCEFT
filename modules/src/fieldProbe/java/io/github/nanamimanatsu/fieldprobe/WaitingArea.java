@@ -34,13 +34,17 @@ public final class WaitingArea {
         return values;
     }
 
+    static ListTag position() {
+        return vector(FEET.getX() + 0.5, FEET.getY(), FEET.getZ() + 0.5);
+    }
+
     public static CompoundTag redirect(CompoundTag tag) {
         if (tag.getString("SpawnDimension").startsWith("mceft_fields:")) {
             List.of("SpawnDimension", "SpawnX", "SpawnY", "SpawnZ", "SpawnAngle", "SpawnForced").forEach(tag::remove);
         }
         if (tag.getString("Dimension").startsWith("mceft_fields:")) {
             tag.putString("Dimension", Level.OVERWORLD.location().toString());
-            tag.put("Pos", vector(FEET.getX() + 0.5, FEET.getY(), FEET.getZ() + 0.5));
+            tag.put("Pos", position());
             tag.put("Motion", vector(0, 0, 0));
             tag.putFloat("FallDistance", 0);
             tag.putBoolean("FallFlying", false);

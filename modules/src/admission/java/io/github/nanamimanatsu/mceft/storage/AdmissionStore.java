@@ -24,6 +24,11 @@ public final class AdmissionStore implements AutoCloseable {
     private final AdmissionSql sql;
     private final AdmissionLedger ledger;
     private final FieldStore fields;
+    private final LootStore loot;
+    private final SettlementStore results;
+    private final ScavStore scavs;
+    private final InsuranceStore insurance;
+    private final MaintenanceStore maintenance;
     private final ThreadPoolExecutor writer;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Plan> confirmed = new HashMap<>();
@@ -56,11 +61,86 @@ public final class AdmissionStore implements AutoCloseable {
 
     AdmissionStore(Path file, ItemCatalog catalog, int capacity, boolean create, Consumer<AdmissionLedger.Cut> probe,
                    boolean withFields) throws SQLException, IOException {
+        this(file, catalog, capacity, create, probe, withFields ? 2 : 1, cut -> {});
+    }
+
+    public static AdmissionStore createLoot(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 3, cut -> {});
+    }
+
+    public static AdmissionStore openLoot(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 3, cut -> {});
+    }
+
+    public static AdmissionStore createCampaign(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 4, cut -> {});
+    }
+
+    public static AdmissionStore openCampaign(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 4, cut -> {});
+    }
+
+    public static AdmissionStore createScavs(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 5, cut -> {});
+    }
+
+    public static AdmissionStore openScavs(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 5, cut -> {});
+    }
+
+    public static AdmissionStore createInsured(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 6, cut -> {});
+    }
+
+    public static AdmissionStore openInsured(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 6, cut -> {});
+    }
+
+    public static AdmissionStore createScheduled(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 7, cut -> {});
+    }
+
+    public static AdmissionStore openScheduled(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 7, cut -> {});
+    }
+
+    public MaintenanceStore maintenance() {
+        if (maintenance == null) throw new IllegalStateException("No maintenance service");
+        return maintenance;
+    }
+
+    public InsuranceStore insurance() {
+        if (insurance == null) throw new IllegalStateException("No insurance service");
+        return insurance;
+    }
+
+    public ScavStore scavs() {
+        if (scavs == null) throw new IllegalStateException("No SCAV service");
+        return scavs;
+    }
+
+    public SettlementStore results() {
+        if (results == null) throw new IllegalStateException("No settlement service");
+        return results;
+    }
+
+    public LootStore loot() {
+        if (loot == null) throw new IllegalStateException("No shared loot in this store");
+        return loot;
+    }
+
+    AdmissionStore(Path file, ItemCatalog catalog, int capacity, boolean create, Consumer<AdmissionLedger.Cut> probe,
+                   int schema, Consumer<LootStore.Cut> moves) throws SQLException, IOException {
         var backlog = new ArrayBlockingQueue<Runnable>(capacity);
-        sql = new AdmissionSql(file, create, withFields);
+        sql = new AdmissionSql(file, create, schema);
         try {
             ledger = new AdmissionLedger(sql, Objects.requireNonNull(catalog), Objects.requireNonNull(probe));
-            fields = withFields ? new FieldStore(this, sql, ledger) : null;
+            fields = schema >= 2 ? new FieldStore(this, sql, ledger) : null;
+            loot = sql.sharedLoot() ? new LootStore(this, sql, ledger, Objects.requireNonNull(moves)) : null;
+            results = sql.settles() ? new SettlementStore(this, sql, ledger) : null;
+            scavs = sql.scav() ? new ScavStore(this, sql, ledger) : null;
+            insurance = sql.insured() ? new InsuranceStore(this, sql, ledger) : null;
+            maintenance = sql.scheduled() ? new MaintenanceStore(this, sql, ledger) : null;
             writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, backlog,
                     Thread.ofPlatform().name("mceft-admission").factory());
         } catch (SQLException | RuntimeException failure) {
@@ -115,6 +195,9 @@ public final class AdmissionStore implements AutoCloseable {
 
     private void withdraw(UUID player) throws SQLException {
         if (fields != null) fields.unsubscribe(player);
+        if (loot != null) loot.disconnect(player);
+        if (scavs != null) scavs.disconnect(player);
+        if (maintenance != null) maintenance.disconnect(player);
         var pending = confirmed.values().stream().filter(p -> p.includes(player)).findFirst();
         if (pending.isPresent() && fields != null) {
             var reservation = fields.pending(pending.get());
@@ -136,6 +219,15 @@ public final class AdmissionStore implements AutoCloseable {
     public CompletionStage<View> view(Session session) {
         return submit(() -> ledger.view(player(session)));
     }
+
+    Set<Plan> pendingTeams() { return new LinkedHashSet<>(confirmed.values()); }
+
+    void clearTeams() {
+        confirmed.values().forEach(fields::dequeue);
+        confirmed.clear();
+    }
+
+    boolean queued(UUID player) { return confirmed.values().stream().anyMatch(p -> p.includes(player)); }
 
     private void checkRequest(Plan plan) {
         for (Plan pending : confirmed.values()) {

@@ -38,6 +38,7 @@ final class FieldLedger {
             latest.put(site, run);
             // Validate the roster against both durable receipts, including retired batches.
             if (run.scene() != null) {
+                if (!sql.scav() && run.scene().bodies().size() != 2) throw new SQLException("Unexpected third actor");
                 for (int i = 0; i < 2; i++) {
                     var member = run.plan().members().get(i);
                     var receipt = admissions.result(member.player(), run.plan()).orElseThrow();
@@ -72,7 +73,7 @@ final class FieldLedger {
         }
     }
 
-    private static FieldRun read(ResultSet rs) throws SQLException {
+    static FieldRun read(ResultSet rs) throws SQLException {
         FieldRun run = JSON.fromJson(rs.getString("snapshot"), FieldRun.class);
         if (!run.key().dimension().equals(rs.getString("site")) || run.key().batch() != rs.getLong("batch")
                 || !run.key().raid().toString().equals(rs.getString("raid"))

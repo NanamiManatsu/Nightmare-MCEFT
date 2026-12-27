@@ -27,9 +27,11 @@ CREATE TABLE admissions (
 CREATE TABLE participants (
     id TEXT PRIMARY KEY,
     raid TEXT NOT NULL REFERENCES admissions(raid),
-    player TEXT NOT NULL UNIQUE REFERENCES profiles,
+    player TEXT NOT NULL REFERENCES profiles,
     carried TEXT NOT NULL UNIQUE REFERENCES roots
 ) STRICT;
+
+CREATE UNIQUE INDEX one_participation ON participants(player);
 
 CREATE TABLE templates (
     name TEXT NOT NULL,

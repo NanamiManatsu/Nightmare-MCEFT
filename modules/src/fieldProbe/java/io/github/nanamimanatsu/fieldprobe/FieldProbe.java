@@ -22,18 +22,30 @@ import java.util.concurrent.TimeUnit;
 import static io.github.nanamimanatsu.mceft.storage.FieldTemplate.*;
 
 /** Dedicated development service. A single successful run is one stage, never an implicit reset. */
-@Mod("mceft_fields")
+@Mod(value = "mceft_fields", dist = net.neoforged.api.distmarker.Dist.DEDICATED_SERVER)
 public final class FieldProbe {
     private final FieldTickets tickets = new FieldTickets();
     private final Path dir = Path.of(System.getProperty("mceft.field.server"));
     private final String step = System.getProperty("mceft.field.step");
     private AdmissionStore store;
-    private FieldScenario trial;
+    private interface Stage { boolean test(String name) throws Exception; }
+    private Stage trial;
+    private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
+            "overlap", "returnTrip", "finalStock").contains(step);
+    private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
+    private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
+    private final boolean motion = network || "motion".equals(step);
+    private PeerHost peers;
     private boolean passed;
     private int ticks;
 
     public FieldProbe(IEventBus bus) {
         bus.addListener(tickets::register);
+        if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+                PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
+                        ignored -> {}, ignored -> {}, ignored -> {}));
+        if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
+        if (motion) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
         NeoForge.EVENT_BUS.addListener(this::open);
         NeoForge.EVENT_BUS.addListener(this::start);
@@ -42,7 +54,7 @@ public final class FieldProbe {
     }
 
     static void check(boolean ok, String what) {
-        if (!ok) throw new IllegalStateException("A2 " + what);
+        if (!ok) throw new IllegalStateException("M3 " + what);
     }
 
     // The deterministic test harness synchronizes small probes. Not a production server tick adapter.
@@ -57,34 +69,63 @@ public final class FieldProbe {
         try {
             var file = dir.resolve("fields.sqlite");
             var catalog = ItemCatalog.load(dir.resolve("templates"));
-            store = step.equals("prepare") ? AdmissionStore.createFields(file, catalog, 32)
-                    : AdmissionStore.openFields(file, catalog, 32);
+            if (network) {
+                boolean again = step.equals("second");
+                store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
+                if (!again) PeerHost.accounts(store, step).seed(dir, catalog, step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS);
+            } else if (motion) {
+                store = AdmissionStore.createScheduled(file, catalog, 32);
+                new CampaignTeams(store).seed(dir, catalog);
+            } else if (boundary) {
+                store = step.equals("isolate") ? AdmissionStore.createScheduled(file, catalog, 32)
+                        : AdmissionStore.openScheduled(file, catalog, 32);
+                if (step.equals("isolate")) new CampaignTeams(store).seed(dir, catalog, 20);
+            } else if (campaign) {
+                store = step.equals("exchange") ? AdmissionStore.createScheduled(file, catalog, 32)
+                        : AdmissionStore.openScheduled(file, catalog, 32);
+                if (step.equals("exchange")) new CampaignTeams(store).seed(dir, catalog);
+            } else {
+                store = step.equals("prepare") ? AdmissionStore.createFields(file, catalog, 32)
+                        : AdmissionStore.openFields(file, catalog, 32);
+            }
             tickets.bind(store.fields());
             if (step.equals("prepare")) new TrialTeams(store).seed(dir);
         } catch (Exception ex) {
-            throw new IllegalStateException("A2 startup failed", ex);
+            throw new IllegalStateException("M3 startup failed", ex);
         }
     }
 
     private TrialGround ground(MinecraftServer server, String site) {
         var key = server.levelKeys().stream().filter(k -> k.location().toString().equals(site)).findFirst().orElseThrow();
-        return new TrialGround(server.getLevel(key), store.fields(), tickets);
+        return new TrialGround(server.getLevel(key), store.fields(), tickets, motion);
     }
 
     private void start(ServerStartedEvent event) {
         var server = event.getServer();
         WaitingArea.build(server.overworld());
-        trial = new FieldScenario(server, store, tickets, ground(server, WEST), ground(server, EAST));
+        var west = ground(server, WEST);
+        var east = ground(server, EAST);
+        if (network) {
+            peers = PeerHost.start(server, dir, step, store, west, east);
+            trial = peers::test;
+            return;
+        }
+        trial = motion ? new MotionScenario(server, store, west, east)::test
+                : boundary ? new BoundaryScenario(server, store, west, east)::test
+                : campaign ? new CampaignScenario(store, west, east)::test
+                : new FieldScenario(server, store, tickets, west, east)::test;
     }
 
     private void tick(ServerTickEvent.Post event) {
         if (trial == null) return;
         try {
-            check(++ticks < 600, "trial timed out");
+            if (network && ticks % 20 == 0 && Files.exists(dir.resolveSibling("stop")))
+                throw new IllegalStateException("Trial cancelled");
+            check(++ticks < (network ? 5200 : 600), "trial timed out");
             if (!trial.test(step)) return;
             passed = true;
         } catch (Exception | AssertionError failure) {
-            LogUtils.getLogger().error("A2 stage failed: " + step, failure);
+            LogUtils.getLogger().error("M3 stage failed " + step, failure);
         }
         trial = null;
         event.getServer().halt(false);
@@ -94,11 +135,14 @@ public final class FieldProbe {
         try {
             if (store != null) store.close();
             if (passed) {
+                if (step.equals("reconcile") || step.equals("finalStock")) {
+                    CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
+                }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("A2 {} PASS after {} server ticks", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "controls".equals(step) ? "C15" : "rejoin".equals(step) ? "C10" : network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
-            throw new IllegalStateException("A2 close failed", ex);
+            throw new IllegalStateException("M3 close failed", ex);
         }
     }
 }

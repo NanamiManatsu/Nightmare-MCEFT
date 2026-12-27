@@ -68,7 +68,10 @@ runs {
     server { arguments.add('--nogui') }
 }
 
+apply from: 'motion-trial.gradle'
 apply from: 'field-probe.gradle'
+apply from: 'peer-trial.gradle'
+apply from: 'pack-trial.gradle'
 
 // Keep the development server local without replacing an existing configuration.
 tasks.matching { it.name == 'runServer' }.configureEach {
@@ -111,9 +114,14 @@ def verifyModJar = tasks.register('verifyModJar') {
             }
             if (zip.entries().any { entry ->
                 entry.name.startsWith('org/sqlite/') || entry.name.contains('mceft_fields') ||
+                        entry.name.contains('/nanamimanatsu/packprobe/') || entry.name.contains('/nanamimanatsu/packfixture/') ||
+                        entry.name == 'packcheck.mixins.json' || entry.name.contains('mceft_depot') || entry.name.contains('/nanamimanatsu/depot/') ||
+                        entry.name.contains('/mceft/motion/') || entry.name.contains('/mceft/DepotBridge') ||
+                        entry.name.contains('/mceft/MotionGround') ||
                         entry.name.contains('/fieldprobe/') || entry.name.contains('/mceft/FieldWire') ||
-                        entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Field(Run|Template|Store|Ledger)).*\.class/ ||
-                        entry.name ==~ /mceft\/(admission|field)-v[0-9]+\.sql/
+                        entry.name.contains('/mceft/FieldFootsteps') ||
+                        entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Loot|Settlement|Scav|Handoff|Insurance|Maintenance|CampaignClock|TrialAccounts|Field(Run|Template|Store|Ledger)).*\.class/ ||
+                        entry.name ==~ /mceft\/(admission|field|loot|pmc|scav|handoff(-log)?|insurance|maintenance)-v[0-9]+\.sql/
             }) throw new GradleException('Development trial data must not be packaged in the mod')
             def metadata = zip.getEntry('META-INF/neoforge.mods.toml')
             if (!zip.getEntry('mceft/items.json')) {

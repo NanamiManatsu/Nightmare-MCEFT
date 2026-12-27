@@ -51,7 +51,7 @@ public final class FieldWire {
                 portals.openness().get("front"), portals.openness().get("glass"), step.raid());
     }
 
-    private static <T> T copy(StreamCodec<FriendlyByteBuf, T> codec, T original) {
+    static <T> T copy(StreamCodec<FriendlyByteBuf, T> codec, T original) {
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             codec.encode(buffer, original);

@@ -3,6 +3,9 @@ package io.github.nanamimanatsu.fieldprobe;
 import io.github.nanamimanatsu.mceft.storage.FieldTemplate;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
@@ -25,7 +28,26 @@ public final class FieldRoster {
         return a.equals(b) || !field(a) && !field(b);
     }
 
+    // A stationary viewer may already have the destination chunk. Tracking then sends a spawn
+    // bundle before the dimension-change callback. Vanilla discards that spawn without a profile.
+    private boolean prepareSpawn(ServerPlayer viewer, Packet<?> packet) {
+        if (packet instanceof ClientboundBundlePacket bundle) {
+            for (var child : bundle.subPackets()) if (!prepareSpawn(viewer, child)) return false;
+        }
+        if (packet instanceof ClientboundAddEntityPacket add && add.getType() == EntityType.PLAYER) {
+            var peer = viewer.server.getPlayerList().getPlayer(add.getUUID());
+            if (peer == null || peer.getId() != add.getId()
+                    || !together(viewer.level().dimension(), peer.level().dimension())) return false;
+            if (!shown.contains(peer.getUUID())) {
+                viewer.connection.send(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(peer)));
+                return shown.contains(peer.getUUID());
+            }
+        }
+        return true;
+    }
+
     public Packet<?> visible(ServerPlayer viewer, Packet<?> packet) {
+        if (!prepareSpawn(viewer, packet)) return null;
         var site = viewer.level().dimension();
         if (packet instanceof ClientboundPlayerInfoUpdatePacket info) {
             var allowed = new ArrayList<ServerPlayer>();

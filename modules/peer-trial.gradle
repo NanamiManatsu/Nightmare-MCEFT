@@ -1,0 +1,197 @@
+// Codecs are exercised without starting a game. Keep Netty and the game classes out of admissionTest.
+sourceSets {
+    peerTest {
+        compileClasspath += sourceSets.fieldProbe.output + sourceSets.fieldProbe.compileClasspath +
+                sourceSets.test.compileClasspath
+        runtimeClasspath += output + compileClasspath + sourceSets.test.runtimeClasspath
+    }
+}
+
+def wireTests = tasks.register('peerTest', Test) {
+    group = 'verification'
+    description = 'Checks opt-in peer protocol framing, rejected inputs and recipient-only contacts.'
+    testClassesDirs = sourceSets.peerTest.output.classesDirs
+    classpath = sourceSets.peerTest.runtimeClasspath
+    useJUnitPlatform()
+}
+check.dependsOn wireTests
+
+
+// Local opt-in client only. Keep classes in their owning packages, outside the normal distribution.
+def fieldClientParts = [mceft: [sourceSets.main, sourceSets.motion, sourceSets.admission, sourceSets.fieldWire],
+                        mceft_fields: [sourceSets.fieldProbe]]
+def fieldClientJars = fieldClientParts.collect { id, parts ->
+    tasks.register('localField_' + id, Jar) {
+        archiveFileName = id + '-local-check.jar'
+        destinationDirectory = layout.buildDirectory.dir('field-check')
+        parts.each { part -> from part.output }
+        duplicatesStrategy = DuplicatesStrategy.FAIL
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+}
+tasks.register('fieldCheckJars') {
+    description = 'Build non-publishable jars for the isolated field trial on a distribution client'
+    group = 'verification'
+    dependsOn fieldClientJars
+}
+
+// A development loopback exercise. Never point a local testing identity at an existing world.
+def phase = providers.gradleProperty('peerPhase').getOrElse('first')
+def pack = phase == 'controls' || providers.gradleProperty('peerPack').orNull == 'true'
+def label = providers.gradleProperty('peerCase').getOrElse('unset')
+def seat = providers.gradleProperty('peerSeat').getOrElse('1')
+if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/) || !(phase in ['first','second','apart','rejoin','controls']) || !(seat in ['1','2']))
+    throw new GradleException('Invalid peer parameters')
+def base = pack ? "pack-trials" : "peer-trials"
+def root = layout.buildDirectory.dir("${base}/case-${label}").get().asFile
+def server = new File(root, 'server')
+def client = new File(root, "${phase}-client-${seat}")
+def endpoint = new File(root, "${phase}.port")
+def users = ['One', 'Two'].collect { 'M3' + it + UUID.nameUUIDFromBytes(label.bytes).toString().take(8) }
+if (pack) {
+    if (label == 'unset' || seat != '1' || root.canonicalFile != root.absoluteFile || !new File(root,'field').isFile())
+        throw new GradleException('Expected a fresh check_field_pack.py case')
+    def guests = phase == 'controls' ? ['prepared'] : ['prepared', 'partner']
+    users = guests.collect { new File(root, it).text.trim() }
+    if (users.toSet().size() != guests.size() || !users.every { it ==~ /Pack[0-9a-f]{10}/ })
+        throw new GradleException('Unexpected pack guest')
+}
+def guard = { File work ->
+    if (label == 'unset' || work.canonicalFile != work.absoluteFile || root.canonicalFile != root.absoluteFile
+            || new File(work, 'trial').canonicalFile != new File(work, 'trial').absoluteFile)
+        throw new GradleException('Select a new peerCase for this loopback trial')
+}
+
+runs {
+    peerServer {
+        runType 'server'
+        workingDirectory server
+        arguments.add('--nogui')
+        modSources.add('mceft', sourceSets.main)
+        modSources.add('mceft', sourceSets.admission)
+        modSources.add('mceft', sourceSets.motion)
+        modSources.add('mceft', sourceSets.fieldWire)
+        modSources.add('mceft_fields', sourceSets.fieldProbe)
+        dependencies { runtime 'org.xerial:sqlite-jdbc:3.55.0.0' }
+    }
+    peerClient {
+        runType 'client'
+        workingDirectory client
+        modSources.add('mceft', sourceSets.main)
+        modSources.add('mceft', sourceSets.admission)
+        modSources.add('mceft', sourceSets.motion)
+        modSources.add('mceft', sourceSets.fieldWire)
+        modSources.add('mceft_fields', sourceSets.fieldProbe)
+        arguments.addAll('--username', users[Integer.parseInt(seat) - 1])
+    }
+}
+
+tasks.matching { it.name == 'runPeerServer' }.configureEach {
+    standardInput = System.in
+    systemProperty 'mceft.field.server', server.absolutePath
+    systemProperty 'mceft.field.step', phase
+    systemProperty 'mceft.peers', users.join(',')
+    jvmArgs '-XX:ActiveProcessorCount=4', '-Xmx2G'
+    def done = new File(server, phase + '.ok')
+    doFirst {
+        guard(server)
+        if (workingDir.canonicalFile != server || endpoint.exists() || done.exists())
+            throw new GradleException('Wrong server or used phase')
+        def config = new File(server, 'server.properties')
+        def list = new File(server, 'whitelist.json')
+        def marker = new File(root, 'pair')
+        def identity = users.join(',')
+        def expected = users.collect { n -> [name: n, uuid: UUID.nameUUIDFromBytes(("OfflinePlayer:" + n).bytes).toString()] }
+        server.mkdirs()
+        if (phase != 'second') {
+            if (config.exists() || list.exists() || marker.exists() || new File(server, 'trial').exists()
+                    || new File(server, 'fields.sqlite').exists() || !marker.createNewFile())
+                throw new GradleException('First round requires a fresh generated directory')
+            marker.text = identity
+            list.text = groovy.json.JsonOutput.toJson(expected)
+            def neo = new File(server, 'config/neoforge-server.toml')
+            if (neo.exists()) throw new GradleException('Not a fresh configuration')
+            neo.parentFile.mkdirs()
+            neo.text = 'advertiseDedicatedServerToLan = false\n'
+            // No access to external servers or launcher profiles. Only these two generated names on IPv4 loopback.
+            config.text = "max-players=${users.size()}\n" + '''server-ip=127.0.0.1
+level-name=trial
+level-type=minecraft:flat
+generator-settings={"layers":[{"block":"minecraft:bedrock","height":1}],"biome":"minecraft:the_void","structures":{}}
+online-mode=false
+white-list=true
+enforce-whitelist=true
+spawn-protection=0
+simulation-distance=3
+view-distance=3
+enable-rcon=false
+enable-query=false
+generate-structures=false
+'''
+        } else if (!new File(server, 'first.ok').isFile() || !new File(server, 'trial').isDirectory()
+                || !new File(server,'fields.sqlite').isFile() || marker.text != identity) {
+            throw new GradleException('Restart the same generated first round')
+        }
+        def props = new Properties()
+        config.withInputStream { props.load(it) }
+        def actual = new groovy.json.JsonSlurper().parse(list)
+        if (props['server-ip'] != '127.0.0.1' || props['level-name'] != 'trial' || props['max-players'] != users.size().toString() ||
+                props['white-list'] != 'true' || props['enforce-whitelist'] != 'true' || props['online-mode'] != 'false' ||
+                props['enable-query'] != 'false' || props['enable-rcon'] != 'false' || actual.size() != users.size() ||
+                !actual.containsAll(expected) || !new File(server, phase + '.started').createNewFile())
+            throw new GradleException('Refusing non-isolated or incomplete peer trial')
+        int port = new ServerSocket(0, 1, InetAddress.getByName('127.0.0.1')).withCloseable { it.localPort }
+        props['server-port'] = port.toString()
+        config.withOutputStream { props.store(it, null) }
+    }
+    doLast {
+        if (!done.isFile() || done.text.trim() != phase) throw new GradleException('Server trial failed ' + phase)
+    }
+}
+
+tasks.matching { it.name == 'runPeerClient' }.configureEach {
+    systemProperty 'mceft.peer.client', client.absolutePath
+    systemProperty 'mceft.peer.seat', seat
+    systemProperty 'mceft.field.step', phase
+    systemProperty 'mceft.motion.controls', file('../private/controls').absolutePath
+    systemProperty 'mceft.devAudio', file('../dev-assets/audio/active').absolutePath
+    jvmArgs '-XX:ActiveProcessorCount=4', '-Xmx2G'
+    doFirst {
+        guard(client)
+        if (workingDir.canonicalFile != client || !endpoint.isFile() || !(endpoint.text.trim() ==~ /[0-9]{4,5}/)
+                || new File(server, phase + '.ok').exists() || new File(client,'saves').exists()
+                || new File(client,'options.txt').exists() || new File(client,'peer.ok').exists())
+            throw new GradleException('Use a fresh peer seat after the loopback server announces its port')
+        def port = Integer.parseInt(endpoint.text.trim())
+        if (port < 1024 || port > 65535) throw new GradleException('Invalid local port')
+        if (pack) throw new GradleException('Use check_field_pack.py for a release client')
+        systemProperty 'mceft.peer.port', port.toString()
+        args '--quickPlayMultiplayer', "127.0.0.1:${port}"
+        client.mkdirs()
+        def fml = new File(client, 'config/fml.toml')
+        fml.parentFile.mkdirs()
+        if (!fml.createNewFile()) throw new GradleException('Not a fresh client configuration')
+        fml.text = 'earlyWindowControl = false\n'
+        new File(client, 'options.txt').text = '''version:3955
+onboardAccessibility:false
+skipMultiplayerWarning:true
+tutorialStep:none
+pauseOnLostFocus:false
+autoJump:false
+soundCategory_master:0.0
+soundCategory_music:0.0
+lang:zh_cn
+renderDistance:4
+simulationDistance:5
+guiScale:2
+maxFps:35
+enableVsync:false
+overrideWidth:960
+overrideHeight:540
+'''
+    }
+    doLast {
+        if (new File(client,'peer.ok').text.trim() != phase) throw new GradleException('Peer trial failed')
+    }
+}

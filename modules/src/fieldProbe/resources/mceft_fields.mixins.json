@@ -3,6 +3,7 @@
   "minVersion": "0.8",
   "package": "io.github.nanamimanatsu.fieldprobe.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["FieldPlayerDataMixin", "FieldRosterMixin"],
+  "mixins": ["FieldPlayerDataMixin", "FieldRosterMixin", "FieldPlayerMixin", "FieldInventoryMixin", "FieldLogoutMixin", "FieldTravelMixin", "PeerMovementMixin"],
+  "client": ["RecoveryKeyboardMixin", "FieldMouseMixin", "FieldFocusMixin", "FieldMappingMixin", "FieldKeyRead", "FieldMouseFeed", "FieldNameRead"],
   "injectors": { "defaultRequire": 1 }
 }

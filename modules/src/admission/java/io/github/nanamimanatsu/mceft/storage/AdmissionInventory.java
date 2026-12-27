@@ -29,6 +29,12 @@ final class AdmissionInventory {
         this.catalog = catalog;
     }
 
+    void register(String key, int revision) throws SQLException {
+        var template = catalog.find(key, revision).orElseThrow();
+        sql.update("INSERT INTO templates VALUES (?,?,?) ON CONFLICT(name, revision) DO NOTHING",
+                key, revision, JSON.toJson(template));
+    }
+
     Profile profile(UUID player) throws SQLException {
         return sql.find("SELECT * FROM profiles WHERE player=?", rs -> new Profile(
                 new PlayerProfile(uuid(rs, "profile"), player, root(rs, "stash")),
@@ -174,7 +180,10 @@ final class AdmissionInventory {
         var branches = new ArrayList<>(List.of(stash, gear));
         if (receipt.isPresent()) {
             var active = receipt.get();
-            if (!gear.entries().isEmpty()) throw new SQLException("Active PMC still has lobby equipment");
+            if (!gear.entries().isEmpty() && (!sql.scav() ||
+                    sql.integer("SELECT scav FROM participants WHERE id=?", active.participation()) == 0)) {
+                throw new SQLException("Active PMC still has lobby equipment");
+            }
             var carried = stock(active.carried(), profile.slots());
             participants.add(new Participation(active.participation(), active.raid(), pid, Participation.State.ACTIVE));
             roots.add(new InventoryRoot(carried.id(), new InventoryRoot.Carried(active.participation()),
@@ -184,7 +193,9 @@ final class AdmissionInventory {
         for (var branch : branches) {
             if (!used.add(branch.id())) throw new SQLException("Shared private root");
             for (var entry : branch.entries()) {
-                if (branch != stash && branch != gear && entry.foundInRaid()) {
+                if (branch != stash && branch != gear && entry.foundInRaid()
+                        && (!sql.settles() || sql.integer("SELECT count(*) FROM field_pickups WHERE item=? AND actor=?",
+                        entry.item().id().value(), receipt.orElseThrow().participation()) != 1)) {
                     throw new SQLException("Imported PMC item still marked after admission");
                 }
                 var p = entry.placement();

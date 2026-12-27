@@ -8,7 +8,6 @@ import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
 import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.CompletionStage;
-import java.util.function.UnaryOperator;
 
 import static io.github.nanamimanatsu.mceft.storage.Admission.Reason.*;
 import static io.github.nanamimanatsu.mceft.storage.Admission.reject;
@@ -22,7 +21,7 @@ public final class FieldStore {
         public boolean controls() { return live.isPresent(); }
     }
 
-    public record Listener(UUID connection, UUID subscription, Key key) {}
+    public record Listener(UUID connection, UUID subscription, Key key, UUID actor) {}
 
     private final Map<UUID, Listener> subscriptions = new HashMap<>();
     private final AdmissionStore store;
@@ -52,15 +51,33 @@ public final class FieldStore {
             if (matches && run.phase() != ISOLATED && run.phase() != CLEANING) verified.put(site, run.key());
             else {
                 verified.remove(site);
+                if (sql.sharedLoot()) store.loot().invalidate(run.key());
                 subscriptions.values().removeIf(l -> l.key().dimension().equals(site));
             }
             return null;
         });
     }
 
+    Optional<FieldRun> matchScav(Scav.Window window) throws SQLException {
+        for (String site : SITES) {
+            var run = ledger.latest(site);
+            if (run.phase() == RUNNING && verified(run.key()) && run.scene().bodies().size() == 2
+                    && window.allows(run.scene().elapsedMs(), run.deadlineMs())) return Optional.of(run);
+        }
+        return Optional.empty();
+    }
+
     private boolean verified(Key key) { return key.equals(verified.get(key.dimension())); }
 
-    private FieldRun checked(Stamp stamp) throws SQLException {
+    FieldRun live(Key key) throws SQLException {
+        var run = ledger.latest(key.dimension());
+        if (!run.key().equals(key)) throw reject(STALE_FIELD);
+        if (!verified(key)) throw reject(FIELD_UNVERIFIED);
+        run.require(RUNNING);
+        return run;
+    }
+
+    FieldRun checked(Stamp stamp) throws SQLException {
         var run = ledger.current(stamp);
         if (!verified(run.key())) throw reject(FIELD_UNVERIFIED);
         return run;
@@ -69,6 +86,7 @@ public final class FieldStore {
     /** FIFO, polled by the host. Waiting neither spends equipment nor evicts an offline team. */
     public CompletionStage<Optional<FieldRun>> reserve(Session leader, Plan plan) {
         return store.submit(() -> {
+            if (sql.scheduled()) MaintenanceStore.requireOpen(sql);
             if (!DEPOT.map().equals(plan.map())) throw reject(WRONG_TEMPLATE);
             store.requireTeam(leader, plan);
             var prior = ledger.assignment(plan);
@@ -136,10 +154,9 @@ public final class FieldStore {
             if (!run.key().equals(source)) throw reject(STALE_FIELD);
             if (!verified(source)) throw reject(FIELD_UNVERIFIED);
             run.require(RUNNING);
-            run.plan().requireMember(player);
-            int index = run.plan().leader().player().equals(player) ? 0 : 1;
-            if (run.scene().bodies().get(index).outcome() != Outcome.ALIVE) throw reject(FORBIDDEN);
-            var listener = new Listener(session.id, UUID.randomUUID(), source);
+            var receipt = admissions.current(player).orElseThrow(() -> reject(FORBIDDEN));
+            if (run.scene().body(receipt.participation()).outcome() != Outcome.ALIVE) throw reject(FORBIDDEN);
+            var listener = new Listener(session.id, UUID.randomUUID(), source, receipt.participation());
             subscriptions.put(player, listener);
             return listener;
         });
@@ -148,13 +165,13 @@ public final class FieldStore {
     private List<Listener> recipients(FieldRun run) {
         if (run.phase() != RUNNING || !verified(run.key())) return List.of();
         var recipients = new ArrayList<Listener>();
-        for (int i = 0; i < 2; i++) {
-            var player = run.plan().members().get(i).player();
-            var session = store.connection(player);
-            var listener = subscriptions.get(player);
-            if (session != null && listener != null && session.id.equals(listener.connection())
-                    && listener.key().equals(run.key()) && run.scene().bodies().get(i).outcome() == Outcome.ALIVE) {
-                recipients.add(listener);
+        for (var body : run.scene().bodies()) {
+            if (body.outcome() != Outcome.ALIVE) continue;
+            for (var entry : subscriptions.entrySet()) {
+                var listener = entry.getValue();
+                var session = store.connection(entry.getKey());
+                if (session != null && session.id.equals(listener.connection()) && listener.key().equals(run.key())
+                        && body.participation().equals(listener.actor())) recipients.add(listener);
             }
         }
         return List.copyOf(recipients);
@@ -175,29 +192,53 @@ public final class FieldStore {
         });
     }
 
-    private CompletionStage<FieldRun> change(Stamp stamp, UnaryOperator<FieldRun> operation) {
+    interface Transition { FieldRun apply(FieldRun before) throws SQLException; }
+
+    CompletionStage<FieldRun> change(Stamp stamp, Transition operation) {
         return store.submit(() -> {
-            var next = sql.transaction(() -> {
+            record Update(FieldRun run, Runnable committed, boolean settled) {}
+            var update = sql.transaction(() -> {
                 var run = checked(stamp);
-                return FieldLedger.save(sql, run, operation.apply(run));
+                var proposed = operation.apply(run);
+                var next = FieldLedger.save(sql, run, sql.settles() ? proposed.recordTerminals() : proposed);
+                boolean settled = sql.settles() && store.results().finish(run, next);
+                // Expose partial timers only after the durable discoveries and clock have committed together.
+                Runnable after = sql.sharedLoot() ? store.loot().simulate(next) : () -> {};
+                if (settled) store.results().probe(SettlementStore.Cut.BEFORE_COMMIT);
+                return new Update(next, after, settled);
             });
-            for (int i = 0; i < 2; i++) {
-                if (next.scene().bodies().get(i).outcome() != Outcome.ALIVE) {
-                    unsubscribe(next.plan().members().get(i).player());
-                }
-            }
+            update.committed().run();
+            var next = update.run();
+            // Only remove the ended actor's listener. A different actor may be active in the same raid.
+            subscriptions.values().removeIf(l -> l.key().equals(next.key())
+                    && next.scene().body(l.actor()).outcome() != Outcome.ALIVE);
+            if (update.settled()) store.results().probe(SettlementStore.Cut.AFTER_COMMIT);
             return next;
         });
     }
 
     /** Already collision-checked host input for this connection. The caller never chooses the body. */
+    /** One server physics tick. Only the trusted world adapter supplies positions. */
+    public CompletionStage<FieldRun> drive(Stamp stamp, Map<Session, Point> measured) {
+        var samples = Map.copyOf(measured);
+        return change(stamp, run -> {
+            var positions = new HashMap<UUID, Point>();
+            for (var sample : samples.entrySet()) {
+                var player = store.player(sample.getKey());
+                var actor = admissions.current(player).orElseThrow(() -> reject(FORBIDDEN));
+                if (!actor.raid().equals(run.key().raid()) || positions.put(actor.participation(), sample.getValue()) != null)
+                    throw reject(FORBIDDEN);
+            }
+            return run.drive(positions);
+        });
+    }
+
     public CompletionStage<FieldRun> move(Session session, Stamp stamp, Point point) {
         return change(stamp, run -> {
             run.require(RUNNING);
             var player = store.player(session);
-            run.plan().requireMember(player);
-            int index = run.plan().leader().player().equals(player) ? 0 : 1;
-            return run.sample(run.scene().bodies().get(index).participation(), point, 0);
+            var receipt = admissions.current(player).orElseThrow(() -> reject(FORBIDDEN));
+            return run.sample(receipt.participation(), point, 0);
         });
     }
 
@@ -211,7 +252,10 @@ public final class FieldStore {
     }
 
     public CompletionStage<FieldRun> environment(Stamp stamp, Weather weather, boolean open, boolean broken, boolean take) {
-        return change(stamp, run -> run.change(weather, open, broken, take));
+        return change(stamp, run -> {
+            if (sql.settles() && take) throw reject(FORBIDDEN);
+            return run.change(weather, open, broken, take);
+        });
     }
 
     /** Acknowledge only this trial's terminal body summary. A1 inventory is still held for a later settlement. */

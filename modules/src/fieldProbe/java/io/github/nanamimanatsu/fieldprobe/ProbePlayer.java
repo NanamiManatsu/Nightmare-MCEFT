@@ -19,7 +19,8 @@ import java.util.List;
 
 /** Runs the server's real placement and removal paths. Outbound packets stop before network serialization. */
 final class ProbePlayer extends Connection implements AutoCloseable {
-    private final EmbeddedChannel transport = new EmbeddedChannel();
+    // Register the listener so vanilla tick flushing and disconnect also use this channel.
+    private final EmbeddedChannel transport = new EmbeddedChannel(this);
     private final List<Packet<?>> sent = new ArrayList<>();
     private PacketListener listener;
     final ServerPlayer player;

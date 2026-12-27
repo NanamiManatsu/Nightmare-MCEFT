@@ -22,7 +22,43 @@ Set-Location modules
 
 ## M3 A2 同图双场地
 
-在 [A2 验收记录](../tests/raid-fields.md)查看复跑命令和实测边界。单台本机专用服依次执行 `prepare`、`recover`、`audit`，每阶段自动停服。独立目录为 `build/field-trials/case-<编号>/`。仅 [runFieldServer](field-probe.gradle) 加载两个维度、[服务器夹具](src/fieldProbe/)、[消息编解码检查](src/fieldWire/)和 SQLite 驱动。普通 `runServer`、客户端及发布 JAR 保留原入口和存档。
+在 [A2 验收记录](../tests/raid-fields.md)查看复跑命令和实测边界。单台本机专用服依次执行 `prepare`、`recover`、`audit`，每阶段自动停服。独立目录为 `build/field-trials/case-<编号>/`。[runFieldServer](field-probe.gradle) 和 [联机试验](peer-trial.gradle) 按各自入口加载两个维度、[服务器夹具](src/fieldProbe/)、[消息编解码检查](src/fieldWire/)和 SQLite 驱动。普通 `runServer`、客户端及发布 JAR 保留原入口和存档。
+
+## M3 C1 同局搜包
+
+[同局搜包和争用](../tests/raid-loot.md)沿用 `admissionTest`，在单独的 v3 库核对两份整备档的个人发现、共享物品和重启恢复。无需启动客户端。
+
+## M3 C2 个人结算
+
+在独立 v4 库复跑[满仓撤离与连续两局](../tests/raid-campaign.md)，覆盖 PMC 结果、跨场持有、重连和故障恢复。由场地采样自动结算。
+
+## M3 C3 玩家 SCAV
+
+[原局搜包和撤离移交](../tests/raid-scav.md)在 v5 试验库核对同账号第二身份、装备归属、移交和强制整理。
+
+## M3 C4 回保和领取
+
+[关局回保和任务埋藏](../tests/raid-insurance.md)使用独立 v6 库验证逐件投保、实际去向、到期和临时仓恢复。
+
+## M3 C5 计划维护
+
+[维护通知和幸存结算](../tests/raid-maintenance.md)在 v7 库分开验证计划维护、普通到期、主动放弃与意外中断。
+
+[双场地连续两局](../tests/raid-depot-campaign.md)通过同一个 `runFieldServer` 入口分别复跑两次原包换手和死亡后 SCAV 捡回。按路线使用新目录，两个分支不能混跑。
+
+[主项目人物隔离](../tests/raid-player-boundary.md)使用独立的 `isolate`、`swapRoles`、`home` 三阶段，通过服务器原版存盘和 MCEFT 试验账本分别验证交接。
+
+[双人动作与交接](../tests/raid-field-motion.md)用独立的 `motion` 阶段复跑同场动作、碰撞、搜索、听者隔离和实际撤离计时。
+
+[双客户端联机](../tests/raid-field-peers.md)使用 `runPeerServer` 与两个独立的 `runPeerClient`，验证同一只背包连续两局的归属和异场可见性。用 [rejoin](../tests/raid-field-rejoin.md) 复测实际断线、离线撤离和主项目按键。只检查报文时执行 `peerTest`。
+
+[整合包试验](../tests/pack-check.md)用独立观察工具对比发行客户端和本机开发专服，按文档从仓库根目录调用。`packProbe` 与 `packFixture` 均不进入普通 JAR。另见[满仓和装备位拖出](../tests/pack-equipment.md)。[单人场地副本](../tests/pack-field-controls.md)仅用本地临时 JAR 复测个人按键和退出。
+
+## M3 B 单人动作路线
+
+在 `modules/` 下执行 `.\gradlew.bat motionTest --rerun` 只跑规则测试。执行 `.\gradlew.bat runMotionClient` 进入单人路线，加 `-PmotionCheck=true` 使用[本机个人方案](../tests/motion-input.md)自动跑十二轮，含[中键观察和卧姿通道](../tests/look-prone.md)、[越障路线](../tests/traversal.md)与[侧向和滑步](../tests/lateral.md)。每次只开一个客户端，使用新的开发世界。详见[按键、回放与结果](../tests/solo-movement.md)。
+
+[人物规则](src/motion/)、[试验场](src/depot/)与[测试](src/motionTest/)由[独立任务](motion-trial.gradle)管理。正常客户端、服务端和两个 JAR 都不加载试验场，无须更新玩家文件。
 
 ## 复跑库存样例
 
