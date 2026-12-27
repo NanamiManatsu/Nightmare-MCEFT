@@ -30,6 +30,11 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
+    def host = providers.gradleProperty('fieldHost').orElse('false').get()
+    if (!(host in ['true', 'false']) || (host == 'true' &&
+            !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut']))) {
+        throw new GradleException('Invalid host trial step')
+    }
     if (step == 'depart') {
         def order = providers.gradleProperty('fieldOrder').orElse('first').get()
         if (!(order in ['first', 'second', 'separate', 'offline', 'late_logout'])) {
@@ -58,6 +63,12 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     systemProperty 'mceft.field.server', work.absolutePath
     doFirst {
         if (workingDir.canonicalFile != work.canonicalFile) throw new GradleException('Wrong trial folder')
+        def mods = new File(work, 'host.ids')
+        if ((host == 'true') != mods.isFile() || (host == 'true' && (mods.canonicalFile != mods.absoluteFile ||
+                !(mods.text ==~ /[a-z0-9_]+(,[a-z0-9_]+){11}/)))) {
+            throw new GradleException('Use the matching check_field_host.py case')
+        }
+        if (host == 'true') systemProperty 'mceft.field.host', mods.text
         work.mkdirs()
         def world = new File(work, 'trial')
         def alternative = [overlap: 'reenter', reenter: 'overlap'][step]

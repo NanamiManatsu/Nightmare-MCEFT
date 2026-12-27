@@ -19,6 +19,7 @@ MODULES = Path(__file__).resolve().parents[1] / "modules"
 BUILD = MODULES / "build"
 EXPECTED = "97025ec939d2b495e2907af308ed80240f7af97287eea65f751416c70b766d04"
 HOST_UI_IDS = {"majomagic", "curtaincall", "majotrial"}
+SERVER_CONFIGS = ("hiddennames-server.toml", "farmersdelight-common.toml", "rusticdelight-common.toml")
 SERVER_IDS = {
     "farmersdelight", "rusticdelight", "mcwfurnitures", "architectury", "badpackets",
     "majomagic", "curtaincall", "majotrial", "pastdimension", "hiddennames", "cadeditor", "yes_steve_model",
@@ -112,7 +113,7 @@ def stage(instance, case, paired, size, inventory, *, field=False, without_maps=
     for config in ("connector.json", "hiddennames-client.toml", "cadeditor-client.json",
                    "farmersdelight-client.toml", "farmersdelight-common.toml", "rusticdelight-common.toml"):
         copy(instance / "config" / config, client / "config" / config)
-    for config in ("hiddennames-server.toml", "farmersdelight-common.toml", "rusticdelight-common.toml"):
+    for config in SERVER_CONFIGS:
         copy(instance / "config" / config, server / "config" / config)
     (client / "config" / "fml.toml").write_text("earlyWindowControl = false\n", encoding="utf-8")
     resource = ["vanilla", "fabric", "mod_resources", "file/" + packs[0].name]

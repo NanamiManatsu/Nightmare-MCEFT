@@ -9,6 +9,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.PlayerEnderChestContainer;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.util.TriState;
@@ -81,6 +82,14 @@ public final class PlayerBoundary {
     }
 
     public static boolean inside(Player player) { return owner(player) != null; }
+
+    public static boolean guarded(PlayerEnderChestContainer chest) {
+        if (!installed) return false;
+        for (var entry : active.values()) {
+            if (entry.player.getEnderChestInventory() == chest) return !entry.host.restoringEnder();
+        }
+        return false;
+    }
 
     public static boolean blocked(ServerPlayer player, ResourceKey<Level> target) {
         if (!installed) return false;

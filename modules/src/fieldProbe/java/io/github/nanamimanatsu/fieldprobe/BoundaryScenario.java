@@ -48,6 +48,7 @@ final class BoundaryScenario {
     boolean test(String name) throws IOException {
         if (ticks == 0) {
             if (!west.loaded() || !east.loaded()) return false;
+            if (HostExtension.ENABLED) HostExtension.loaded(server);
             west.endInspection();
             east.endInspection();
             CampaignClock.bind(store, CampaignClock.START);
@@ -87,7 +88,13 @@ final class BoundaryScenario {
         refused(a, pair.leader(), run.key(), "unsafe host state");
         check(a.inventoryMenu.getCarried().is(Items.PAPER), "refusal removed cursor item");
         a.inventoryMenu.setCarried(ItemStack.EMPTY);
+        var access = HostTransfers.capture(a);
+        access.exercise(false);
         initial = PlayerBoundary.enter(a, store, pair.leader(), west, run.key());
+        access.exercise(true);
+        HostTransfers.capture(a).exercise(true);
+        HostTransfers.capture(b).exercise(false);
+        if (HostExtension.ENABLED) HostExtension.allowed(b);
         blocked(a, west);
         check(!initial.finish(), "returned before result");
         allowed(b, west);
@@ -145,6 +152,7 @@ final class BoundaryScenario {
         } catch (CompletionException cause) {
             check(cause.getCause() instanceof Rejected r && r.reason() == Reason.STALE_CONNECTION, "wrong disconnection");
         }
+        check(!PlayerBoundary.guarded(a.getEnderChestInventory()), "ender storage locked after disconnect");
         other.close();
         host.saved(1);
         host.saved(3);
@@ -190,13 +198,17 @@ final class BoundaryScenario {
                 check(current.receipt().raid().equals(run.key().raid()) && current.receipt().participation().equals(actor)
                         && west.actor(actor).isAlive(), "different participation or missing replacement");
                 intact(current.carried());
+                var prior = HostTransfers.capture(a.player);
                 var live = PlayerBoundary.enter(a.player, store, session, west, run.key());
+                prior.exercise(true);
+                HostTransfers.capture(a.player).exercise(true);
                 blocked(a.player, west, interrupted ? 14 : 20);
                 check(a.player.distanceToSqr(13.5, 64, 7.5) < 1e-5 && west.level.getEntity(actor) == null,
                         "rejoin missed body");
                 var nextRun = await(fields.advance(run.stamp(), 10_000));
                 check(nextRun.scene().body(actor).outcome() == EXTRACTED && live.finish(), "live extraction");
                 home(a.player, 1, false);
+                prior.exercise(false);
                 a.player.getInventory().setItem(9, new ItemStack(Items.APPLE, 2));
                 check(!live.finish(), "double restore");
             } else {
@@ -217,7 +229,12 @@ final class BoundaryScenario {
             await(fields.verify(east.read().stamp(), true));
             var next = teams.enter(second, east);
             east.project(next);
+            var earlier = HostTransfers.capture(b.player);
             var alt = PlayerBoundary.enter(b.player, store, second.leader(), east, next.key());
+            earlier.exercise(true);
+            if (HostExtension.ENABLED) HostExtension.allowed(a.player);
+            HostTransfers.capture(b.player).exercise(true);
+            HostTransfers.capture(a.player).exercise(false);
             allowed(a.player, east);
             blocked(b.player, east);
             home(a.player, 1, true);
@@ -229,6 +246,8 @@ final class BoundaryScenario {
             next = await(fields.sample(next.stamp(), target.participation(), target.position(), 20));
             check(next.scene().body(target.participation()).outcome() == DEAD && alt.finish(), "death handoff");
             atFallback(b.player);
+            earlier.exercise(false);
+            if (HostExtension.ENABLED) HostExtension.allowed(b.player);
             check(((Preparation) await(store.view(second.leader()))).equipment().entries().isEmpty(), "rig recovered after death");
             check(await(store.insurance().balance(second.leader())) == 20, "wrong account charged");
             server.getPlayerList().saveAll();
@@ -260,6 +279,8 @@ final class BoundaryScenario {
             var result = (Preparation) await(store.view(other));
             check(result.equipment().entries().isEmpty() && result.stash().entries().isEmpty()
                     && await(store.insurance().balance(other)) == 20, "gear escaped or other account charged");
+            HostTransfers.capture(a.player).exercise(false);
+            HostTransfers.capture(b.player).exercise(false);
             allowed(a.player, west);
             allowed(b.player, east);
             home(a.player, 1, true);

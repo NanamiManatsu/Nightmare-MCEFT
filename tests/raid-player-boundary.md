@@ -44,4 +44,4 @@ Get-Content "build/field-trials/case-$trial/*.ok"
 
 - [人物交接](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/PlayerBoundary.java)按当前连接对象、账号、场地批次和参局进行。只在这组试验启用。校验进入条件，在控制期限制原版拾取、放入、扔出、交互、菜单、受伤及传送。动作用原版玩家和服务器方法触发，战局死亡由参局服务结算。
 - [主项目状态](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/HostState.java)只冻结指定字段。普通存盘仍走原版写入路径，回到主项目不覆盖整份旧档。禁止带骑乘、睡眠、正在使用的物品、未清空的合成格或光标进入。测试只覆盖主世界生存模式以及受控的平坦返回点。
-- Windows 11、Java 21.0.1、MC 1.21.1、NeoForge 21.1.265、Gradle 8.14。合成连接绑定内存通道，真实执行加入、刻更新、换维度、存盘与移除，出站包在序列化前截获。没有真实客户端确认、跨网延迟、主项目经济插件、第三方能力与直接改档实测。后续[整合包按键](pack-field-controls.md)、[专服进程中断](raid-field-restart.md)和[同刻撤离](raid-field-departure.md)已分开补测。其他模组物品和传送、存盘未完成时的中断与备用点失效仍须验证，维持[主服接入停止条件](../docs/architecture/raid-runtime.md#入口断线与返回)。
+- Windows 11、Java 21.0.1、MC 1.21.1、NeoForge 21.1.265、Gradle 8.14。合成连接绑定内存通道，真实执行加入、刻更新、换维度、存盘与移除，出站包在序列化前截获。没有真实客户端确认、跨网延迟、主项目经济插件、第三方能力与直接改档实测。后续[整合包按键](pack-field-controls.md)、[专服进程中断](raid-field-restart.md)和[同刻撤离](raid-field-departure.md)已分开补测。[整合包专服](pack-field-host.md)补测标准存取、模组物品和第三方维度。模组私有能力、存盘未完成时的中断与备用点失效仍须验证，维持[主服接入停止条件](../docs/architecture/raid-runtime.md#入口断线与返回)。
