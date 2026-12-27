@@ -18,6 +18,14 @@ requiredMods=["xaerominimap"]
 config="mceft_fields.worldmap.json"
 requiredMods=["xaeroworldmap"]
 
+[[mixins]]
+config="mceft_fields.magic.json"
+requiredMods=["majomagic"]
+
+[[mixins]]
+config="mceft_fields.trial.json"
+requiredMods=["majotrial"]
+
 [[dependencies.mceft_fields]]
 modId="mceft"
 type="required"

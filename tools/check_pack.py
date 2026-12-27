@@ -18,6 +18,7 @@ import zipfile
 MODULES = Path(__file__).resolve().parents[1] / "modules"
 BUILD = MODULES / "build"
 EXPECTED = "97025ec939d2b495e2907af308ed80240f7af97287eea65f751416c70b766d04"
+HOST_UI_IDS = {"majomagic", "curtaincall", "majotrial"}
 SERVER_IDS = {
     "farmersdelight", "rusticdelight", "mcwfurnitures", "architectury", "badpackets",
     "majomagic", "curtaincall", "majotrial", "pastdimension", "hiddennames", "cadeditor", "yes_steve_model",
@@ -76,7 +77,7 @@ def copy(source, target):
     shutil.copyfile(source, target)
 
 
-def stage(instance, case, paired, size, inventory, *, field=False, without_maps=False):
+def stage(instance, case, paired, size, inventory, *, field=False, without_maps=False, without_host_ui=False):
     require(re.fullmatch(r"[a-z0-9]{1,32}", case) and case != "unset", "Invalid case")
     root = BUILD / "pack-trials" / ("case-" + case)
     require(root.resolve() == root and not root.exists(), "Use a fresh isolated case")
@@ -90,11 +91,12 @@ def stage(instance, case, paired, size, inventory, *, field=False, without_maps=
     client, server = root / "client", root / "server"
     root.mkdir(parents=True)
     found = set()
-    require(not without_maps or field, "Map-free control requires an isolated field")
+    require(field or not (without_maps or without_host_ui), "Optional-mod controls require an isolated field")
+    skipped = HOST_UI_IDS if without_host_ui else set()
     included = []
     for file in mods:
         ids = identify(file)
-        if without_maps and ids & {"xaeroworldmap", "xaerominimap"}:
+        if ids & skipped or without_maps and ids & {"xaeroworldmap", "xaerominimap"}:
             continue
         included.append(file)
         copy(file, client / "mods" / file.name)
@@ -103,8 +105,8 @@ def stage(instance, case, paired, size, inventory, *, field=False, without_maps=
             require(not (selected & found), "Duplicate server mod")
             found.update(selected)
             copy(file, server / "mods" / file.name)
-    require(found == SERVER_IDS, "Missing server mod")
-    require(len(included) == (17 if without_maps else 19)
+    require(found == SERVER_IDS - skipped, "Missing server mod")
+    require(len(included) == (17 if without_maps else 19) - len(skipped)
             and fingerprint((client / "mods").glob("*.jar")) == fingerprint(included), "Copy mismatch")
     copy(packs[0], client / "resourcepacks" / packs[0].name)
     for config in ("connector.json", "hiddennames-client.toml", "cadeditor-client.json",

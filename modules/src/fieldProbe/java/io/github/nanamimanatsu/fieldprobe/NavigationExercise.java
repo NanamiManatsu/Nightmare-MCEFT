@@ -43,6 +43,7 @@ final class NavigationExercise {
     private void tryMap(Minecraft mc) {
         var screen = mc.screen;
         check(screen instanceof PaperScreen && !book.page().map(), "bag page missing");
+        controls.checkPaper(mc);
         float scale = Math.min(screen.width / 640f, screen.height / 360f);
         check(screen.mouseClicked(screen.width * .5 - 136 * scale, screen.height * .5 - 140 * scale, 0),
                 "map tab not reachable");

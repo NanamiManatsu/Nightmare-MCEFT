@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from check_pack import (BUILD, EXPECTED, MODULES, client_args, copy, digest, fingerprint, require,
+from check_pack import (BUILD, EXPECTED, HOST_UI_IDS, MODULES, client_args, copy, digest, fingerprint, require,
                         guest_id, prepare_partner, run_clients, stage, table, verify_image)
 
 
@@ -269,7 +269,23 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                 host.wait(timeout=180)
 
 
-def verify_guest(client, phase, reference, size, without_maps, previous):
+def verify_host_ui(output, without_host_ui, paper):
+    rows = table(output / "host-ui.tsv")
+    if without_host_ui:
+        require(rows == ["ABSENT"], "Unexpected magic or trial hooks")
+        return
+    require(len(rows) == 2, "Missing host overlay records")
+    for expected, row in zip(("MAGIC", "TRIAL"), rows):
+        name, *values = row.split("\t")
+        before, blocked, resumed, labels, leaked, restored, panels = map(int, values)
+        require(name == expected and min(before, blocked, resumed) > 0 and leaked == 0,
+                f"Wrong host/field overlay boundary {row}")
+        require(panels == (3 if paper else 1), f"Missing panel exercise {row}")
+        if name == "MAGIC":
+            require(labels > 0 and restored > 0, "Identity label not visible on both sides")
+
+
+def verify_guest(client, phase, reference, size, without_maps, previous, without_host_ui=False, paper=False):
     output = client if phase == "controls" else client / phase
     require(table(output / "peer.ok") == [phase], "Missing phase completion")
     mode = "bag" if phase == "controls" else "peers"
@@ -279,6 +295,11 @@ def verify_guest(client, phase, reference, size, without_maps, previous):
     if without_maps:
         keys = [x for x in keys if not x.startswith("gui.xaero_")]
         expected = [x for x in expected if not x.startswith(("xaerolib\t", "xaerominimap\t", "xaeroworldmap\t"))]
+    if without_host_ui:
+        keys = [x for x in keys if not x.startswith("key.majomagic.")]
+        expected = [x for x in expected if x.split("\t")[0] not in HOST_UI_IDS]
+    if phase == "controls":
+        verify_host_ui(output, without_host_ui, paper)
     require(table(output / "keys.tsv") == keys, "Host bindings changed")
     require(table(output / "mods.tsv") == sorted(expected + ["mceft\t0.1.0-SNAPSHOT", "mceft_fields\t0.1.0"]),
             "Unexpected client mod set")
@@ -307,7 +328,8 @@ def verify_guest(client, phase, reference, size, without_maps, previous):
         require((blocked == 0) == (phase in ("apart", "rejoin")), f"Unexpected name events {row}")
 
 
-def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None):
+def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False):
+    require(not without_host_ui or not pair, "Host UI controls use a single guest")
     require(not navigation or not pair, "Navigation exercises use a single guest")
     require(not pair or not without_maps, "Use the full map pair for peer tests")
     require(os.name == "nt", "This distribution targets Windows x64")
@@ -322,7 +344,8 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
     controls = profiles()
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
-    root, manifest, player = stage(instance, case, False, size, False, field=True, without_maps=without_maps)
+    root, manifest, player = stage(instance, case, False, size, False, field=True, without_maps=without_maps,
+                                   without_host_ui=without_host_ui)
     client = root / "client"
     previous = revisit_maps(client, revisit)
     if previous:
@@ -338,7 +361,7 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
-            verify_guest(guest, phase, reference, size, without_maps, previous)
+            verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation))
         if navigation:
             verify_paper(root, str(guest_id(player)), navigation, size)
         if pair:
@@ -355,6 +378,7 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--pair", choices=["rounds", "apart", "rejoin"], help="contest, split fields or live reconnect")
     parser.add_argument("--navigation", choices=["bare", "wrong", "depot"], help="solo carried chart and compass")
+    parser.add_argument("--without-host-ui", action="store_true", help="omit magic, core and trial in this copy")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")
     options.add_argument("--without-maps", action="store_true", help="omit both Xaero jars from this copy only")

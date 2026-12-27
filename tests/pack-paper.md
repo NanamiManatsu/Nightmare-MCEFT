@@ -47,4 +47,4 @@ py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE right19 --basel
 
 ## 边界
 
-当前仅在本地试验入口可用。一般安装包不含这些模板和试验类。没有做完整背包物品交互、局内交换地图的双人画面、可编辑标记、独立指南针动画、硬件输入和线上部署。局内仍可见主项目魔法身份提示，由 [#52](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/52) 继续核对。
+当前仅在本地试验入口可用。一般安装包不含这些模板和试验类。没有做完整背包物品交互、局内交换地图的双人画面、可编辑标记、独立指南针动画、硬件输入和线上部署。本轮画面里的主项目魔法身份提示已在 [C20](pack-host-ui.md) 修复并复测。

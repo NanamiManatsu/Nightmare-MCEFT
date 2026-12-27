@@ -27,6 +27,7 @@ final class ControlExercise {
     private final MotionKeys keys;
     private final boolean previous;
     private final boolean peers;
+    private final HostUiExercise hostUi;
     private final String phase;
     private int beforeNames;
     private FieldInput input;
@@ -78,6 +79,7 @@ final class ControlExercise {
         var home = Path.of("").toAbsolutePath();
         this.phase = phase;
         peers = !phase.equals("controls");
+        hostUi = peers ? null : new HostUiExercise();
         require(personal && dir.equals(peers ? home.resolve(phase) : home) && Files.isRegularFile(home.resolveSibling("field")),
                 "Use the isolated launcher with the personal test profile");
         this.dir = dir;
@@ -192,6 +194,10 @@ final class ControlExercise {
             mc.screen.onClose();
         } else {
             navigation(after);
+            if (hostUi != null) {
+                hostUi.host(mc, after);
+                if (after) write("host-ui.tsv", hostUi.verify());
+            }
             require(mc.screen == null && hostCursor(mc) && saved.equals(settings(mc)), "mouse or keys changed");
             if (!after) beforeNames = FieldNames.host();
             else {
@@ -265,6 +271,7 @@ final class ControlExercise {
         if (!mc.isWindowActive()) return false;
         require(FieldNavigation.inField(), "unrestricted field");
         if (++tested == 1) {
+            hostUi.field(mc);
             int slot = mc.player.getInventory().selected;
             var host = queues(mc);
             for (int code : new int[] {GLFW_KEY_R, GLFW_KEY_U, GLFW_KEY_M, GLFW_KEY_B, GLFW_KEY_KP_ADD, GLFW_KEY_E,
@@ -301,6 +308,15 @@ final class ControlExercise {
             LogUtils.getLogger().info("C15 field queues unchanged, personal lean, wheel, middle mouse and focus passed");
         }
         return tested >= 12;
+    }
+
+    void checkPaper(Minecraft mc) {
+        require(mc.screen instanceof PaperScreen, "missing bag screen");
+        hostUi.field(mc);
+        var before = queues(mc);
+        tap(GLFW_KEY_R);
+        tap(GLFW_KEY_U);
+        require(before.equals(queues(mc)) && mc.screen instanceof PaperScreen, "host input from paper screen");
     }
 
     void inspectBag(Minecraft mc, double x) {
