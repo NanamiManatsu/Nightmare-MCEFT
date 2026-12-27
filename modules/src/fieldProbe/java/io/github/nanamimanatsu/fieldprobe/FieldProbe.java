@@ -33,7 +33,8 @@ public final class FieldProbe {
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean interrupted = java.util.Set.of("cut", "resumeCut", "auditCut").contains(step);
-    private final boolean boundary = interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
+    private final boolean departure = java.util.Set.of("depart", "auditDeparture").contains(step);
+    private final boolean boundary = departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
     private final boolean handoff = "handoff".equals(step);
     private final boolean landing = "landing".equals(step);
@@ -48,7 +49,7 @@ public final class FieldProbe {
                 PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
                         ignored -> {}, ignored -> {}, ignored -> {}));
         if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
-        if (motion) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
+        if (motion || departure) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
         NeoForge.EVENT_BUS.addListener(this::open);
         NeoForge.EVENT_BUS.addListener(this::start);
@@ -82,7 +83,7 @@ public final class FieldProbe {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);
             } else if (boundary) {
-                boolean fresh = step.equals("isolate") || step.equals("cut");
+                boolean fresh = step.equals("isolate") || step.equals("cut") || step.equals("depart");
                 store = fresh ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
                 if (fresh) new CampaignTeams(store).seed(dir, catalog, 20);
@@ -119,6 +120,7 @@ public final class FieldProbe {
         trial = landing ? new LandingScenario(server, store, west, east)::test
                 : handoff ? new HandoffScenario(server, store, west, east)::test
                 : motion ? new MotionScenario(server, store, west, east)::test
+                : departure ? new DepartureScenario(server, store, west, east)::test
                 : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
                 : new FieldScenario(server, store, tickets, west, east)::test;
@@ -146,6 +148,7 @@ public final class FieldProbe {
         if (landing) return "C25";
         if (handoff) return "C23";
         if (motion) return "C8";
+        if (departure) return "C27";
         if (interrupted) return "C26";
         if (boundary) return "C7";
         return campaign ? "C6" : "A2";

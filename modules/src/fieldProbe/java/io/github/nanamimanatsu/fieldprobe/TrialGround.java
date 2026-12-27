@@ -200,8 +200,27 @@ final class TrialGround {
         };
     }
 
+    /**
+     * The ledger settles all bodies in one transaction. Native players leave one at a time on the
+     * server thread. Until the last one leaves, their entities must not be projected as live again.
+     */
+    boolean returning(FieldRun run) {
+        if (run.scene() == null) return false;
+        boolean pending = false;
+        for (var body : run.scene().bodies()) {
+            if (body.outcome() == ALIVE) continue;
+            var player = PlayerBoundary.controller(run.key(), body.participation());
+            if (player == null) continue;
+            check(body.recorded() && player.serverLevel() == level && level.getEntity(player.getUUID()) == player
+                    && level.getEntity(body.participation()) == null, "invalid pending return");
+            pending = true;
+        }
+        return pending;
+    }
+
     /** Commit all physical bodies and advance the clock in the same field transaction. */
     FieldRun drive(FieldRun run, Map<Session, Point> measured) {
+        check(!returning(run), "movement before completed returns");
         if (resting.isEmpty()) return await(fields.drive(run.stamp(), measured));
         requireCurrent(run);
         var proxies = new LinkedHashMap<UUID, Point>();
@@ -219,7 +238,7 @@ final class TrialGround {
         var next = await(fields.drive(run.stamp(), measured, proxies));
         resting.entrySet().removeIf(e -> next.scene().body(e.getKey()).outcome() != ALIVE);
         resting.replaceAll((id, saved) -> new FieldPilot.Rest(next.key(), next.scene().elapsedMs(), saved.body()));
-        if (next.phase() == RUNNING) project(next);
+        if (next.phase() == RUNNING && !returning(next)) project(next);
         return next;
     }
 

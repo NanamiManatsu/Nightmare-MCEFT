@@ -170,7 +170,7 @@ public final class PlayerBoundary {
 
     private void restoreBody() {
         var run = site.read();
-        if (run.phase() == FieldRun.Phase.RUNNING && key.equals(run.key())) {
+        if (run.phase() == FieldRun.Phase.RUNNING && key.equals(run.key()) && !site.returning(run)) {
             site.project(run);
             site.markControllers(run);
         }

@@ -24,11 +24,19 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def previous = [prepare: null, recover: 'prepare', audit: 'recover',
                     exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
+                    depart: null, auditDeparture: 'depart',
                     cut: null, resumeCut: 'cut', auditCut: 'resumeCut',
                     isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null, landing: null]
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
+    if (step == 'depart') {
+        def order = providers.gradleProperty('fieldOrder').orElse('first').get()
+        if (!(order in ['first', 'second', 'separate', 'offline', 'late_logout'])) {
+            throw new GradleException('Invalid fieldOrder')
+        }
+        systemProperty 'mceft.field.order', order.toUpperCase(Locale.ROOT)
+    }
     if (step == 'cut') {
         def point = providers.gradleProperty('fieldCut').getOrNull()
         if (!(point in ['active', 'settled', 'death']) || label == 'local') {
