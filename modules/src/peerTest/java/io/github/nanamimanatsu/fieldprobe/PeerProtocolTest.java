@@ -29,10 +29,23 @@ class PeerProtocolTest {
 
     @Test void onlyOwnViewWithHiddenChargeAndExit() {
         roundTrip(Update.CODEC, new Update(TOKEN, Cue.REVEAL, 3050, 5.6, 64, 7.5, -90, -5, 1,
-                -.5f, 81, 0, -1, 1, true, false, -1));
+                -.5f, 81, 0, -1, 1, true, false, -1, CarriedNavigation.EMPTY));
         roundTrip(Update.CODEC, new Update(TOKEN, Cue.CROSS, 13650, 12.5, 64, 7.5, -90, 0,
-                0, 0, 75, 930, 72, 1, true, true, 1230));
+                0, 0, 75, 930, 72, 1, true, true, 1230, new CarriedNavigation(CarriedNavigation.Chart.DEPOT, 4)));
         roundTrip(Update.CODEC, Update.lobby(TOKEN, Cue.HOME));
+    }
+
+    @Test void malformedNavigationMustNotGrantAccess() {
+        for (int offset : new int[]{1, 2}) {
+            var bytes = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                Update.CODEC.encode(bytes, Update.lobby(TOKEN, Cue.HOME));
+                // Last two bytes are the single-byte chart enum and the signed slot.
+                bytes.setByte(bytes.writerIndex() - offset, offset == 1 ? 1 : 127);
+                if (offset == 1) assertThrows(IllegalArgumentException.class, () -> Update.CODEC.decode(bytes));
+                else assertThrows(IndexOutOfBoundsException.class, () -> Update.CODEC.decode(bytes));
+            } finally { bytes.release(); }
+        }
     }
 
     @Test void newActorAndFreshConnectionAreIndependent() {

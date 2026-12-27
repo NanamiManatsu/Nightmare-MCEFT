@@ -93,6 +93,7 @@ tasks.matching { it.name == 'runPeerServer' }.configureEach {
     systemProperty 'mceft.field.step', phase
     systemProperty 'mceft.peers', users.join(',')
     jvmArgs '-XX:ActiveProcessorCount=4', '-Xmx2G'
+    systemProperty 'mceft.trial.navigation', providers.gradleProperty('trialNavigation').getOrElse('OFF')
     def done = new File(server, phase + '.ok')
     doFirst {
         guard(server)

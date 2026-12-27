@@ -101,7 +101,7 @@ final class ControlExercise {
         }).sorted().toList());
     }
 
-    private static void key(int code, int action) {
+    static void key(int code, int action) {
         var mc = Minecraft.getInstance();
         mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), code, 0, action, 0);
     }
@@ -227,6 +227,8 @@ final class ControlExercise {
     }
 
     void update() { input.update(); }
+    boolean paused() { return input.paused(); }
+    boolean interrupted() { return input.takeInterruption(); }
     void bag(boolean open) { input.bag(open); }
     long time() { return input.time(); }
 

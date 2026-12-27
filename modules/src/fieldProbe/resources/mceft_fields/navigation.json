@@ -1,0 +1,20 @@
+[
+  {
+    "key": "mceft:field_compass", "revision": 1,
+    "size": {"width": 1, "height": 1}, "weightGrams": 106,
+    "maxStack": 1, "rotatable": true,
+    "layout": {"grids": {}, "slots": []}
+  },
+  {
+    "key": "mceft:depot_plan", "revision": 1,
+    "size": {"width": 1, "height": 1}, "weightGrams": 45,
+    "maxStack": 1, "rotatable": true,
+    "layout": {"grids": {}, "slots": []}
+  },
+  {
+    "key": "mceft:yard_plan", "revision": 1,
+    "size": {"width": 1, "height": 1}, "weightGrams": 45,
+    "maxStack": 1, "rotatable": true,
+    "layout": {"grids": {}, "slots": []}
+  }
+]

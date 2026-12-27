@@ -50,6 +50,7 @@ public final class PeerClient {
     private final MotionKeys keys;
     private final ControlExercise controls;
     private final ControlExercise pack;
+    private final NavigationExercise navigation;
     private final boolean personal;
     private Avatar avatar;
     private Bind binding;
@@ -69,6 +70,9 @@ public final class PeerClient {
         personal = selection == ControlFiles.Selection.PERSONAL;
         keys = new MotionKeys(profiles.select(selection), ignored -> {});
         controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal, phase) : null;
+        navigation = controls != null && Boolean.getBoolean("mceft.trial.paper")
+                ? new NavigationExercise(dir, controls, keys) : null;
+        if (navigation != null) NeoForge.EVENT_BUS.addListener(navigation.book::render);
         // Each client runs its own movement script. A background window must not borrow OS focus
         // for that script. Exercise actual user input independently on both distribution clients.
         pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack")
@@ -139,6 +143,7 @@ public final class PeerClient {
     }
 
     private void release() {
+        if (navigation != null) navigation.release();
         if (pack != null) pack.release();
         if (avatar != null) {
             avatar.release();
@@ -256,7 +261,27 @@ public final class PeerClient {
         p.setXRot(view.pitch());
         p.setDeltaMovement(Vec3.ZERO);
         avatar.apply(view.height(), false, false);
-        if (mc.screen != null || !mc.level.hasChunkAt(DOOR) || !p.getInventory().isEmpty()) return false;
+        if (navigation != null) navigation.book.update(view.navigation(), view.yaw(), keys);
+        if (controls != null) {
+            if (controls.paused()) {
+                send(Op.SAMPLE, MotionInput.STOP);
+                return false;
+            }
+            boolean interrupted = controls.interrupted();
+            if (!interrupted && navigation != null && cue == APPROACH && forward) {
+                navigation.interrupt(mc, view.x());
+                interrupted = controls.interrupted();
+            }
+            if (interrupted && forward) {
+                // Discard only the replay's stale W latch. The next step issues a new press if needed.
+                walk(false);
+                LOG.info("C15 replay released interrupted W at {} x={}", cue, view.x());
+                send(Op.SAMPLE, MotionInput.STOP);
+                return false;
+            }
+        }
+        if (mc.screen != null && !(navigation != null && mc.screen instanceof PaperScreen)) return false;
+        if (!mc.level.hasChunkAt(DOOR) || !p.getInventory().isEmpty()) return false;
         var actual = mc.level.getBlockState(DOOR);
         if (!actual.is(Blocks.OAK_DOOR) || actual.getValue(DoorBlock.OPEN) != view.door()) return false;
         var expected = apart || controls != null ? 1 : 2;
@@ -327,12 +352,14 @@ public final class PeerClient {
         dropped = true;
     }
 
-    private void input(Minecraft mc) {
+    private void input(Minecraft mc) throws IOException {
         Op op = Op.SAMPLE;
         double x = view.x();
         switch (cue) {
             case ENTER -> {
-                if (age >= 12 && pictures.contains(ENTER) && (controls == null || controls.checkKeys(mc))) op = Op.READY;
+                if (age >= 12 && pictures.contains(ENTER)
+                        && (navigation != null ? navigation.enter(mc, view.grams()) : controls == null || controls.checkKeys(mc)))
+                    op = Op.READY;
             }
             case CLOSED -> {
                 if (n == 1) {
@@ -347,6 +374,7 @@ public final class PeerClient {
                         .anyMatch(p -> p != mc.player && Math.abs(p.getX() - x) <= 1.24);
                 if (stop) {
                     open(true);
+                    if (controls != null) op = Op.BAG;
                     if (controls == null && owner && !apart && !dropped) {
                         discard();
                         op = Op.DROP;
@@ -355,7 +383,8 @@ public final class PeerClient {
             }
             case OBSERVE -> {
                 if (controls != null && age >= 4) controls.inspectBag(mc, x);
-                if (age >= (controls == null ? 10 : 14) && pictures.contains(OBSERVE)) op = Op.SEEN;
+                if (age >= (controls == null ? 10 : 14) && pictures.contains(OBSERVE)
+                        && (navigation == null || navigation.observe(mc, view.grams()))) op = Op.SEEN;
             }
             case REVEAL -> {
                 if (!bag || view.charge() != -1 && age > 1) throw new IllegalStateException("Unsearched charge");
@@ -375,7 +404,9 @@ public final class PeerClient {
                     rose = true;
                 }
                 boolean empty = owner && controls == null;
-                if (age > 2 && (view.grams() != (empty ? 0 : 930) || view.charge() != (empty ? -1 : 72)))
+                if (navigation != null) navigation.checkCarry(view.grams());
+                if (age > 2 && (navigation == null && view.grams() != (empty ? 0 : 930)
+                        || view.charge() != (empty ? -1 : 72)))
                     throw new IllegalStateException("Incorrect load on client");
                 if (x >= (n == 1 ? 13.5 : 12.3)) {
                     walk(false);

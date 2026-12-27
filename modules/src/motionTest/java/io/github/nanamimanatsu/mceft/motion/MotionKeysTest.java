@@ -10,6 +10,26 @@ import static org.junit.jupiter.api.Assertions.*;
 class MotionKeysTest {
     private final MotionKeys keys = new MotionKeys(TrialProfiles.TEST, signal -> {});
 
+    @Test void utilitySlotFiresOnReleaseOutsideMenus() {
+        var defaults = new MotionKeys(ControlProfile.defaults(), s -> {});
+        long clock = 1;
+        for (int slot : new int[]{4, 5, 6, 7, 8, 9, 0}) {
+            var name = "Alpha" + slot;
+            defaults.press(name, clock++);
+            assertEquals(-1, defaults.takeShortcut());
+            defaults.release(name, clock++);
+            assertEquals(slot, defaults.takeShortcut());
+            assertEquals(-1, defaults.takeShortcut());
+        }
+        defaults.press("Alpha4", clock++);
+        defaults.focus(MotionKeys.Focus.BAG);
+        defaults.release("Alpha4", clock++);
+        defaults.press("Alpha4", clock++);
+        defaults.release("Alpha4", clock++);
+        defaults.focus(MotionKeys.Focus.FIELD);
+        assertEquals(-1, defaults.takeShortcut());
+    }
+
     @Test void onlyASingleReleaseToggles() {
         keys.press("C", 0);
         keys.press("C", 0);

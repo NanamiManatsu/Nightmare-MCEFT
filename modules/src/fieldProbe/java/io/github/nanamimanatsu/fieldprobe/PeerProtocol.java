@@ -18,11 +18,11 @@ import java.util.function.Consumer;
 /** Development clients have the test script locally. The host only announces the current checkpoint. */
 final class PeerProtocol {
     enum Cue { LOBBY, ENTER, CLOSED, APPROACH, REVEAL, TAKE, CROSS, OBSERVE, RETURN, HOME, DONE, HOST, RUN, BACK, RESUME, SWAP }
-    enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN }
+    enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN, BAG }
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
                          Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps) {
-        var wire = event.registrar("2");
+        var wire = event.registrar("3");
         wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
@@ -55,7 +55,7 @@ final class PeerProtocol {
     /** Per-player view. No peer coordinates, private inventories or unsearched child properties. */
     record Update(UUID token, Cue cue, long ms, double x, double y, double z, float yaw, float pitch,
                   float height, float lean, float stamina, int grams, int charge, long version,
-                  boolean door, boolean start, int exitMs) implements CustomPacketPayload {
+                  boolean door, boolean start, int exitMs, CarriedNavigation navigation) implements CustomPacketPayload {
         static final Type<Update> TYPE = key("view");
         static final StreamCodec<FriendlyByteBuf, Update> CODEC = StreamCodec.of((b, m) -> {
             b.writeUUID(m.token);
@@ -66,12 +66,14 @@ final class PeerProtocol {
             b.writeFloat(m.height); b.writeFloat(m.lean); b.writeFloat(m.stamina);
             b.writeVarInt(m.grams); b.writeByte(m.charge); b.writeVarLong(m.version);
             b.writeBoolean(m.door); b.writeBoolean(m.start); b.writeVarInt(m.exitMs);
+            b.writeEnum(m.navigation.chart()); b.writeByte(m.navigation.compassSlot());
         }, b -> new Update(b.readUUID(), b.readEnum(Cue.class), b.readVarLong(), b.readDouble(), b.readDouble(),
                 b.readDouble(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(),
-                b.readVarInt(), b.readByte(), b.readVarLong(), b.readBoolean(), b.readBoolean(), b.readVarInt()));
+                b.readVarInt(), b.readByte(), b.readVarLong(), b.readBoolean(), b.readBoolean(), b.readVarInt(),
+                new CarriedNavigation(b.readEnum(CarriedNavigation.Chart.class), b.readByte())));
 
         static Update lobby(UUID token, Cue cue) {
-            return new Update(token, cue, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, false, false, 0);
+            return new Update(token, cue, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, false, false, 0, CarriedNavigation.EMPTY);
         }
 
         @Override public Type<Update> type() { return TYPE; }

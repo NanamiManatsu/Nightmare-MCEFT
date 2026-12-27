@@ -82,7 +82,7 @@ final class PeerScenario implements PeerHost {
         PlayerBoundary lease;
         long serial;
         double homeX;
-        boolean ready, dropped, searched, exited, seen, passedRoof, slab, stopped;
+        boolean ready, dropped, searched, exited, seen, passedRoof, slab, stopped, bagOpened;
         int self, other, stale;
         boolean rejectedProbe;
         Loot.Move claim;
@@ -181,6 +181,10 @@ final class PeerScenario implements PeerHost {
                                 target.version(), carried().version(), m.version());
                     }
                 }
+                case BAG -> {
+                    // Focus loss also blocks input. It cannot count as inspecting the bag.
+                    if (solo && cue == APPROACH && stopped && x() > 5) bagOpened = true;
+                }
                 case SEEN -> {
                     if (cue == OBSERVE) seen = true;
                 }
@@ -196,8 +200,10 @@ final class PeerScenario implements PeerHost {
             var f = pilot.frame;
             var s = room.run.scene();
             // A successful drop or pickup can change ownership after this tick's motion sample.
-            var stock = carried();
+            var state = (InRaid) await(store.view(pilot.session));
+            var stock = state.carried();
             var load = FieldPilot.carry(stock);
+            var navigation = CarriedNavigation.from(state, room.pair.plan().map(), NavigationLoadout.NEEDLE, 4);
             int charge = stock.entries().stream().filter(e -> e.item().id().equals(CELL))
                     .mapToInt(e -> e.item().chargePercent().orElseThrow()).findFirst().orElse(-1);
             if (this == receiver && cue == TAKE) {
@@ -209,7 +215,7 @@ final class PeerScenario implements PeerHost {
             PacketDistributor.sendToPlayer(player, new Update(token, cue, s.elapsedMs(), f.feet().x, f.feet().y,
                     f.feet().z, f.baseYaw(), player.getXRot(), (float) f.body().height(),
                     (float) f.body().lean(), (float) f.body().stamina(), load.grams(), charge, version(),
-                    s.open(), start, exit));
+                    s.open(), start, exit, navigation));
         }
 
         void returned() {
@@ -391,9 +397,9 @@ final class PeerScenario implements PeerHost {
                 if (both) mark(CLOSED);
             }
             case APPROACH -> {
-                if (solo && a.x() > 5 && a.stopped) mark(OBSERVE);
+                if (solo && a.bagOpened && a.stopped) mark(OBSERVE);
                 else if (apart && a.x() > 5 && a.stopped && b.stopped) mark(OBSERVE);
-                else if (!apart && giver.dropped && a.stopped && b.stopped && a.x() > 5 && b.x() > 4
+                else if (!solo && !apart && giver.dropped && a.stopped && b.stopped && a.x() > 5 && b.x() > 4
                         && a.x() - b.x() <= 1.3 && a.x() - b.x() > .61) drop();
             }
             case OBSERVE -> {

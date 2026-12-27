@@ -188,12 +188,57 @@ def audit_peers(root, phase, players):
                 "Missing original item, wrong extraction or duplicate settlement")
 
 
-def play(instance, java, root, case, phase, controls, task, guests, manifest):
+def verify_paper(root, player, loadout, size):
+    from contextlib import closing
+    import sqlite3
+
+    client = root / "client"
+    for name in ("paperKit", "bearing", "paperStart", "paperHall"):
+        verify_image(client, name, *map(int, size.split("x")))
+    expected = {"bare": "NONE\t-1\t930", "wrong": "OTHER\t4\t1081", "depot": "DEPOT\t4\t1081"}[loadout]
+    require(table(client / "paper.tsv") == [expected + "\t90"], "Wrong navigation access, weight or heading")
+    db = root / "server/fields.sqlite"
+    require(db.resolve(strict=True) == db, "Unexpected paper database")
+    prefix = "00000000-0000-006b-0000-0000000000"
+    bag, cell = prefix + "0c", prefix + "0d"
+    kit = [(prefix + suffix, "mceft:" + key, carried) for suffix, key, carried in [
+        ("3d", "field_compass", loadout != "bare"), ("3e", "depot_plan", loadout == "depot"),
+        ("3f", "yard_plan", loadout == "wrong")]]
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        def rows(sql, *args):
+            return list(conn.execute(sql, args))
+
+        require(rows("PRAGMA quick_check") == [("ok",)] and not rows("PRAGMA foreign_key_check"), "Invalid store")
+        profile = rows("SELECT stash,equipment FROM profiles WHERE player=?", player)
+        require(len(profile) == 1, "Wrong participant for paper inventory")
+        stash, equipment = profile[0]
+        expected_kit = []
+        for index, (piece, key, carry) in enumerate(kit):
+            position = (None, bag, "side", 0, min(index, 1)) if carry else (stash, None, "main", index % 2, index // 2)
+            expected_kit.append((piece, key, 1, 1, 0, *position, "NORMAL"))
+        require(rows("""SELECT id,template,revision,quantity,version,root,parent,place,x,y,rotation FROM items
+                        WHERE template IN ('mceft:field_compass','mceft:depot_plan','mceft:yard_plan')
+                        ORDER BY id""") == expected_kit, "Wrong navigation item, version or placement")
+        require(rows("""SELECT id,template,root,parent,place,x,y,rotation,quantity,version,charge FROM items
+                        WHERE template IN ('mceft:canvas_pack','mceft:cell') ORDER BY id""")
+                == [(bag, "mceft:canvas_pack", equipment, None, "bag", None, None, None, 1, 2, None),
+                    (cell, "mceft:cell", None, bag, "main", 0, 0, "NORMAL", 1, 1, 72)], "Lost original pack")
+        receipts = [bag, cell] + [piece for piece, _, carry in kit if carry]
+        require(rows("""SELECT p.player,r.grade,m.item,m.fate FROM participants p JOIN pmc_results r ON r.actor=p.id
+                        JOIN pmc_items m ON m.actor=p.id ORDER BY m.item""")
+                == [(player, "RUN_THROUGH", item, "CARRIED_OUT") for item in receipts]
+                and rows("SELECT count(*),sum(active) FROM participants") == [(2, 0)]
+                and rows("SELECT site,retired FROM field_runs") == [("mceft_fields:west", 1)],
+                "Navigation item settled twice, missing or carried out from stash")
+
+
+def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation):
     """The second match reuses the first match's local clients, identities, map state and server data."""
     prefix = "" if phase == "controls" else phase + "-"
     server_log = root / (prefix + "server.log")
     with server_log.open("xb") as out:
-        host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true"],
+        host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true",
+                                 "-PtrialNavigation=" + (navigation or "off").upper()],
                                 cwd=MODULES, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 180
@@ -212,6 +257,8 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest):
                 args[1:1] = ["-Dmceft.peer.client=" + str(output), "-Dmceft.peer.seat=" + str(seat),
                              "-Dmceft.field.step=" + phase, "-Dmceft.motion.controls=" + str(controls),
                              "-Dmceft.peer.pack=true", "-Dmceft.peer.port=" + str(port)]
+                if navigation:
+                    args.insert(1, "-Dmceft.trial.paper=true")
                 launches.append((client, args, root / (prefix + client.name + ".log"), output / "peer.ok"))
             run_clients(launches, 255)
             require(host.wait(timeout=90) == 0 and table(root / "server" / (phase + ".ok")) == [phase],
@@ -260,7 +307,8 @@ def verify_guest(client, phase, reference, size, without_maps, previous):
         require((blocked == 0) == (phase in ("apart", "rejoin")), f"Unexpected name events {row}")
 
 
-def run(instance, case, size, baseline, without_maps, revisit, pair):
+def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None):
+    require(not navigation or not pair, "Navigation exercises use a single guest")
     require(not pair or not without_maps, "Use the full map pair for peer tests")
     require(os.name == "nt", "This distribution targets Windows x64")
     instance = instance.resolve(strict=True)
@@ -286,11 +334,13 @@ def run(instance, case, size, baseline, without_maps, revisit, pair):
         phases = ["first", "second"] if pair == "rounds" else [pair]
     print("Prepared field", case, flush=True)
     for phase in phases:
-        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest)
+        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
             verify_guest(guest, phase, reference, size, without_maps, previous)
+        if navigation:
+            verify_paper(root, str(guest_id(player)), navigation, size)
         if pair:
             audit_peers(root, phase, [str(guest_id(name)) for name in guests.values()])
         print(case, phase, "verified", flush=True)
@@ -304,6 +354,7 @@ if __name__ == "__main__":
     parser.add_argument("--size", choices=["1280x720", "1920x1080"], default="1280x720")
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--pair", choices=["rounds", "apart", "rejoin"], help="contest, split fields or live reconnect")
+    parser.add_argument("--navigation", choices=["bare", "wrong", "depot"], help="solo carried chart and compass")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")
     options.add_argument("--without-maps", action="store_true", help="omit both Xaero jars from this copy only")

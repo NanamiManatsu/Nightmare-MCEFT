@@ -68,11 +68,13 @@ public final class FieldProbe {
                 .equals(dir.resolve("trial")), "wrong field run folder");
         try {
             var file = dir.resolve("fields.sqlite");
+            var navigation = NavigationLoadout.prepare(dir, step);
             var catalog = ItemCatalog.load(dir.resolve("templates"));
             if (network) {
                 boolean again = step.equals("second");
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
-                if (!again) PeerHost.accounts(store, step).seed(dir, catalog, step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS);
+                if (!again) PeerHost.accounts(store, step).seed(dir, catalog,
+                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation);
             } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);

@@ -304,7 +304,7 @@ final class RecoveryTrial implements PeerHost {
         PacketDistributor.sendToPlayer(active.player, new Update(active.token, stage, now(), f.feet().x,
                 f.feet().y, f.feet().z, f.baseYaw(), active.player.getXRot(), (float) f.body().height(),
                 (float) f.body().lean(), (float) f.body().stamina(), f.carry().grams(), charge,
-                0, run.scene().open(), false, exit));
+                0, run.scene().open(), false, exit, CarriedNavigation.EMPTY));
     }
 
     @Override public boolean test(String name) {
