@@ -17,7 +17,9 @@ runs {
 
 tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def step = providers.gradleProperty('fieldStep').orElse('prepare').get()
-    def previous = [prepare: null, recover: 'prepare', audit: 'recover']
+    def previous = [prepare: null, recover: 'prepare', audit: 'recover',
+                    exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
+                    overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip']
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
@@ -27,10 +29,17 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
         if (workingDir.canonicalFile != work.canonicalFile) throw new GradleException('Wrong trial folder')
         work.mkdirs()
         def world = new File(work, 'trial')
+        def alternative = [overlap: 'reenter', reenter: 'overlap'][step]
+        if (alternative && new File(work, alternative + '.started').exists()) {
+            throw new GradleException('Start a fresh exchange before changing the campaign path')
+        }
         if (work.canonicalFile != work.absoluteFile || world.canonicalFile != world.absoluteFile || passed.exists()
-                || (step == 'prepare' ? world.exists() || new File(work, 'fields.sqlite').exists()
+                || (previous[step] == null ? world.exists() || new File(work, 'fields.sqlite').exists()
                 : !world.isDirectory() || !new File(work, previous[step] + '.ok').isFile())) {
-            throw new GradleException('Use a fresh fieldCase and run prepare, recover, audit in order')
+            throw new GradleException('Use a fresh fieldCase and run the selected trial stages in order')
+        }
+        if (!new File(work, step + '.started').createNewFile()) {
+            throw new GradleException('Preserve the interrupted trial. Use a fresh fieldCase.')
         }
         def neo = new File(work, 'config/neoforge-server.toml')
         if (!neo.exists()) {

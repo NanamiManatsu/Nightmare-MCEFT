@@ -44,6 +44,8 @@ Set-Location modules
 
 [维护通知和幸存结算](../tests/raid-maintenance.md)在 v7 库分开验证计划维护、普通到期、主动放弃与意外中断。
 
+[双场地连续两局](../tests/raid-depot-campaign.md)通过同一个 `runFieldServer` 入口分别复跑两次原包换手和死亡后 SCAV 捡回。按路线使用新目录，两个分支不能混跑。
+
 ## 复跑库存样例
 
 从 `modules/` 执行以下命令。每次执行都从[内置模板](src/main/resources/mceft/items.json)重建内存快照，无需客户端或世界存档。第二条命令单独复跑背包换手样例。

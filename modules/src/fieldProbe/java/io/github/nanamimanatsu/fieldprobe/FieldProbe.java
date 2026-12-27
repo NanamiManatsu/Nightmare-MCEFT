@@ -28,7 +28,10 @@ public final class FieldProbe {
     private final Path dir = Path.of(System.getProperty("mceft.field.server"));
     private final String step = System.getProperty("mceft.field.step");
     private AdmissionStore store;
-    private FieldScenario trial;
+    private interface Stage { boolean test(String name) throws Exception; }
+    private Stage trial;
+    private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
+            "overlap", "returnTrip", "finalStock").contains(step);
     private boolean passed;
     private int ticks;
 
@@ -42,7 +45,7 @@ public final class FieldProbe {
     }
 
     static void check(boolean ok, String what) {
-        if (!ok) throw new IllegalStateException("A2 " + what);
+        if (!ok) throw new IllegalStateException("M3 " + what);
     }
 
     // The deterministic test harness synchronizes small probes. Not a production server tick adapter.
@@ -57,12 +60,18 @@ public final class FieldProbe {
         try {
             var file = dir.resolve("fields.sqlite");
             var catalog = ItemCatalog.load(dir.resolve("templates"));
-            store = step.equals("prepare") ? AdmissionStore.createFields(file, catalog, 32)
-                    : AdmissionStore.openFields(file, catalog, 32);
+            if (campaign) {
+                store = step.equals("exchange") ? AdmissionStore.createScheduled(file, catalog, 32)
+                        : AdmissionStore.openScheduled(file, catalog, 32);
+                if (step.equals("exchange")) new CampaignTeams(store).seed(dir, catalog);
+            } else {
+                store = step.equals("prepare") ? AdmissionStore.createFields(file, catalog, 32)
+                        : AdmissionStore.openFields(file, catalog, 32);
+            }
             tickets.bind(store.fields());
             if (step.equals("prepare")) new TrialTeams(store).seed(dir);
         } catch (Exception ex) {
-            throw new IllegalStateException("A2 startup failed", ex);
+            throw new IllegalStateException("M3 startup failed", ex);
         }
     }
 
@@ -74,7 +83,10 @@ public final class FieldProbe {
     private void start(ServerStartedEvent event) {
         var server = event.getServer();
         WaitingArea.build(server.overworld());
-        trial = new FieldScenario(server, store, tickets, ground(server, WEST), ground(server, EAST));
+        var west = ground(server, WEST);
+        var east = ground(server, EAST);
+        trial = campaign ? new CampaignScenario(store, west, east)::test
+                : new FieldScenario(server, store, tickets, west, east)::test;
     }
 
     private void tick(ServerTickEvent.Post event) {
@@ -84,7 +96,7 @@ public final class FieldProbe {
             if (!trial.test(step)) return;
             passed = true;
         } catch (Exception | AssertionError failure) {
-            LogUtils.getLogger().error("A2 stage failed: " + step, failure);
+            LogUtils.getLogger().error("M3 stage failed " + step, failure);
         }
         trial = null;
         event.getServer().halt(false);
@@ -94,11 +106,14 @@ public final class FieldProbe {
         try {
             if (store != null) store.close();
             if (passed) {
+                if (step.equals("reconcile") || step.equals("finalStock")) {
+                    CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
+                }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("A2 {} PASS after {} server ticks", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
-            throw new IllegalStateException("A2 close failed", ex);
+            throw new IllegalStateException("M3 close failed", ex);
         }
     }
 }
