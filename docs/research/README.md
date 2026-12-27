@@ -1,6 +1,6 @@
 # 技术预研
 
-**人物动作补查**　[36 · 随包键位与个人方案](36-control-review.md) · [37 · 转向、卧倒与侧向动作](37-turning-posture.md) · [38 · 跳跃、跨越及落地](38-traversal.md) · [下次讨论与复核方法](../design/action-interactions.md)
+**人物动作补查**　[36 · 随包键位与个人方案](36-control-review.md) · [37 · 转向、卧倒与侧向动作](37-turning-posture.md) · [38 · 跳跃、跨越及落地](38-traversal.md) · [39 · 开包、松键与侧向动作](39-action-order.md) · [接入顺序与复核方法](../design/action-interactions.md)
 
 **第五轮专题**　[31 · 等级、任务线、图鉴与成就](31-character-progress.md) · [角色进度规则](../design/progression.md)
 
