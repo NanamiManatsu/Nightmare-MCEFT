@@ -97,6 +97,38 @@ def verify_maps(client, output, width, height, previous, restart):
             "Profile changed")
 
 
+def audit_rejoin(rows, players):
+    """Two live accounts each run one raid with a separate simulated actor."""
+    a, b = players
+    prefix = "00000000-0000-006b-0000-0000000000"
+    bag, cell, rig = (prefix + suffix for suffix in ("0c", "0d", "20"))
+    expected = [(1, a, "RUN_THROUGH"), (2, b, "RUN_THROUGH"),
+                (1, prefix + "02", "MISSING"), (2, prefix + "04", "MISSING")]
+    require(rows("""SELECT count(*),count(DISTINCT receipt),sum(active) FROM participants
+                    LEFT JOIN pmc_results ON id=actor""") == [(4, 4, 0)]
+            and sorted(rows("""SELECT f.batch,p.player,r.grade FROM participants p JOIN pmc_results r ON p.id=r.actor
+                               JOIN field_runs f ON p.raid=f.raid""")) == sorted(expected),
+            "Lost result, extra receipt, active participant or wrong player")
+    require(not rows("SELECT * FROM loot_moves")
+            and rows("""SELECT p.player,m.item,m.revision,m.fate FROM pmc_items m
+                        JOIN participants p ON m.actor=p.id ORDER BY m.item""")
+            == [(a, bag, 1, "CARRIED_OUT"), (a, cell, 1, "CARRIED_OUT"), (b, rig, 1, "CARRIED_OUT")],
+            "Unexpected transfer or extraction")
+    require(rows("""SELECT i.id,i.template,p.player,i.place,i.version,i.quantity,i.found FROM items i
+                    JOIN profiles p ON i.root=p.equipment ORDER BY i.id""")
+            == [(bag, "mceft:canvas_pack", a, "bag", 2, 1, 0), (rig, "mceft:field_rig", b, "rig", 2, 1, 0)]
+            and rows("""SELECT id,parent,root,place,version,quantity,charge,found FROM items
+                        WHERE template='mceft:cell'""") == [(cell, bag, None, "main", 1, 1, 72, 0)]
+            and rows("SELECT count(*) FROM items") == [(9,)]
+            and rows("""SELECT p.player,count(*),sum(i.quantity) FROM profiles p JOIN items i ON i.root=p.stash
+                        WHERE i.template='mceft:ceramic_bead' GROUP BY p.player""") == [(prefix + "02", 6, 60)],
+            "Wrong root, missing pack, charge, rig or control stash")
+    require(rows("SELECT player,trader,paid FROM insurance_orders") == [(a, "PRAPOR", 5)]
+            and rows("SELECT player,item,ended FROM policies") == [(a, cell, None)]
+            and sorted(rows("SELECT player,funding,tier FROM insurance_accounts"))
+            == sorted((player, 20, 1) for _, player, _ in expected), "Missing or duplicated premium")
+
+
 def audit_peers(root, phase, players):
     """Read the retired fixtures after the server has closed its own database."""
     from contextlib import closing
@@ -110,9 +142,12 @@ def audit_peers(root, phase, players):
 
         require(rows("PRAGMA quick_check") == [("ok",)] and not rows("PRAGMA foreign_key_check"), "Invalid store")
         recipes = {"first": [("west", 1)], "second": [("west", 1), ("west", 2)], "apart": [("east", 1), ("west", 1)]}
-        sites = recipes[phase]
+        sites = recipes["second"] if phase == "rejoin" else recipes[phase]
         require(rows("SELECT site,batch,retired FROM field_runs ORDER BY site,batch")
                 == [("mceft_fields:" + name, batch, 1) for name, batch in sites], "Unexpected field or generation")
+        if phase == "rejoin":
+            audit_rejoin(rows, players)
+            return
         count = 2 * len(sites)
         grade = "MISSING" if phase == "apart" else "RUN_THROUGH"
         require(rows("""SELECT grade, count(DISTINCT receipt),count(*),sum(active) FROM participants
@@ -176,7 +211,7 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest):
                 args = client_args(instance, java, client, manifest, guest, port, restart=phase == "second")
                 args[1:1] = ["-Dmceft.peer.client=" + str(output), "-Dmceft.peer.seat=" + str(seat),
                              "-Dmceft.field.step=" + phase, "-Dmceft.motion.controls=" + str(controls),
-                             "-Dmceft.peer.pack=true"]
+                             "-Dmceft.peer.pack=true", "-Dmceft.peer.port=" + str(port)]
                 launches.append((client, args, root / (prefix + client.name + ".log"), output / "peer.ok"))
             run_clients(launches, 255)
             require(host.wait(timeout=90) == 0 and table(root / "server" / (phase + ".ok")) == [phase],
@@ -201,10 +236,17 @@ def verify_guest(client, phase, reference, size, without_maps, previous):
     require(table(output / "mods.tsv") == sorted(expected + ["mceft\t0.1.0-SNAPSHOT", "mceft_fields\t0.1.0"]),
             "Unexpected client mod set")
     width, height = map(int, size.split("x"))
-    frames = ["LOBBY", "ENTER", "HOME", "outside", "returned"]
-    if phase != "apart":
-        frames.append("CROSS")
-    frames.append("REVEAL" if phase in ("first", "second") else "OBSERVE")
+    frames = ["LOBBY", "HOME", "outside", "returned"]
+    if phase == "rejoin":
+        frames.extend(("RUN", "SWAP", "BACK", "HOST", "witness", "witnessMap"))
+        if client.name == "client":
+            frames.append("RESUME")
+        else:
+            require(not (output / "RESUME.png").exists(), "Restored a settled player")
+    else:
+        frames.extend(("ENTER", "REVEAL" if phase in ("first", "second") else "OBSERVE"))
+        if phase != "apart":
+            frames.append("CROSS")
     for name in frames:
         verify_image(output, name, width, height)
     if without_maps:
@@ -215,7 +257,7 @@ def verify_guest(client, phase, reference, size, without_maps, previous):
         row = [int(n) for n in table(output / "names.tsv")[0].split("\t")]
         before, blocked, leaked, after = row
         require(before > 0 and after > 0 and leaked == 0, f"Name rendering mismatch {row}")
-        require((blocked == 0) == (phase == "apart"), f"Unexpected name events {row}")
+        require((blocked == 0) == (phase in ("apart", "rejoin")), f"Unexpected name events {row}")
 
 
 def run(instance, case, size, baseline, without_maps, revisit, pair):
@@ -241,7 +283,7 @@ def run(instance, case, size, baseline, without_maps, revisit, pair):
     phases = ["controls"]
     if pair:
         guests[root / "other"] = prepare_partner(root, player)
-        phases = ["first", "second"] if pair == "rounds" else ["apart"]
+        phases = ["first", "second"] if pair == "rounds" else [pair]
     print("Prepared field", case, flush=True)
     for phase in phases:
         play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest)
@@ -261,7 +303,7 @@ if __name__ == "__main__":
     parser.add_argument("case")
     parser.add_argument("--size", choices=["1280x720", "1920x1080"], default="1280x720")
     parser.add_argument("--baseline", required=True)
-    parser.add_argument("--pair", choices=["rounds", "apart"], help="two real clients for a contest or split fields")
+    parser.add_argument("--pair", choices=["rounds", "apart", "rejoin"], help="contest, split fields or live reconnect")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")
     options.add_argument("--without-maps", action="store_true", help="omit both Xaero jars from this copy only")

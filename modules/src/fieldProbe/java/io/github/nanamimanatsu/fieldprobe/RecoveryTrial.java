@@ -310,7 +310,16 @@ final class RecoveryTrial implements PeerHost {
     @Override public boolean test(String name) {
         if (stage == DONE) {
             check(++age < 200, "client failed to leave");
-            return age > 30 && server.getPlayerCount() == 0;
+            if (age <= 30 || server.getPlayerCount() != 0) return false;
+            try {
+                var files = new BoundaryPlayers(server);
+                files.saved(1, a.id, true);
+                files.saved(2, b.id, true);
+                LOG.info("C10 saved host profiles intact after both disconnects");
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException("missing host save", e);
+            }
+            return true;
         }
         check(++age < (stage == LOBBY ? 4800 : 570), "rejoin timeout " + stage);
         if (stage == LOBBY) {

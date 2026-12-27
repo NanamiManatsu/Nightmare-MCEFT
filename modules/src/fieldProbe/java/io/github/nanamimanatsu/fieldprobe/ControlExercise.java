@@ -53,9 +53,14 @@ final class ControlExercise {
     private void navigation(boolean after) throws IOException {
         if (after) {
             for (var frame : List.of("outside", "returned")) require(border(frame) == maps, "host map " + frame);
-            require(!border("ENTER"), "map at entry");
-            require(!border(!peers || phase.equals("apart") ? "OBSERVE" : "REVEAL"), "map in field");
-            if (!phase.equals("apart")) require(!border("CROSS"), "map at exit");
+            if (phase.equals("rejoin")) {
+                require(border("witness") && !border("RUN"), "map outside or inside field");
+                if (Files.exists(dir.resolve("RESUME.png"))) require(!border("RESUME"), "map on return");
+            } else {
+                require(!border("ENTER"), "map at entry");
+                require(!border(!peers || phase.equals("apart") ? "OBSERVE" : "REVEAL"), "map in field");
+                if (!phase.equals("apart")) require(!border("CROSS"), "map at exit");
+            }
         }
         if (!maps) return;
         var report = new StringBuilder();
@@ -209,6 +214,7 @@ final class ControlExercise {
 
     void enter(Minecraft mc) {
         require(input == null, "double activation");
+        if (phase.equals("rejoin")) tested = 0;
         input = new FieldInput(mc.player, keys);
         hostStep = 0;
     }
@@ -231,6 +237,25 @@ final class ControlExercise {
         for (int code : new int[]{GLFW_KEY_M, GLFW_KEY_U, GLFW_KEY_B, GLFW_KEY_R, GLFW_KEY_KP_ADD})
             tap(code);
         require(before.equals(queues(mc)), "peer shortcut leaked");
+    }
+
+    void seeHost(Minecraft mc, boolean opened) throws IOException {
+        require(!FieldNavigation.inField() && !FieldInput.owns() && saved.equals(settings(mc)), "host interfered");
+        if (!opened) {
+            picture(mc, "witness");
+            int slot = mc.player.getInventory().selected;
+            scroll(-1);
+            require(mc.player.getInventory().selected != slot, "witness wheel blocked");
+            scroll(1);
+            require(mc.player.getInventory().selected == slot, "witness wheel stuck");
+            key(GLFW_KEY_M, GLFW_PRESS);
+        } else {
+            key(GLFW_KEY_M, GLFW_RELEASE);
+            require(mc.screen != null && mc.screen.getClass().getName().startsWith("xaero.map.gui.GuiMap"),
+                    "witness lost map access");
+            picture(mc, "witnessMap");
+            mc.screen.onClose();
+        }
     }
 
     boolean checkKeys(Minecraft mc) {

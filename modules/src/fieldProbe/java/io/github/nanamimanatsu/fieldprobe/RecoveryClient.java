@@ -45,6 +45,8 @@ public final class RecoveryClient {
     private final Path dir;
     private final int n;
     private final ControlProfile profile;
+    private final ControlExercise pack;
+    private boolean scriptKey;
     private MotionKeys keys;
     private final long until = Util.getMillis() + 215_000;
     private long clock, serial, disconnected;
@@ -57,7 +59,13 @@ public final class RecoveryClient {
     private double stoppedAt;
     private long previous;
 
-    RecoveryClient(IEventBus bus, Path dir, int n, ControlProfile profile, ControlFiles.Selection selection) {
+    RecoveryClient(IEventBus bus, Path dir, int n, ControlProfile profile, ControlFiles.Selection selection,
+                   ControlExercise pack) {
+        this.pack = pack;
+        if (pack != null) NeoForge.EVENT_BUS.addListener(
+                (net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) -> {
+                    if (stage == LOBBY || stage == HOME) PeerClient.aimAtPeer(event);
+                });
         this.dir = dir;
         this.n = n;
         this.profile = profile;
@@ -105,7 +113,9 @@ public final class RecoveryClient {
 
     public static boolean key(long window, int code, int action) {
         var target = control;
-        if (target == null || window != target.mc.getWindow().getWindow()
+        // Background windows do not drive the live player's keyboard. Only this replay's
+        // own calls may drive its independent script while FieldInput guards actual hardware.
+        if (target == null || target.pack != null && !target.scriptKey || window != target.mc.getWindow().getWindow()
                 || target.mc.player != FieldPilot.local || target.mc.screen != null) return false;
         var key = MotionDevice.key(code);
         if (key == null || code == GLFW_KEY_ESCAPE || code == GLFW_KEY_F11 || code == GLFW_KEY_F2) return false;
@@ -115,7 +125,12 @@ public final class RecoveryClient {
     }
 
     private void key(int code, int action) {
-        mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), code, 0, action, 0);
+        scriptKey = true;
+        try {
+            mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), code, 0, action, 0);
+        } finally {
+            scriptKey = false;
+        }
     }
 
     private void tap(int code) {
@@ -125,6 +140,7 @@ public final class RecoveryClient {
 
     private void release() {
         control = null;
+        if (pack != null) pack.release();
         keys.focus(MotionKeys.Focus.OTHER);
         if (avatar != null) avatar.release();
         avatar = null;
@@ -200,6 +216,10 @@ public final class RecoveryClient {
             if (mc.getConnection().getOnlinePlayers().size() != expected || mc.level.players().size() != expected)
                 return false;
         }
+        if (pack != null && (stage == LOBBY || stage == HOME)) {
+            if (step == 0 && pack.host(mc, stage == HOME)) step = 3;
+            return step == 3;
+        }
         if (stage == HOST && step == 0 && !p.getInventory().getItem(9).is(Items.APPLE)) return false;
         if (step == 0) {
             if (mc.screen != null) return false;
@@ -207,8 +227,19 @@ public final class RecoveryClient {
             key(GLFW_KEY_TAB, GLFW_PRESS);
             require(mc.options.keyPlayerList.isDown() && !keys.takeInventory(), "Tab stolen in host");
             key(GLFW_KEY_TAB, GLFW_RELEASE);
+            if (pack != null && stage == HOST) {
+                pack.seeHost(mc, false);
+                step = -1;
+                age = 0;
+                return false;
+            }
             tap(GLFW_KEY_E);
             step++;
+            age = 0;
+        } else if (step == -1 && age >= 8) {
+            pack.seeHost(mc, true);
+            tap(GLFW_KEY_E);
+            step = 1;
             age = 0;
         } else if (step == 1 && mc.screen instanceof InventoryScreen && age > 3) {
             picture();
@@ -244,6 +275,11 @@ public final class RecoveryClient {
             avatar = new Avatar(player);
             keys.focus(MotionKeys.Focus.FIELD);
             control = this;
+            if (pack != null) pack.enter(mc);
+        }
+        if (pack != null) {
+            pack.update();
+            if (age >= 8) pack.peerKeys(mc);
         }
         player.setPos(view.x(), view.y(), view.z());
         player.setYRot(view.yaw());

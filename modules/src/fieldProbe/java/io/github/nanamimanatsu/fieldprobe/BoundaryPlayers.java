@@ -122,13 +122,26 @@ record BoundaryPlayers(MinecraftServer server) {
     }
 
     CompoundTag saved(int n) throws IOException {
-        var path = server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(id(n) + ".dat");
+        return saved(n, id(n), false);
+    }
+
+    CompoundTag saved(int n, java.util.UUID expected, boolean apples) throws IOException {
+        var path = server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(expected + ".dat");
         var data = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
-        check(data.getUUID("UUID").equals(id(n)) && data.getString("Dimension").equals("minecraft:overworld")
+        check(data.getUUID("UUID").equals(expected) && data.getString("Dimension").equals("minecraft:overworld")
                 && data.getInt("Score") == 100 && data.getInt("XpTotal") == 30 + n
                 && data.getFloat("Health") == 12 + n && data.getInt("foodLevel") == 10 + n
-                && data.getList("Inventory", 10).size() == 3 && data.getList("EnderItems", 10).size() == 1
+                && data.getList("Inventory", 10).size() == (apples ? 4 : 3) && data.getList("EnderItems", 10).size() == 1
                 && data.getList("active_effects", 10).size() == 1, "host file contaminated");
+        if (apples) {
+            var slots = data.getList("Inventory", 10);
+            for (int i = 0; i < slots.size(); i++) {
+                var item = slots.getCompound(i);
+                if (item.getInt("Slot") == 9 && item.getString("id").equals("minecraft:apple")
+                        && item.getInt("count") == 2) return data;
+            }
+            throw new IOException("Uninvolved player's apples lost or moved");
+        }
         return data;
     }
 }

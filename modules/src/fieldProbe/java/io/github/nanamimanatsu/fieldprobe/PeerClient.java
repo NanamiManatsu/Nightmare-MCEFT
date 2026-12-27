@@ -74,11 +74,11 @@ public final class PeerClient {
         pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack")
                 ? new ControlExercise(dir, new MotionKeys(profiles.select(selection), ignored -> {}), personal, phase)
                 : null;
-        if (pack != null && controls == null) NeoForge.EVENT_BUS.addListener(this::facePeer);
         if (phase.equals("rejoin")) {
-            new RecoveryClient(bus, dir, n, profiles.select(selection), selection);
+            new RecoveryClient(bus, dir, n, profiles.select(selection), selection, pack);
             return;
         }
+        if (pack != null && controls == null) NeoForge.EVENT_BUS.addListener(this::facePeer);
         LOG.info("C9 client {} {} profile={}", phase, n, selection);
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
                 this::bind, this::receive, this::sound));
@@ -90,7 +90,10 @@ public final class PeerClient {
 
     private void facePeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
         // Only aim the replay camera. The server checks the original host pose and inventory.
-        if (cue != LOBBY && cue != HOME && cue != ENTER) return;
+        if (cue == LOBBY || cue == HOME || cue == ENTER) aimAtPeer(event);
+    }
+
+    static void aimAtPeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
         var mc = Minecraft.getInstance();
         if (mc.screen != null || mc.level == null || mc.player == null || mc.level.players().size() != 2) return;
         for (var peer : mc.level.players()) {

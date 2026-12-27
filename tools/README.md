@@ -4,4 +4,4 @@
 
 [check_pack.py](check_pack.py) 在 Windows 上按本地分发创建一次性副本，先跑无 MCEFT 的基线，再核对配对构建。环境、命令、结果和限制见[整合包验证](../tests/pack-check.md)。`--inventory` 的复跑步骤见[整备鼠标回放](../tests/pack-inventory.md)。`--equipped` 复测[已装备容器和满仓](../tests/pack-equipment.md)。`--duo` 专用于[同服交替整备](../tests/pack-duo.md)。三项分开运行。
 
-[check_field_pack.py](check_field_pack.py) 复用基线和隔离副本，验证[单人入局和按键交接](../tests/pack-field-controls.md)。用 `--revisit` 和 `--without-maps` 分别验证[旧地图和无导航模组的环境](../tests/pack-navigation.md)。`--pair rounds` 和 `--pair apart` 用于[双人场地](../tests/pack-peers.md)。
+[check_field_pack.py](check_field_pack.py) 复用基线和隔离副本，验证[单人入局和按键交接](../tests/pack-field-controls.md)。用 `--revisit` 和 `--without-maps` 分别验证[旧地图和无导航模组的环境](../tests/pack-navigation.md)。`--pair rounds` 和 `--pair apart` 用于[双人场地](../tests/pack-peers.md)。`--pair rejoin` 用于[交替入场和重接](../tests/pack-rejoin.md)。

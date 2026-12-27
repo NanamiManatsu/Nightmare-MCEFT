@@ -12,6 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class RecoveryKeyboardMixin {
     @Inject(method = "keyPress", at = @At("HEAD"), cancellable = true)
     private void field$key(long window, int key, int scan, int action, int mods, CallbackInfo callback) {
-        if (FieldInput.keyboard(window, key, action) || RecoveryClient.key(window, key, action)) callback.cancel();
+        if (RecoveryClient.key(window, key, action) || FieldInput.keyboard(window, key, action)) callback.cancel();
     }
 }
