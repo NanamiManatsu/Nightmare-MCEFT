@@ -25,9 +25,11 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 import static io.github.nanamimanatsu.fieldprobe.FieldProbe.*;
 import static io.github.nanamimanatsu.mceft.storage.FieldRun.Outcome.ALIVE;
@@ -167,6 +169,36 @@ final class TrialGround {
 
     private Point sentry() { return new Point(guard.getX() + 0.5, guard.getY(), guard.getZ() + 0.5); }
 
+    // Capture before the first pilot moves. Reading another live entity half-way through this
+    // tick would let seat order decide whether the second pilot still sees a clear destination.
+    private Stamp occupancyStamp;
+    private Map<UUID, AABB> occupancy = Map.of();
+
+    Predicate<AABB> occupiedByOthers(FieldRun run, UUID self) {
+        check(run.key().dimension().equals(site) && run.phase() == RUNNING, "wrong field for body check");
+        if (!run.stamp().equals(occupancyStamp)) {
+            var boxes = new HashMap<UUID, AABB>();
+            for (var b : run.scene().bodies()) {
+                if (b.outcome() != ALIVE) continue;
+                var id = b.participation();
+                var live = PlayerBoundary.controller(run.key(), id);
+                Entity person = live != null ? live : actor(id);
+                check(person.level() == level && person.isAlive(), "missing body for occupancy");
+                var p = b.position();
+                boxes.put(id, person.getBoundingBox().move(
+                        p.x() - person.getX(), p.y() - person.getY(), p.z() - person.getZ()));
+            }
+            occupancy = Map.copyOf(boxes);
+            occupancyStamp = run.stamp();
+        }
+        var snapshot = occupancy;
+        check(snapshot.containsKey(self), "unknown body for occupancy");
+        return box -> {
+            for (var e : snapshot.entrySet()) if (!e.getKey().equals(self) && e.getValue().intersects(box)) return true;
+            return false;
+        };
+    }
+
     /** Commit all physical bodies and advance the clock in the same field transaction. */
     FieldRun drive(FieldRun run, Map<Session, Point> measured) {
         if (resting.isEmpty()) return await(fields.drive(run.stamp(), measured));
@@ -180,7 +212,7 @@ final class TrialGround {
             check(run.key().equals(saved.key()) && saved.atMs() == run.scene().elapsedMs()
                     && PlayerBoundary.controller(run.key(), id) == null
                     && actorMatches(run, id, body.position(), body.health()), "stale disconnected body");
-            var pos = saved.body().advance(actor(id));
+            var pos = saved.body().advance(actor(id), occupiedByOthers(run, id));
             proxies.put(id, new Point(pos.x, pos.y, pos.z));
         }
         var next = await(fields.drive(run.stamp(), measured, proxies));
@@ -264,6 +296,8 @@ final class TrialGround {
         requireCurrent(request);
         check(request.phase() == CLEANING, "cleanup not authorized");
         resting.clear();
+        occupancyStamp = null;
+        occupancy = Map.of();
         for (var entity : actors()) if (entity.getTags().contains(tag(request))) entity.discard();
         for (var p : List.of(door, door.above(), window)) place(p, null);
         if (level.getBlockEntity(crate) instanceof BarrelBlockEntity barrel) {

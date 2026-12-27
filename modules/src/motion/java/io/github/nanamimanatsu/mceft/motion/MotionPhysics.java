@@ -4,8 +4,10 @@ import io.github.nanamimanatsu.mceft.MotionGround;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
 /** Committed motion belongs to the body, independently of which entity currently represents it. */
@@ -14,11 +16,12 @@ final class MotionPhysics {
     private Vec3 momentum = Vec3.ZERO;
     private DepotObstacle route;
 
-    Traversal.Step advance(Entity actor, MotionInput keys, MotionBody body, Carry carry, Vec3 previous, float heading) {
+    Traversal.Step advance(Entity actor, MotionInput keys, MotionBody body, Carry carry, Vec3 previous,
+                           float heading, Predicate<AABB> occupied) {
         var before = traversal.state().phase();
         var obstacle = route == null ? new DepotObstacle(actor, heading) : route;
         // A crossing keeps its original geometry, but never a reference to an old player or world.
-        obstacle.bind(actor);
+        obstacle.bind(actor, occupied);
         try {
             var action = traversal.advance(keys, body, carry, Traversal.Health.NORMAL, MotionGround.grounded(actor),
                     previous.horizontalDistance() * 20, obstacle);
@@ -27,7 +30,7 @@ final class MotionPhysics {
                 momentum = new Vec3(previous.x, 0, previous.z);
             return action;
         } finally {
-            obstacle.bind(null);
+            obstacle.bind(null, null);
         }
     }
 

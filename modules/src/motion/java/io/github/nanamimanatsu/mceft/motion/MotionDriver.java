@@ -3,8 +3,11 @@ package io.github.nanamimanatsu.mceft.motion;
 import io.github.nanamimanatsu.mceft.MotionGround;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.EntityEvent;
+
+import java.util.function.Predicate;
 
 /** One authoritative body. The solo client and the field server supply only an input sample and the current load. */
 public final class MotionDriver {
@@ -70,10 +73,10 @@ public final class MotionDriver {
         }
 
         /** The stand-in has no AI or native gravity. Advance exactly once per live field tick. */
-        public Vec3 advance(Entity proxy) {
+        public Vec3 advance(Entity proxy, Predicate<AABB> occupied) {
             project(proxy);
             proxy.setDeltaMovement(impulse);
-            var action = physics.advance(proxy, MotionInput.STOP, body, load, Vec3.ZERO, heading);
+            var action = physics.advance(proxy, MotionInput.STOP, body, load, Vec3.ZERO, heading, occupied);
             body.advance(load, MotionInput.STOP, ignored -> false);
             var delta = physics.move(proxy, action, Vec3.ZERO, v -> v);
             impulse = proxy.getDeltaMovement();
@@ -122,6 +125,10 @@ public final class MotionDriver {
     public void release() { avatar.release(); }
 
     public Frame advance(MotionMailbox.Sample sample, Carry carry) {
+        return advance(sample, carry, ignored -> false);
+    }
+
+    public Frame advance(MotionMailbox.Sample sample, Carry carry, Predicate<AABB> occupied) {
         if (detached) throw new IllegalStateException("Inactive controller");
         load = carry;
         float aim = body.prone() ? avatar.turn(player.getYRot(), sample.yaw()) : sample.yaw();
@@ -135,7 +142,7 @@ public final class MotionDriver {
         var side = lateral.advance(sample.keys(), body, floor, previous.horizontalDistance(),
                 before.phase() != Traversal.Phase.FREE, (step, prone) -> avatar.lateral(toSide, step, prone, aim));
         var action = physics.advance(player, side.owns() ? MotionInput.STOP : sample.keys(), body, carry,
-                previous, bodyYaw);
+                previous, bodyYaw, occupied);
         var access = action.controls().actions().contains(MotionInput.Action.PRONE)
                 ? avatar.entry(aim, MotionGround.grounded(player)) : Prone.Access.OPEN;
         var move = body.advance(carry, side.owns() ? MotionInput.IDLE : action.controls(), avatar::fits, access);

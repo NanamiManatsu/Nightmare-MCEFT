@@ -21,6 +21,7 @@ public final class FieldPilot {
     private static final Map<ServerPlayer, FieldPilot> pilots = new IdentityHashMap<>();
     private final AdmissionStore store;
     private final ServerPlayer player;
+    private final TrialGround site;
     private final MotionDriver driver;
     private MotionMailbox inputs;
     private PeerPresses presses;
@@ -36,6 +37,7 @@ public final class FieldPilot {
         check(PlayerBoundary.inside(player) && !pilots.containsKey(player), "invalid pilot");
         this.store = store;
         this.player = player;
+        this.site = site;
         this.session = session;
         player.setYRot(-90);
         player.setXRot(0);
@@ -125,7 +127,8 @@ public final class FieldPilot {
         check(pilots.get(player) == this && listener.key().equals(run.key())
                 && PlayerBoundary.controller(run.key(), listener.actor()) == player
                 && await(store.fields().accepts(run.stamp(), listener)), "stale pilot");
-        frame = driver.advance(presses.sample(inputs.take(), run.scene().elapsedMs()), carry());
+        frame = driver.advance(presses.sample(inputs.take(), run.scene().elapsedMs()), carry(),
+                site.occupiedByOthers(run, listener.actor()));
         feet.update(frame);
         var pos = frame.feet();
         return new FieldRun.Point(pos.x, pos.y, pos.z);

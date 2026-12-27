@@ -35,7 +35,8 @@ public final class FieldProbe {
     private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
     private final boolean handoff = "handoff".equals(step);
-    private final boolean motion = network || handoff || "motion".equals(step);
+    private final boolean landing = "landing".equals(step);
+    private final boolean motion = network || handoff || landing || "motion".equals(step);
     private PeerHost peers;
     private boolean passed;
     private int ticks;
@@ -113,7 +114,8 @@ public final class FieldProbe {
             trial = peers::test;
             return;
         }
-        trial = handoff ? new HandoffScenario(server, store, west, east)::test
+        trial = landing ? new LandingScenario(server, store, west, east)::test
+                : handoff ? new HandoffScenario(server, store, west, east)::test
                 : motion ? new MotionScenario(server, store, west, east)::test
                 : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
@@ -135,6 +137,17 @@ public final class FieldProbe {
         event.getServer().halt(false);
     }
 
+    private String trialName() {
+        if ("controls".equals(step)) return "C15";
+        if ("rejoin".equals(step)) return "C10";
+        if (network) return "C9";
+        if (landing) return "C25";
+        if (handoff) return "C23";
+        if (motion) return "C8";
+        if (boundary) return "C7";
+        return campaign ? "C6" : "A2";
+    }
+
     private void stopped(ServerStoppedEvent event) {
         try {
             if (store != null) store.close();
@@ -143,7 +156,7 @@ public final class FieldProbe {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "controls".equals(step) ? "C15" : "rejoin".equals(step) ? "C10" : network ? "C9" : handoff ? "C23" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", trialName(), step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);
