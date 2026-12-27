@@ -34,6 +34,13 @@ public final class MotionBody {
     private Prone.Denied denied = Prone.Denied.NONE;
 
     public boolean prone() { return prone; }
+    public double height() { return height; }
+    public double stamina() { return stamina; }
+    public boolean sprinting() { return sprint; }
+
+    void pay(Carry carry, double cost) {
+        if (cost > 0) spend(cost, .1, carry);
+    }
 
     public MotionBody(Carry carry, double initialStamina) {
         if (!Double.isFinite(initialStamina)) throw new IllegalArgumentException("Invalid stamina");
@@ -70,6 +77,7 @@ public final class MotionBody {
                 continue;
             }
             switch (action) {
+                case JUMP -> request(1, false, fits);
                 case PRONE -> {
                     denied = access.entry();
                     if (denied == Prone.Denied.NONE) {
@@ -212,12 +220,16 @@ public final class MotionBody {
     }
 
     public State finish(Carry carry, double distance, double allowedLean) {
+        return finish(carry, distance, allowedLean, false);
+    }
+
+    public State finish(Carry carry, double distance, double allowedLean, boolean committed) {
         lean = Math.copySign(Math.min(Math.abs(lean), Math.abs(allowedLean)), lean);
         boolean moving = distance > 1e-5;
-        double cost = sprint ? 4 * (1 + carry.load()) : moving ? (prone ? 1 : carry.walkingCost(height)) : 0;
+        double cost = committed ? 0 : sprint ? 4 * (1 + carry.load()) : moving ? (prone ? 1 : carry.walkingCost(height)) : 0;
         if (cost > 0) {
             spend(cost * DT, sprint ? 1 : .1, carry);
-        } else if (recoveryWait > 0) {
+        } else if (committed || recoveryWait > 0) {
             recoveryWait = Math.max(0, recoveryWait - DT);
         } else {
             double rate = prone ? carry.recovery(1) * 1.45 : carry.recovery(height);

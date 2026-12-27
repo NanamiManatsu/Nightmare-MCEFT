@@ -43,8 +43,17 @@ final class DepotHud {
         text(g, 120, y + 48, WHITE, String.format(Locale.ROOT, "%.0f/%.1f", state.stamina(), state.capacity()));
         String contact = visit == null || visit.step() == null ? "—" : visit.step().sequence() + "  " + visit.step().floor();
         text(g, 15, y + 62, MUTED, String.format(Locale.ROOT, "%.2f 格   落脚 %s", frame.distance(), contact));
-        text(g, 15, y + 74, GOLD, state.obstructed() ? "上方空间不足" : state.lean() < 0 ? "左倾"
-                : state.lean() > 0 ? "右倾" : state.stopped() ? "停步" : "前门  /  低顶  /  台阶");
+        String hint = switch (frame.traversal().phase()) {
+            case WINDUP -> "准备起跳";
+            case JUMP -> "跳跃";
+            case CLIMB -> "攀爬";
+            case VAULT -> "翻越";
+            case FALL -> "下落";
+            case FREE -> state.obstructed() ? "上方空间不足" : state.lean() < 0 ? "左倾"
+                    : state.lean() > 0 ? "右倾" : state.stopped() ? "停步"
+                    : run.route == DepotRoute.AIR ? "空格  /  起跳或越障" : "前门  /  低顶  /  台阶";
+        };
+        text(g, 15, y + 74, GOLD, hint);
         if (!Depot.CHECK) {
             int x = g.guiWidth() - 172;
             int top = g.guiWidth() < 420 ? 48 : 10;

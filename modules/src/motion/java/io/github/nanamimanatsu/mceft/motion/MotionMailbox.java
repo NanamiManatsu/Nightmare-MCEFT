@@ -10,6 +10,7 @@ import java.util.List;
 public final class MotionMailbox {
     public record Sample(MotionInput keys, float yaw, float pitch) {}
     private final List<MotionInput.Action> pending = new ArrayList<>();
+    private final List<MotionInput.Space> space = new ArrayList<>();
     private MotionInput held = MotionInput.STOP;
     private int age, pendingLean;
     private boolean barrier;
@@ -26,10 +27,20 @@ public final class MotionMailbox {
         if (input.blocked()) {
             barrier = true;
             pending.clear();
+            space.clear();
             pendingLean = 0;
         } else if (input.fineLean() != 0 || input.right() != 0) {
             pendingLean = input.fineLean();
         }
+        if (space.size() + input.space().size() > 32) {
+            barrier = true;
+            pending.clear();
+            space.clear();
+            pendingLean = 0;
+            held = MotionInput.STOP;
+            return;
+        }
+        space.addAll(input.space());
         age = 0;
         held = input.held();
         for (var action : input.actions()) if (pending.size() < 32) pending.add(action);
@@ -39,6 +50,7 @@ public final class MotionMailbox {
         if (++age > 5) {
             held = MotionInput.STOP;
             pending.clear();
+            space.clear();
             pendingLean = 0;
         }
         if (barrier) {
@@ -47,9 +59,10 @@ public final class MotionMailbox {
         }
         int lean = pendingLean != 0 ? pendingLean : held.fineLean();
         pendingLean = 0;
-        var input = pending.isEmpty() && lean == held.fineLean() ? held
-                : new MotionInput(held.forward(), held.right(), lean, held.blocked(), pending);
+        var input = pending.isEmpty() && space.isEmpty() && lean == held.fineLean() ? held
+                : new MotionInput(held.forward(), held.right(), lean, held.blocked(), pending, space);
         pending.clear();
+        space.clear();
         return new Sample(input, yaw, pitch);
     }
 }

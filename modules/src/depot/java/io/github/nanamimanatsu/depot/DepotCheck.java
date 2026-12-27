@@ -22,7 +22,7 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
 final class DepotCheck {
-    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
+    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, AIRBORNE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
         FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
     private static String shot;
     private final DepotSession run;
@@ -33,6 +33,7 @@ final class DepotCheck {
             + "\ttarget_h\tobstructed\ttarget_lean\tselected_pace\twalk_limit\tblocks_s\tground\tgait\tstep_ms\tmap_ms\tcamera_z\troll\tfine_axis\n");
     private Stage stage = Stage.READY;
     private DepotPostureCheck posture;
+    private DepotAirCheck air;
     private int since, lastTick, bagStage, lastClick;
     private long lastPlayed;
     private int acceptedSteps, dispatches;
@@ -48,7 +49,7 @@ final class DepotCheck {
         Depot.message = target.name();
     }
 
-    private static void key(int code, int action) {
+    static void key(int code, int action) {
         var mc = Minecraft.getInstance();
         mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), code, 0, action, 0);
     }
@@ -65,7 +66,7 @@ final class DepotCheck {
         mc.player.getInventory().selected = 2;
     }
 
-    // The first visit exercises an early exit while W is held, before the nine complete routes.
+    // The first visit exercises an early exit while W is held, before the complete routes.
     void interruptWalk() {
         if (stage == Stage.READY) {
             key(GLFW_KEY_W, GLFW_PRESS);
@@ -153,7 +154,7 @@ final class DepotCheck {
         var route = run.route;
         int age = frame.tick() - since;
         double x = frame.feet().x;
-        require(age < (stage == Stage.POSTURE ? 420 : 240) || stage == Stage.HOLD, "no progress");
+        require(age < (stage == Stage.POSTURE || stage == Stage.AIRBORNE ? 420 : 240) || stage == Stage.HOLD, "no progress");
         switch (stage) {
             case READY -> {
                 if (age < 22 || mc.screen != null) return;
@@ -174,6 +175,11 @@ final class DepotCheck {
                     next(Stage.DEFAULT_LEAN);
                     return;
                 }
+                if (route == AIR) {
+                    air = new DepotAirCheck(run);
+                    next(Stage.AIRBORNE);
+                    return;
+                }
                 if (route == CRAWL) {
                     posture = new DepotPostureCheck(run);
                     next(Stage.POSTURE);
@@ -184,6 +190,9 @@ final class DepotCheck {
                 beforeWalk = body.stamina();
                 key(GLFW_KEY_W, GLFW_PRESS);
                 next(Stage.WALK);
+            }
+            case AIRBORNE -> {
+                if (air.step(mc, frame)) next(Stage.WALK);
             }
             case POSTURE -> {
                 if (posture.step(mc, frame)) next(Stage.WALK);

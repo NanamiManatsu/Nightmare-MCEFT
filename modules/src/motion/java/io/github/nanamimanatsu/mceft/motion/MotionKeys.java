@@ -19,6 +19,7 @@ public final class MotionKeys {
     private final ControlRouter router;
     private final Consumer<ControlRouter.Signal> trace;
     private final List<Edge> edges = new ArrayList<>();
+    private final List<MotionInput.Space> space = new ArrayList<>();
     private Focus focus = Focus.FIELD;
     private ControlProfile profile;
     private double fraction;
@@ -43,6 +44,7 @@ public final class MotionKeys {
         router.select(next, this::enabled);
         profile = next;
         edges.clear();
+        space.clear();
         fraction = leanTap = 0;
         inventory = discard = false;
     }
@@ -98,6 +100,16 @@ public final class MotionKeys {
         trace.accept(event);
         var phase = event.phase();
         long id = event.id();
+        if (event.name().equals("Jump") || event.name().equals("Vaulting")) {
+            if (phase == END) return; // Jump FIRE already carries the duration of the same press.
+            var edge = phase == CANCEL ? MotionInput.Phase.CANCEL :
+                    phase == START ? MotionInput.Phase.DOWN : MotionInput.Phase.UP;
+            if (space.size() >= 32) {
+                space.clear();
+                space.add(new MotionInput.Space(id, MotionInput.Phase.CANCEL, 0));
+            } else space.add(new MotionInput.Space(id, edge, event.elapsed()));
+            return;
+        }
         if (phase == CANCEL) {
             boolean queued = edges.removeIf(e -> e.id == id);
             if (!queued && event.name().equals("LeanLockLeft")) add(id, RELEASE_LEFT);
@@ -116,7 +128,6 @@ public final class MotionKeys {
                     case "Sprint" -> add(id, SPRINT);
                     case "Duck" -> add(id, CROUCH);
                     case "Prone" -> add(id, PRONE);
-                    case "Jump" -> { if (event.elapsed() <= 600) add(id, JUMP); }
                     case "NextWalkPose" -> add(id, RAISE);
                     case "PreviousWalkPose" -> add(id, LOWER);
                     case "Next" -> add(id, FASTER);
@@ -146,8 +157,9 @@ public final class MotionKeys {
         if (lean == 0) lean = leanTap;
         leanTap = 0;
         var input = new MotionInput(router.axis("MoveY"), lean != 0 ? 0 : side, lean, false,
-                edges.stream().map(Edge::action).toList());
+                edges.stream().map(Edge::action).toList(), space);
         edges.clear();
+        space.clear();
         return input;
     }
 }

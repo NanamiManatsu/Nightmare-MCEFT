@@ -1,0 +1,192 @@
+package io.github.nanamimanatsu.mceft.motion;
+
+import java.util.List;
+
+/** One server-owned press stream and one physical action per actor. Advance once, then report contact. */
+public final class Traversal {
+    public enum Phase { FREE, WINDUP, JUMP, VAULT, CLIMB, FALL }
+    public enum Reject { NONE, LONG_PRESS, AIR, HEALTH, STAMINA, OBSTRUCTED, CANCELLED }
+    public record Health(boolean medicating, boolean treatingLeg, boolean noJump,
+                         boolean noCrossing, int injuredLegs, int freeHands) {
+        public static final Health NORMAL = new Health(false, false, false, false, 0, 2);
+        public Health {
+            if (injuredLegs < 0 || injuredLegs > 2 || freeHands < 0 || freeHands > 2)
+                throw new IllegalArgumentException("Invalid limb count");
+        }
+        boolean jump() { return !medicating && !treatingLeg && !noJump; }
+    }
+    public record State(Phase phase, Reject reject, long id, int prepared, int jumps, int vaults, int climbs,
+                        int landings, int interrupted, int injuredDamage, int slowTicks, double hands) {}
+    public record Step(MotionInput controls, Phase phase, double speedFactor, double forward, double up) {
+        public boolean crossing() { return phase == Phase.VAULT || phase == Phase.CLIMB; }
+    }
+
+    private Phase phase = Phase.FREE;
+    private Reject reject = Reject.NONE;
+    private long seen, pending, id;
+    private int prepared, jumps, vaults, climbs, landings, interrupted, injuredDamage;
+    private int slowTicks, waitTicks, index, armWait;
+    private double hands = 80, lift, speed;
+    private boolean airborne;
+    private Crossing.Plan plan;
+    private Crossing.Space path;
+
+    public State state() {
+        return new State(phase, reject, id, prepared, jumps, vaults, climbs, landings, interrupted,
+                injuredDamage, slowTicks, hands);
+    }
+
+    public Step advance(MotionInput keys, MotionBody body, Carry carry, Health health, boolean floor,
+                        double horizontalSpeed, Crossing.Space space) {
+        double factor = slowTicks == 0 ? 1 : .70;
+        if (slowTicks > 0) slowTicks--;
+        if (armWait > 0) armWait--;
+        else hands = Math.min(80, hands + 2.1 / 20);
+        if (keys.blocked()) {
+            pending = 0;
+            if (phase == Phase.WINDUP) cancel(Reject.CANCELLED);
+        }
+        if (phase != Phase.FREE) {
+            for (var e : keys.space()) seen = Math.max(seen, e.id());
+            if (phase == Phase.WINDUP) {
+                if (!floor) cancel(Reject.AIR);
+                else if (!health.jump()) cancel(Reject.HEALTH);
+                else if (!eligible(body, carry)) cancel(Reject.STAMINA);
+                else if (--waitTicks == 0) takeOff(body, carry, health);
+            }
+            return committed();
+        }
+        boolean rise = false;
+        for (var edge : keys.space()) {
+            if (phase != Phase.FREE || rise) {
+                seen = Math.max(seen, edge.id());
+                continue;
+            }
+            if (edge.phase() == MotionInput.Phase.CANCEL) {
+                if (pending <= edge.id()) pending = 0;
+                seen = Math.max(seen, edge.id());
+            } else if (edge.phase() == MotionInput.Phase.DOWN) {
+                if (edge.id() <= seen) continue;
+                pending = seen = edge.id();
+                reject = Reject.NONE;
+            } else if (pending == edge.id()) {
+                // Recheck even when release is delivered within the same server sample as the press.
+                if (cross(keys, body, carry, health, floor, space)) break;
+                id = pending;
+                pending = 0;
+                if (edge.millis() > 600) reject = Reject.LONG_PRESS;
+                else if (body.prone() || !Jump.mayLaunch(body.height())) rise = true;
+                else if (!floor) reject = Reject.AIR;
+                else if (!health.jump()) reject = Reject.HEALTH;
+                else if (!eligible(body, carry)) reject = Reject.STAMINA;
+                else {
+                    speed = horizontalSpeed;
+                    waitTicks = Jump.windup(speed);
+                    prepared++;
+                    if (waitTicks == 0) takeOff(body, carry, health);
+                    else phase = Phase.WINDUP;
+                }
+            }
+        }
+        if (pending != 0) cross(keys, body, carry, health, floor, space);
+        if (phase != Phase.FREE) return committed();
+        var control = rise ? new MotionInput(keys.forward(), keys.right(), false, List.of(MotionInput.Action.JUMP)) : keys;
+        return new Step(control, Phase.FREE, factor, 0, 0);
+    }
+
+    private static boolean eligible(MotionBody body, Carry carry) {
+        return Math.min(body.stamina(), carry.capacity()) > 15 && !carry.overloaded();
+    }
+
+    private boolean cross(MotionInput keys, MotionBody body, Carry carry, Health health, boolean floor,
+                          Crossing.Space space) {
+        if (keys.forward() <= 0 || !floor || body.prone() || !eligible(body, carry)
+                || health.noCrossing || health.medicating || health.treatingLeg) return false;
+        var candidate = Crossing.choose(space, carry, body.height() < .6, body.sprinting(),
+                health.freeHands, hands);
+        if (candidate == null) return false;
+        path = space;
+        plan = candidate;
+        id = pending;
+        pending = 0;
+        index = 0;
+        body.pay(carry, plan.legsCost());
+        hands = Math.max(0, hands - plan.handsCost());
+        if (plan.handsCost() > 0) armWait = 2;
+        if (plan.climb()) {
+            climbs++;
+            phase = Phase.CLIMB;
+        } else {
+            vaults++;
+            phase = Phase.VAULT;
+        }
+        return true;
+    }
+
+    private void takeOff(MotionBody body, Carry carry, Health health) {
+        phase = Phase.JUMP;
+        lift = Jump.velocity(speed, carry);
+        body.pay(carry, carry.jumpCost(health.injuredLegs > 0));
+        jumps++;
+    }
+
+    private void cancel(Reject reason) {
+        reject = reason;
+        interrupted++;
+        phase = Phase.FREE;
+    }
+
+    private Step committed() {
+        if (phase == Phase.JUMP) {
+            // Integrate a 50 ms interval in blocks. Horizontal momentum stays in the world frame.
+            double dy = (lift - .5 * 9.81 / 20) / 20;
+            lift -= 9.81 / 20;
+            return new Step(MotionInput.STOP, phase, 0, 0, dy);
+        }
+        if (phase == Phase.CLIMB || phase == Phase.VAULT) {
+            var from = plan.path().get(index);
+            var to = plan.path().get(++index);
+            if (path.supported(plan.path().getLast()) && path.clear(from, to)) {
+                return new Step(MotionInput.STOP, phase, 0, to.forward() - from.forward(), to.up() - from.up());
+            }
+            abortPath();
+        }
+        return new Step(MotionInput.STOP, phase, 0, 0, 0);
+    }
+
+    private void abortPath() {
+        interrupted++;
+        reject = Reject.OBSTRUCTED;
+        phase = Phase.FALL;
+        plan = null;
+        path = null;
+    }
+
+    /** floor is actual support after moving. Do not infer landing from a target point or a timer. */
+    public void contact(boolean floor, boolean ceiling, boolean blockedPath, Health health) {
+        if (!floor) airborne = true;
+        if (phase == Phase.JUMP) {
+            if (ceiling) lift = Math.min(0, lift);
+            if (floor && (airborne || ceiling || lift <= 0)) {
+                if (airborne) {
+                    landings++;
+                    injuredDamage += 3 * health.injuredLegs;
+                    slowTicks = 8;
+                } else {
+                    reject = Reject.OBSTRUCTED;
+                    interrupted++;
+                }
+                phase = Phase.FREE;
+            }
+        } else if (phase == Phase.CLIMB || phase == Phase.VAULT) {
+            if (blockedPath) abortPath();
+            else if (index == plan.path().size() - 1) {
+                phase = floor ? Phase.FREE : Phase.FALL;
+                path = null;
+                plan = null;
+            }
+        }
+        if (phase == Phase.FALL && floor) phase = Phase.FREE;
+        if (floor) airborne = false;
+    }
+}

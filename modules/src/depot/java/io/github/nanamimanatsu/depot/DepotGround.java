@@ -55,6 +55,13 @@ final class DepotGround {
                 put(x, 2, z, SEA_LANTERN);
             }
         }
+        if (route == DepotRoute.AIR) {
+            for (int z = -1; z <= 1; z++) {
+                put(5, 0, z, IRON_BARS);
+                put(8, 0, z, POLISHED_DEEPSLATE);
+                put(9, 0, z, POLISHED_DEEPSLATE);
+            }
+        }
         if (route == DepotRoute.CRAWL) {
             for (int x = 4; x < 9; x++) {
                 put(x, 1, 0, x < 7 ? SMOOTH_STONE.defaultBlockState()

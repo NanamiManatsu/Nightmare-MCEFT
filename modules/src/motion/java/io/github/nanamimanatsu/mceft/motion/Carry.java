@@ -16,6 +16,10 @@ public record Carry(int grams, int strength, int endurance) {
     }
 
     public double load() { return progress(26, 77); }
+    public double walkLoad() { return progress(45, 86); }
+    public double jumpCost(boolean injured) {
+        return 14 * (1 + load()) * (1 - Math.min(.006 * endurance, .30)) * (injured ? 2 : 1);
+    }
     public boolean heavy() { return grams > threshold(26); }
     public boolean overloaded() { return grams >= threshold(77); }
     public double walkBase() { return .625 + .092 * strength / 60; }
@@ -39,7 +43,7 @@ public record Carry(int grams, int strength, int endurance) {
             double posture = switch (band) { case 0 -> 1; case 1 -> .83; case 2 -> .66; default -> .5; };
             return (.17 + .53 * load()) * posture;
         }
-        double q = progress(45, 86);
+        double q = walkLoad();
         return q > 0 ? .2 + .3 * q : 0;
     }
 }
