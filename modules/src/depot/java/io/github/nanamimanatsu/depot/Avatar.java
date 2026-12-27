@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.depot;
 
 import io.github.nanamimanatsu.mceft.motion.Prone;
+import io.github.nanamimanatsu.mceft.motion.Lateral;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -44,6 +45,31 @@ final class Avatar {
         var hit = player.level().clip(new ClipContext(point.add(0, .51, 0), point.add(0, -.55, 0),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         return hit.getType() == HitResult.Type.MISS ? Double.NaN : hit.getLocation().y;
+    }
+
+    Lateral.Reason lateral(Vec3 right, double delta, boolean lying, float yaw) {
+        var step = right.scale(delta);
+        if (!player.level().noCollision(player, player.getBoundingBox().deflate(1e-6).expandTowards(step)))
+            return Lateral.Reason.NO_ROOM;
+        if (lying && Prone.fraction(this::clear, step.x, step.z, yaw) < 1)
+            return Lateral.Reason.NO_ROOM;
+        var along = new Vec3(0, 0, 1).yRot((float) -Math.toRadians(yaw));
+        for (int i = lying ? -1 : 0; i <= (lying ? 1 : 0); i++) {
+            var foot = step.add(along.scale(i * Prone.END));
+            double support = floor(foot.x, foot.z);
+            if (!Double.isFinite(support) || Math.abs(support - player.getY()) > .5)
+                return Lateral.Reason.NO_SUPPORT;
+        }
+        return Lateral.Reason.NONE;
+    }
+
+    double lean(double amount, float yaw) {
+        double permitted = limit(player, player.getEyePosition(), yaw, amount);
+        if (prone && permitted != 0) {
+            Vec3 right = shift(yaw, 1).normalize();
+            if (lateral(right, permitted * .20, true, yaw) != Lateral.Reason.NONE) return 0;
+        }
+        return permitted;
     }
 
     Prone.Access entry(float yaw, boolean grounded) {

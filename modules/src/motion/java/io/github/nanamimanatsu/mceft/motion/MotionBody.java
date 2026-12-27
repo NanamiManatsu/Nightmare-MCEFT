@@ -37,6 +37,17 @@ public final class MotionBody {
     public double height() { return height; }
     public double stamina() { return stamina; }
     public boolean sprinting() { return sprint; }
+    public boolean preparingSprint() { return starting; }
+    public double lean() { return lean; }
+
+    void center() { leanTarget = 0; }
+
+    void slide() {
+        endSprint();
+        stride.stop();
+        target = lean = leanTarget = 0;
+        remember = false;
+    }
 
     void pay(Carry carry, double cost) {
         if (cost > 0) spend(cost, .1, carry);
@@ -71,6 +82,9 @@ public final class MotionBody {
             if (prone) {
                 switch (action) {
                     case PRONE, JUMP -> rise(preProne, fits);
+                    case LEFT, RIGHT, HOLD_LEFT, HOLD_RIGHT, RELEASE_LEFT, RELEASE_RIGHT -> {
+                        if (input.forward() == 0 && input.right() == 0) tilt(action);
+                    }
                     case CROUCH, LOWER, RAISE -> rise(0, fits);
                     default -> { }
                 }
@@ -133,20 +147,14 @@ public final class MotionBody {
                         request(next, true, fits);
                     }
                 }
-                case HOLD_LEFT, HOLD_RIGHT -> {
-                    if (!sprint && !starting) leanTarget = action == MotionInput.Action.HOLD_LEFT ? -1 : 1;
-                }
-                case RELEASE_LEFT -> { if (leanTarget < 0) leanTarget = 0; }
-                case RELEASE_RIGHT -> { if (leanTarget > 0) leanTarget = 0; }
-                case LEFT, RIGHT -> {
-                    if (!sprint && !starting) {
-                        int sign = action == MotionInput.Action.LEFT ? -1 : 1;
-                        leanTarget = leanTarget * sign > 0 ? 0 : sign;
-                    }
+                case LEFT, RIGHT, HOLD_LEFT, HOLD_RIGHT, RELEASE_LEFT, RELEASE_RIGHT -> {
+                    if (!sprint && !starting) tilt(action);
                 }
             }
         }
         if (prone) {
+            if (input.forward() != 0 || input.right() != 0) lean = leanTarget = 0;
+            else adjustLean(input);
             if (!access.health().crawl()) {
                 if (input.forward() != 0 || input.right() != 0) denied = Prone.Denied.CRAWL;
                 stride.stop();
@@ -154,7 +162,7 @@ public final class MotionBody {
                 // Project scale pending animation calibration: one block/s with the normal unloaded gait.
                 stride.update(input, effectivePace(carry) * 1.6 * DT, carry.inertia());
             }
-            return new Move(stride.forward, stride.right, 0, 0, false, true);
+            return new Move(stride.forward, stride.right, 0, lean, false, true);
         }
         if (carry.overloaded()) target = Math.min(.9, target);
         if (target > height && !fits.test(target)) {
@@ -177,16 +185,31 @@ public final class MotionBody {
                 if (rapidCost > 0) spend(rapidCost, 1, carry);
             }
         }
-        // The reference advances 0.1 on a ±5 axis and waits if the visible pose trails by 1.
-        // Quantize just the target so reversing the same number of ticks returns exactly to zero.
-        if (input.fineLean() != 0 && !sprint && !starting && Math.abs(leanTarget - lean) < .2 - 1e-9) {
-            leanTarget = Math.clamp(Math.round(leanTarget * 50) + input.fineLean(), -50, 50) / 50.0;
-        }
-        lean = toward(lean, leanTarget, .25);
+        if (!sprint && !starting) adjustLean(input);
         // These conversion factors tune Minecraft blocks/tick, not the scale of the reference display.
         double speed = sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height);
         stride.update(input, speed * 6.4 * DT, carry.inertia());
         return new Move(stride.forward, stride.right, height, lean, sprint, false);
+    }
+
+    private void tilt(MotionInput.Action action) {
+        switch (action) {
+            case HOLD_LEFT, HOLD_RIGHT -> leanTarget = action == MotionInput.Action.HOLD_LEFT ? -1 : 1;
+            case RELEASE_LEFT -> { if (leanTarget < 0) leanTarget = 0; }
+            case RELEASE_RIGHT -> { if (leanTarget > 0) leanTarget = 0; }
+            case LEFT, RIGHT -> {
+                int sign = action == MotionInput.Action.LEFT ? -1 : 1;
+                leanTarget = leanTarget * sign > 0 ? 0 : sign;
+            }
+            default -> throw new IllegalArgumentException("Not a lean request");
+        }
+    }
+
+    private void adjustLean(MotionInput input) {
+        // The reference advances 0.1 on a ±5 axis and waits if the visible pose trails by 1.
+        if (input.fineLean() != 0 && Math.abs(leanTarget - lean) < .2 - 1e-9)
+            leanTarget = Math.clamp(Math.round(leanTarget * 50) + input.fineLean(), -50, 50) / 50.0;
+        lean = toward(lean, leanTarget, .25);
     }
 
     private void rise(double wanted, DoublePredicate fits) {
@@ -197,6 +220,7 @@ public final class MotionBody {
             return;
         }
         prone = false;
+        lean = leanTarget = 0;
         stride.stop();
         target = next;
     }

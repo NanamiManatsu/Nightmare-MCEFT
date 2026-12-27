@@ -36,7 +36,7 @@ public final class DepotControls {
     private final Avatar avatar;
     private final DepotSession session;
     private Screen bag;
-    private double previousLean, lean;
+    private double previousLean, lean, previousRoll, roll;
     private final HeadLook head = new HeadLook();
     private long cameraTime;
     private boolean focused = Depot.CHECK || MC.isWindowActive();
@@ -242,9 +242,11 @@ public final class DepotControls {
         if (!owns(player)) return false;
         var frame = active.session.frame;
         active.previousLean = active.lean;
+        active.previousRoll = active.roll;
         if (frame != null) {
             var pos = frame.feet();
             active.lean = frame.body().lean();
+            active.roll = frame.lateral().roll();
             active.avatar.apply(frame.body().height(), frame.body().sprint(), frame.body().prone());
             if (frame.turnBlocked()) player.setYRot(frame.baseYaw());
             player.setPos(pos.x, pos.y, pos.z);
@@ -254,6 +256,10 @@ public final class DepotControls {
         }
         player.setDeltaMovement(Vec3.ZERO);
         return true;
+    }
+
+    public static float roll(float partialTick) {
+        return active == null ? 0 : (float) (45 * (active.previousRoll + (active.roll - active.previousRoll) * partialTick));
     }
 
     public static Vec3 offset(Vec3 eye, float yaw, float partialTick) {

@@ -2,6 +2,7 @@ package io.github.nanamimanatsu.depot;
 
 import io.github.nanamimanatsu.mceft.motion.Carry;
 import io.github.nanamimanatsu.mceft.motion.Traversal;
+import io.github.nanamimanatsu.mceft.motion.Lateral;
 import io.github.nanamimanatsu.mceft.motion.Loadout;
 import io.github.nanamimanatsu.mceft.motion.MotionBody;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
@@ -14,7 +15,8 @@ import java.util.UUID;
 final class DepotSession {
     record Frame(int tick, Vec3 feet, boolean ground, double distance, double horizontalSpeed,
                  double eye, double collider,
-                 boolean inWall, float baseYaw, float bodyYaw, boolean turnBlocked, Carry carry, MotionInput input, MotionBody.State body, Traversal.State traversal) {}
+                 boolean inWall, float baseYaw, float bodyYaw, boolean turnBlocked, Carry carry, MotionInput input, MotionBody.State body, Traversal.State traversal,
+                 Lateral.State lateral) {}
 
     final UUID owner;
     final DepotRoute route;

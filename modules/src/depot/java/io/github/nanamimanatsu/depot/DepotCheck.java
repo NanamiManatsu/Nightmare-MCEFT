@@ -22,7 +22,7 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
 final class DepotCheck {
-    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, AIRBORNE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
+    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, AIRBORNE, LANE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
         FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
     private static String shot;
     private final DepotSession run;
@@ -34,6 +34,7 @@ final class DepotCheck {
     private Stage stage = Stage.READY;
     private DepotPostureCheck posture;
     private DepotAirCheck air;
+    private DepotSideCheck lane;
     private int since, lastTick, bagStage, lastClick;
     private long lastPlayed;
     private int acceptedSteps, dispatches;
@@ -154,7 +155,7 @@ final class DepotCheck {
         var route = run.route;
         int age = frame.tick() - since;
         double x = frame.feet().x;
-        require(age < (stage == Stage.POSTURE || stage == Stage.AIRBORNE ? 420 : 240) || stage == Stage.HOLD, "no progress");
+        require(age < (stage == Stage.POSTURE || stage == Stage.AIRBORNE || stage == Stage.LANE ? 420 : 240) || stage == Stage.HOLD, "no progress");
         switch (stage) {
             case READY -> {
                 if (age < 22 || mc.screen != null) return;
@@ -175,6 +176,11 @@ final class DepotCheck {
                     next(Stage.DEFAULT_LEAN);
                     return;
                 }
+                if (route == SIDE) {
+                    lane = new DepotSideCheck(run);
+                    next(Stage.LANE);
+                    return;
+                }
                 if (route == AIR) {
                     air = new DepotAirCheck(run);
                     next(Stage.AIRBORNE);
@@ -190,6 +196,9 @@ final class DepotCheck {
                 beforeWalk = body.stamina();
                 key(GLFW_KEY_W, GLFW_PRESS);
                 next(Stage.WALK);
+            }
+            case LANE -> {
+                if (lane.step(mc, frame)) next(Stage.WALK);
             }
             case AIRBORNE -> {
                 if (air.step(mc, frame)) next(Stage.WALK);

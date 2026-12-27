@@ -14,6 +14,7 @@ public enum DepotRoute {
     FLAT("平地", 0, 0),
     CRAWL("卧姿通道", 0, 0),
     AIR("越障", 0, 0),
+    SIDE("侧向与滑步", 0, 0),
     EMPTY("空手", 0, 0),
     ITEM("手持木棍", 0, 0),
     PACK("背包", 0, 0),
@@ -35,7 +36,7 @@ public enum DepotRoute {
     }
 
     boolean pack() { return this == PACK || targetKg != 0; }
-    boolean hall() { return this != FLAT && this != CRAWL && this != AIR && this != WEST && targetKg == 0; }
+    boolean hall() { return this != FLAT && this != CRAWL && this != AIR && this != SIDE && this != WEST && targetKg == 0; }
     double start() { return this == WEST ? 13.5 : .5; }
     int holdMs() { return this == WEST ? 4000 : 10000; }
 

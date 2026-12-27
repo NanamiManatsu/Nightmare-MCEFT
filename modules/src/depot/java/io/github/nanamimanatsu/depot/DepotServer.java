@@ -7,6 +7,7 @@ import io.github.nanamimanatsu.mceft.motion.HeadLook;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 import io.github.nanamimanatsu.mceft.motion.Prone;
 import io.github.nanamimanatsu.mceft.motion.Traversal;
+import io.github.nanamimanatsu.mceft.motion.Lateral;
 import io.github.nanamimanatsu.mceft.storage.StashService;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -35,6 +36,8 @@ public final class DepotServer {
     private final ItemStack originalStack;
     private final int originalSlot;
     private double distance;
+    private final Lateral lateral = new Lateral();
+    private Vec3 toSide = Vec3.ZERO, toFront = Vec3.ZERO;
     private final Traversal traversal = new Traversal();
     private Vec3 crossingHeading = Vec3.ZERO, momentum = Vec3.ZERO, previous = Vec3.ZERO;
     private float bodyYaw;
@@ -117,7 +120,14 @@ public final class DepotServer {
         var health = Traversal.Health.NORMAL;
         var obstacle = new DepotObstacle(player, bodyYaw);
         var before = traversal.state();
-        var action = traversal.advance(sample.keys(), body, carry, health, DepotBridge.stepSupport(player),
+        boolean floor = DepotBridge.stepSupport(player);
+        if (!lateral.active()) {
+            toSide = Avatar.shift(body.prone() ? aim : bodyYaw, 1).normalize();
+            toFront = new Vec3(previous.x, 0, previous.z).normalize();
+        }
+        var side = lateral.advance(sample.keys(), body, floor, previous.horizontalDistance(),
+                before.phase() != Traversal.Phase.FREE, (step, prone) -> avatar.lateral(toSide, step, prone, aim));
+        var action = traversal.advance(side.owns() ? MotionInput.STOP : sample.keys(), body, carry, health, floor,
                 previous.horizontalDistance() * 20, obstacle);
         if (before.phase() != action.phase()) {
             if (action.crossing()) crossingHeading = obstacle.heading;
@@ -125,7 +135,7 @@ public final class DepotServer {
         }
         var access = action.controls().actions().contains(MotionInput.Action.PRONE)
                 ? avatar.entry(aim, DepotBridge.stepSupport(player)) : Prone.Access.OPEN;
-        var move = body.advance(carry, action.controls(), avatar::fits, access);
+        var move = body.advance(carry, side.owns() ? MotionInput.IDLE : action.controls(), avatar::fits, access);
         bodyYaw = move.prone() ? aim : (float) HeadLook.follow(bodyYaw, aim,
                 Math.hypot(move.right(), move.forward()) > 1e-5, .05);
         player.yBodyRot = bodyYaw;
@@ -139,6 +149,8 @@ public final class DepotServer {
         // Keep external velocity and gravity independent of the gate on voluntary movement.
         boolean jumping = action.phase() == Traversal.Phase.JUMP;
         var step = local.scale(action.speedFactor()).add(impulse.x, impulse.y - .08, impulse.z);
+        if (side.owns()) step = toSide.scale(side.side()).add(toFront.scale(side.forward()))
+                .add(impulse.x, impulse.y - .08, impulse.z);
         if (jumping) step = momentum.add(impulse.x, action.up(), impulse.z);
         if (action.crossing()) {
             // A small downward probe on descending segments lets vanilla register exact support.
@@ -153,6 +165,8 @@ public final class DepotServer {
                 player.verticalCollision || jumping || action.crossing() ? 0 : step.y * .98, player.horizontalCollision ? 0 : impulse.z * .7);
         var delta = player.position().subtract(start);
         previous = delta;
+        lateral.contact(side, side.side() == 0 ? 0 : delta.dot(toSide),
+                player.horizontalCollision, DepotBridge.stepSupport(player));
         boolean ceiling = step.y > 0 && player.verticalCollision;
         boolean stillSupported = ceiling && !player.level().noCollision(player,
                 player.getBoundingBox().deflate(1e-6).move(0, -1e-4, 0));
@@ -163,11 +177,11 @@ public final class DepotServer {
         player.serverLevel().getChunkSource().move(player);
         double travelled = delta.horizontalDistance();
         distance += travelled;
-        double lean = Avatar.limit(player, player.getEyePosition(), player.getYRot(), move.lean());
+        double lean = avatar.lean(move.lean(), player.getYRot());
         var state = body.finish(carry, travelled, lean, action.crossing() || jumping);
         run.frame = new DepotSession.Frame(++tick, player.position(), DepotBridge.stepSupport(player), distance, travelled * 20,
                 player.getEyeHeight(), player.getBoundingBox().getYsize(),
-                !player.level().noCollision(player, player.getBoundingBox().deflate(1e-6)), aim, bodyYaw, turnBlocked, carry, sample.keys(), state, traversal.state());
+                !player.level().noCollision(player, player.getBoundingBox().deflate(1e-6)), aim, bodyYaw, turnBlocked, carry, sample.keys(), state, traversal.state(), lateral.state());
         run.trace.server(run.frame);
     }
 

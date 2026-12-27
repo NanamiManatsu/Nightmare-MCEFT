@@ -49,6 +49,10 @@ final class DepotTrace {
                 + " fine=" + input.fineLean() + " lean=" + body.lean() + " targetLean=" + body.targetLean()
                 + " aim=" + frame.baseYaw() + " prone=" + body.prone() + " denied=" + body.denied()
                 + " turnBlocked=" + frame.turnBlocked() + " bodyYaw=" + frame.bodyYaw() + " pose=" + body.height() + " targetPose=" + body.targetHeight());
+        var side = frame.lateral();
+        if (side.steps() + side.rolls() + side.slides() != 0 || !input.actions().isEmpty())
+            record(now(), "side", frame.tick() + " " + side + " feet=" + frame.feet()
+                    + " ground=" + frame.ground() + " stamina=" + body.stamina());
         var air = frame.traversal();
         if (air.id() != 0 || !input.space().isEmpty() || air.phase() != io.github.nanamimanatsu.mceft.motion.Traversal.Phase.FREE)
             record(now(), "traversal", frame.tick() + " " + air + " " + input.space()

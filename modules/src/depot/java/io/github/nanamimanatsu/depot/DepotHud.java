@@ -53,6 +53,14 @@ final class DepotHud {
                     : state.lean() > 0 ? "右倾" : state.stopped() ? "停步"
                     : run.route == DepotRoute.AIR ? "空格  /  起跳或越障" : "前门  /  低顶  /  台阶";
         };
+        hint = switch (frame.lateral().phase()) {
+            case CENTER -> "收回侧倾";
+            case STEP -> "侧步";
+            case ROLL -> "卧姿侧滚";
+            case RETURN -> "回位";
+            case SLIDE -> "滑步";
+            case FREE -> hint;
+        };
         text(g, 15, y + 74, GOLD, hint);
         if (!Depot.CHECK) {
             int x = g.guiWidth() - 172;

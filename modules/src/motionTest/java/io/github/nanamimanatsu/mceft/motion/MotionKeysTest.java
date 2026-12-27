@@ -61,14 +61,14 @@ class MotionKeysTest {
         keys.press("LeftAlt", 0);
         keys.press("A", 0);
         keys.press("Q", 0);
-        assertEquals(new MotionInput(1, 0, -1, false, List.of()), keys.sample(0));
+        assertEquals(new MotionInput(1, 0, -1, false, List.of(STEP_LEFT)), keys.sample(0));
         keys.press("D", 0);
         assertEquals(new MotionInput(1, 0, false, List.of()), keys.sample(0));
         keys.release("A", 0);
         assertEquals(1, keys.sample(0).fineLean());
         keys.release("LeftAlt", 0);
         keys.press("D", 0);
-        assertEquals(new MotionInput(1, 0, false, List.of()), keys.sample(0));
+        assertEquals(new MotionInput(1, 0, false, List.of(RETURN_LEFT)), keys.sample(0));
         keys.release("D", 0);
         keys.press("D", 0);
         assertEquals(1, keys.sample(0).right());

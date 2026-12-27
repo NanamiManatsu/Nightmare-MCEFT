@@ -55,6 +55,12 @@ final class DepotGround {
                 put(x, 2, z, SEA_LANTERN);
             }
         }
+        if (route == DepotRoute.SIDE) {
+            for (int x = 4; x <= 8; x++) {
+                put(x, 0, -1, STONE_BRICKS);
+                if (x >= 7) put(x, 1, 0, SMOOTH_STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP));
+            }
+        }
         if (route == DepotRoute.AIR) {
             for (int z = -1; z <= 1; z++) {
                 put(5, 0, z, IRON_BARS);

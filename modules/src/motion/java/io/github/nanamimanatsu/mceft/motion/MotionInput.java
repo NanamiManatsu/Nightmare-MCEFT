@@ -20,7 +20,8 @@ public record MotionInput(int forward, int right, int fineLean, boolean blocked,
         this(forward, right, 0, blocked, actions);
     }
 
-    public enum Action { FASTER, SLOWER, WALK, SPRINT, CROUCH, RAISE, LOWER, LEFT, RIGHT, HOLD_LEFT, HOLD_RIGHT, RELEASE_LEFT, RELEASE_RIGHT, PRONE, JUMP }
+    public enum Action { FASTER, SLOWER, WALK, SPRINT, CROUCH, RAISE, LOWER, LEFT, RIGHT, HOLD_LEFT, HOLD_RIGHT, RELEASE_LEFT, RELEASE_RIGHT,
+        STEP_LEFT, STEP_RIGHT, RETURN_LEFT, RETURN_RIGHT, PRONE, JUMP }
 
     public static final MotionInput STOP = new MotionInput(0, 0, true, List.of());
     public static final MotionInput IDLE = new MotionInput(0, 0, false, List.of());

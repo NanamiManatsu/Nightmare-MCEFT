@@ -110,6 +110,12 @@ public final class MotionKeys {
             } else space.add(new MotionInput.Space(id, edge, event.elapsed()));
             return;
         }
+        if (event.name().equals("StepLeft") || event.name().equals("StepRight")) {
+            boolean left = event.name().equals("StepLeft");
+            if (phase == START) add(id, left ? STEP_LEFT : STEP_RIGHT);
+            else if (!edges.removeIf(edge -> edge.id == id)) add(id, left ? RETURN_LEFT : RETURN_RIGHT);
+            return;
+        }
         if (phase == CANCEL) {
             boolean queued = edges.removeIf(e -> e.id == id);
             if (!queued && event.name().equals("LeanLockLeft")) add(id, RELEASE_LEFT);
