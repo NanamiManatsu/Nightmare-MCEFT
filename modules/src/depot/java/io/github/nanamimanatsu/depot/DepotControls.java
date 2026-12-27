@@ -4,6 +4,7 @@ import io.github.nanamimanatsu.mceft.DepotBridge;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
 import io.github.nanamimanatsu.mceft.motion.ControlFiles;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
+import io.github.nanamimanatsu.mceft.motion.HeadLook;
 import net.minecraft.network.chat.Component;
 
 import java.io.IOException;
@@ -36,6 +37,8 @@ public final class DepotControls {
     private final DepotSession session;
     private Screen bag;
     private double previousLean, lean;
+    private final HeadLook head = new HeadLook();
+    private long cameraTime;
     private boolean focused = Depot.CHECK || MC.isWindowActive();
 
     private DepotControls(DepotSession session) {
@@ -126,6 +129,7 @@ public final class DepotControls {
         session.input.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
         keys.select(PROFILES.select(which));
         current = which;
+        head.reset();
         session.trace.record(session.trace.now(), "profile", current.name());
     }
 
@@ -135,7 +139,10 @@ public final class DepotControls {
             session.trace.record(session.trace.now(), "focus", focus.name());
             keys.focus(focus);
             previousFocus = focus;
-            if (focus != FIELD) flush();
+            if (focus != FIELD) {
+                head.reset();
+                flush();
+            }
         }
     }
 
@@ -200,6 +207,37 @@ public final class DepotControls {
         return true;
     }
 
+    static double mouseScale() { return .15 * PROFILES.select(active.current).sensitivity() / .7; }
+
+    public static void turn(LocalPlayer player, double x, double y) {
+        if (!owns(player)) {
+            player.turn(x, y);
+            return;
+        }
+        if (!active.focused || MC.screen != null || !Double.isFinite(x) || !Double.isFinite(y)) return;
+        var angles = active.keys.mouse(x, y);
+        if (active.keys.looking()) {
+            // The 0.15 conversion matches Entity.turn in this client. Only the camera receives it.
+            active.head.turn(angles.yaw() * .15, angles.pitch() * .15, player.isSprinting(), player.getXRot());
+        } else {
+            double turn = angles.yaw();
+            var frame = active.session.frame;
+            if (frame != null && frame.body().prone()) {
+                float from = player.getYRot();
+                turn = (active.avatar.turn(from, from + (float) (turn * .15)) - from) / .15;
+            }
+            player.turn(turn, angles.pitch());
+        }
+    }
+
+    public static HeadLook.Angles camera() {
+        long now = System.nanoTime();
+        double dt = active.cameraTime == 0 ? 0 : (now - active.cameraTime) * 1e-9;
+        active.cameraTime = now;
+        active.head.advance(dt, active.keys.looking());
+        return active.head.offset();
+    }
+
     public static boolean travel(Player player) {
         if (!owns(player)) return false;
         var frame = active.session.frame;
@@ -207,8 +245,10 @@ public final class DepotControls {
         if (frame != null) {
             var pos = frame.feet();
             active.lean = frame.body().lean();
-            active.avatar.apply(frame.body().height(), frame.body().sprint());
+            active.avatar.apply(frame.body().height(), frame.body().sprint(), frame.body().prone());
+            if (frame.turnBlocked()) player.setYRot(frame.baseYaw());
             player.setPos(pos.x, pos.y, pos.z);
+            player.yBodyRot = frame.bodyYaw();
             player.setOnGround(frame.ground());
             player.calculateEntityAnimation(false);
         }

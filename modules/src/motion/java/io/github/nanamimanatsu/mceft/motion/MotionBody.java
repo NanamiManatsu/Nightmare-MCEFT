@@ -9,10 +9,10 @@ public final class MotionBody {
     private static final double MIN_WALK = .1;
     private static final double[] ICONS = {0, STEP, .332, .498, .664, .830, 1};
 
-    public record Move(double forward, double right, double height, double lean, boolean sprint) {}
+    public record Move(double forward, double right, double height, double lean, boolean sprint, boolean prone) {}
     public record State(double height, double lean, double stamina, double capacity, double walkSpeed,
                         boolean sprint, boolean obstructed, boolean stopped,
-                        double targetHeight, double targetLean, double selectedPace) {
+                        double targetHeight, double targetLean, double selectedPace, boolean prone, Prone.Denied denied) {
         public int icon() {
             int best = 0;
             for (int i = 1; i < ICONS.length; i++) {
@@ -29,6 +29,11 @@ public final class MotionBody {
     private double lean, leanTarget;
     private boolean sprint, starting, remember, blockedRise;
     private int sinceSprint = 41;
+    private boolean prone;
+    private double preProne;
+    private Prone.Denied denied = Prone.Denied.NONE;
+
+    public boolean prone() { return prone; }
 
     public MotionBody(Carry carry, double initialStamina) {
         if (!Double.isFinite(initialStamina)) throw new IllegalArgumentException("Invalid stamina");
@@ -39,6 +44,11 @@ public final class MotionBody {
 
     /** Output is local displacement in blocks, before collisions. Call finish with actual contact. */
     public Move advance(Carry carry, MotionInput input, DoublePredicate fits) {
+        return advance(carry, input, fits, Prone.Access.OPEN);
+    }
+
+    public Move advance(Carry carry, MotionInput input, DoublePredicate fits, Prone.Access access) {
+        denied = Prone.Denied.NONE;
         stamina = Math.min(stamina, carry.capacity());
         if (sinceSprint < 41) sinceSprint++;
         blockedRise = false;
@@ -51,7 +61,26 @@ public final class MotionBody {
         }
         if (input.forward() <= 0 || carry.overloaded() || stamina <= 0) endSprint();
         for (var action : input.actions()) {
+            if (prone) {
+                switch (action) {
+                    case PRONE, JUMP -> rise(preProne, fits);
+                    case CROUCH, LOWER, RAISE -> rise(0, fits);
+                    default -> { }
+                }
+                continue;
+            }
             switch (action) {
+                case PRONE -> {
+                    denied = access.entry();
+                    if (denied == Prone.Denied.NONE) {
+                        preProne = height;
+                        endSprint();
+                        stride.stop();
+                        prone = true;
+                        remember = false;
+                        target = height = lean = leanTarget = 0;
+                    }
+                }
                 case FASTER, SLOWER -> {
                     if (sprint || starting) break;
                     savedPace = 0;
@@ -109,6 +138,16 @@ public final class MotionBody {
                 }
             }
         }
+        if (prone) {
+            if (!access.health().crawl()) {
+                if (input.forward() != 0 || input.right() != 0) denied = Prone.Denied.CRAWL;
+                stride.stop();
+            } else {
+                // Project scale pending animation calibration: one block/s with the normal unloaded gait.
+                stride.update(input, effectivePace(carry) * 1.6 * DT, carry.inertia());
+            }
+            return new Move(stride.forward, stride.right, 0, 0, false, true);
+        }
         if (carry.overloaded()) target = Math.min(.9, target);
         if (target > height && !fits.test(target)) {
             starting = false;
@@ -139,7 +178,19 @@ public final class MotionBody {
         // These conversion factors tune Minecraft blocks/tick, not the scale of the reference display.
         double speed = sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height);
         stride.update(input, speed * 6.4 * DT, carry.inertia());
-        return new Move(stride.forward, stride.right, height, lean, sprint);
+        return new Move(stride.forward, stride.right, height, lean, sprint, false);
+    }
+
+    private void rise(double wanted, DoublePredicate fits) {
+        double next = fits.test(wanted) ? wanted : 0;
+        if (next == 0 && !fits.test(0)) {
+            denied = Prone.Denied.RISE;
+            blockedRise = true;
+            return;
+        }
+        prone = false;
+        stride.stop();
+        target = next;
     }
 
     private boolean request(double next, boolean save, DoublePredicate fits) {
@@ -163,19 +214,19 @@ public final class MotionBody {
     public State finish(Carry carry, double distance, double allowedLean) {
         lean = Math.copySign(Math.min(Math.abs(lean), Math.abs(allowedLean)), lean);
         boolean moving = distance > 1e-5;
-        double cost = sprint ? 4 * (1 + carry.load()) : moving ? carry.walkingCost(height) : 0;
+        double cost = sprint ? 4 * (1 + carry.load()) : moving ? (prone ? 1 : carry.walkingCost(height)) : 0;
         if (cost > 0) {
             spend(cost * DT, sprint ? 1 : .1, carry);
         } else if (recoveryWait > 0) {
             recoveryWait = Math.max(0, recoveryWait - DT);
         } else {
-            double rate = carry.recovery(height);
-            if (carry.overloaded()) rate = Math.min(rate, height < .6 ? 2 : 0);
+            double rate = prone ? carry.recovery(1) * 1.45 : carry.recovery(height);
+            if (carry.overloaded()) rate = Math.min(rate, prone ? 3 : height < .6 ? 2 : 0);
             stamina = Math.min(carry.capacity(), stamina + rate * DT);
         }
         if (stamina <= 0) endSprint();
         return new State(height, lean, stamina, carry.capacity(), effectivePace(carry), sprint, blockedRise, !moving,
-                target, leanTarget, Math.min(pace, carry.walkBase()));
+                target, leanTarget, Math.min(pace, carry.walkBase()), prone, denied);
     }
 
     private void spend(double cost, double delay, Carry carry) {

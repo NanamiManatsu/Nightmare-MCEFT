@@ -3,6 +3,9 @@ package io.github.nanamimanatsu.depot;
 import io.github.nanamimanatsu.mceft.DepotBridge;
 import io.github.nanamimanatsu.mceft.motion.Loadout;
 import io.github.nanamimanatsu.mceft.motion.MotionBody;
+import io.github.nanamimanatsu.mceft.motion.HeadLook;
+import io.github.nanamimanatsu.mceft.motion.MotionInput;
+import io.github.nanamimanatsu.mceft.motion.Prone;
 import io.github.nanamimanatsu.mceft.storage.StashService;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -31,6 +34,7 @@ public final class DepotServer {
     private final ItemStack originalStack;
     private final int originalSlot;
     private double distance;
+    private float bodyYaw;
     private int tick;
 
     // Observe accepted versions on the server thread, including changes made in the open bag.
@@ -87,7 +91,7 @@ public final class DepotServer {
         avatar = new Avatar(player);
         body = new MotionBody(run.route.carry(run.expected.grams()), 60);
         var level = player.serverLevel();
-        new DepotGround(level).prepare(run.name, run.route.hall());
+        new DepotGround(level).prepare(run.name, run.route);
         var inventory = player.getInventory();
         originalSlot = inventory.selected;
         originalStack = inventory.getItem(originalSlot);
@@ -98,22 +102,31 @@ public final class DepotServer {
         player.setDeltaMovement(Vec3.ZERO);
         player.teleportTo(level, run.route.start(), DepotRoute.Y, .5,
                 run.route == DepotRoute.WEST ? 90 : -90, 0);
+        bodyYaw = player.getYRot();
         player.resetFallDistance();
     }
 
     private void move() {
         var sample = run.input.take();
         var carry = run.route.carry(equippedGrams);
-        var move = body.advance(carry, sample.keys(), avatar::fits);
-        player.setYRot(sample.yaw());
+        float aim = body.prone() ? avatar.turn(player.getYRot(), sample.yaw()) : sample.yaw();
+        boolean turnBlocked = Math.abs(HeadLook.shortest(aim - sample.yaw())) > .001;
+        var access = sample.keys().actions().contains(MotionInput.Action.PRONE)
+                ? avatar.entry(aim, DepotBridge.stepSupport(player)) : Prone.Access.OPEN;
+        var move = body.advance(carry, sample.keys(), avatar::fits, access);
+        bodyYaw = move.prone() ? aim : (float) HeadLook.follow(bodyYaw, aim,
+                Math.hypot(move.right(), move.forward()) > 1e-5, .05);
+        player.yBodyRot = bodyYaw;
+        player.setYRot(aim);
         player.setXRot(sample.pitch());
-        avatar.apply(move.height(), move.sprint());
+        avatar.apply(move.height(), move.sprint(), move.prone());
 
         var start = player.position();
         var impulse = player.getDeltaMovement();
-        var local = new Vec3(-move.right(), 0, move.forward()).yRot((float) -Math.toRadians(sample.yaw()));
+        var local = new Vec3(-move.right(), 0, move.forward()).yRot((float) -Math.toRadians(bodyYaw));
         // Keep external velocity and gravity independent of the gate on voluntary movement.
         var step = local.add(impulse.x, impulse.y - .08, impulse.z);
+        if (move.prone()) step = avatar.crawl(step, aim);
         player.move(MoverType.SELF, step);
         player.setDeltaMovement(player.horizontalCollision ? 0 : impulse.x * .7,
                 player.verticalCollision ? 0 : step.y * .98, player.horizontalCollision ? 0 : impulse.z * .7);
@@ -127,13 +140,17 @@ public final class DepotServer {
         var state = body.finish(carry, travelled, lean);
         run.frame = new DepotSession.Frame(++tick, player.position(), DepotBridge.stepSupport(player), distance, travelled * 20,
                 player.getEyeHeight(), player.getBoundingBox().getYsize(),
-                !player.level().noCollision(player, player.getBoundingBox().deflate(1e-6)), carry, sample.keys(), state);
+                !player.level().noCollision(player, player.getBoundingBox().deflate(1e-6)), aim, bodyYaw, turnBlocked, carry, sample.keys(), state);
         run.trace.server(run.frame);
     }
 
     private static void close() {
         var old = current;
         current = null;
+        if (old.body.prone() && !old.avatar.fits(1) && eligible(old.player.server, old.player)) {
+            // F8 can end a trial in a one-block tunnel. Restore vanilla dimensions in clear space.
+            old.player.teleportTo(old.run.route.start(), DepotRoute.Y, .5);
+        }
         old.avatar.release();
         old.player.connection.resetPosition();
         old.player.getInventory().selected = old.originalSlot;

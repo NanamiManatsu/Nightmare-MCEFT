@@ -36,7 +36,7 @@ final class DepotHud {
         text(g, 15, y + 34, WHITE, state.sprint() ? "冲刺" : "步速");
         int bars = Math.round((float) (state.walkSpeed() * 20));
         for (int i = 0; i < 15; i++) g.fill(41 + i * 5, y + 35, 45 + i * 5, y + 41, i < bars ? GREEN : 0xff405052);
-        text(g, 123, y + 34, state.obstructed() ? GOLD : WHITE, "姿态 " + (state.icon() + 1) + "/7");
+        text(g, 123, y + 34, state.obstructed() ? GOLD : WHITE, state.prone() ? "卧姿" : "姿态 " + (state.icon() + 1) + "/7");
         text(g, 15, y + 48, WHITE, "体力");
         g.fill(41, y + 49, 115, y + 55, 0xff405052);
         g.fill(41, y + 49, 41 + (int) (74 * state.stamina() / state.capacity()), y + 55, state.stamina() <= 15 ? GOLD : GREEN);

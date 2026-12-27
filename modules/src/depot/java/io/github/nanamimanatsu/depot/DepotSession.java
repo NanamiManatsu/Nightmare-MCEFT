@@ -13,7 +13,7 @@ import java.util.UUID;
 final class DepotSession {
     record Frame(int tick, Vec3 feet, boolean ground, double distance, double horizontalSpeed,
                  double eye, double collider,
-                 boolean inWall, Carry carry, MotionInput input, MotionBody.State body) {}
+                 boolean inWall, float baseYaw, float bodyYaw, boolean turnBlocked, Carry carry, MotionInput input, MotionBody.State body) {}
 
     final UUID owner;
     final DepotRoute route;

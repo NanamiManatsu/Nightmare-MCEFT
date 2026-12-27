@@ -115,6 +115,8 @@ public final class MotionKeys {
                     case "Walk" -> add(id, WALK);
                     case "Sprint" -> add(id, SPRINT);
                     case "Duck" -> add(id, CROUCH);
+                    case "Prone" -> add(id, PRONE);
+                    case "Jump" -> { if (event.elapsed() <= 600) add(id, JUMP); }
                     case "NextWalkPose" -> add(id, RAISE);
                     case "PreviousWalkPose" -> add(id, LOWER);
                     case "Next" -> add(id, FASTER);
@@ -128,6 +130,10 @@ public final class MotionKeys {
     private void add(long id, MotionInput.Action action) {
         if (edges.size() < 32) edges.add(new Edge(id, action));
     }
+
+    public boolean looking() { return focus == Focus.FIELD && router.matches("Nidnod"); }
+
+    public HeadLook.Angles mouse(double x, double y) { return HeadLook.mouse(profile, looking(), x, y); }
 
     public boolean takeInventory() { boolean hit = inventory; inventory = false; return hit; }
     public boolean takeDiscard() { boolean hit = discard; discard = false; return hit; }

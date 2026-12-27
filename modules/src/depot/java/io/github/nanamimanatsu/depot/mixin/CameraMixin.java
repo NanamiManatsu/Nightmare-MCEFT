@@ -25,10 +25,12 @@ abstract class CameraMixin {
         var camera = (Camera) (Object) this;
         var eye = camera.getPosition();
         var offset = DepotControls.offset(eye, camera.getYRot(), partialTick);
-        if (offset.lengthSqr() == 0) return;
-        setPosition(eye.add(offset));
+        var look = DepotControls.camera();
+        if (offset.lengthSqr() > 0) setPosition(eye.add(offset));
         double yaw = Math.toRadians(camera.getYRot());
         double lateral = -Math.cos(yaw) * offset.x - Math.sin(yaw) * offset.z;
-        setRotation(camera.getYRot(), camera.getXRot(), roll + (float) (lateral * 25));
+        if (offset.lengthSqr() > 0 || look.yaw() != 0 || look.pitch() != 0)
+            setRotation(camera.getYRot() + (float) look.yaw(),
+                    Math.clamp(camera.getXRot() + (float) look.pitch(), -90, 90), roll + (float) (lateral * 25));
     }
 }

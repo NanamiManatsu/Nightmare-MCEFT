@@ -22,7 +22,7 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
 final class DepotCheck {
-    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
+    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
         FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
     private static String shot;
     private final DepotSession run;
@@ -32,6 +32,7 @@ final class DepotCheck {
             "tick\tstage\tforward\tright\tblocked\tactions\tx\ty\tz\tdistance\tposture\tcollider\teye\tlean\tpace\tsprint\tstamina\tgrams\tstrength\tphase\tremaining_ms\tdoor\tstep\tsurface\tcamera_y"
             + "\ttarget_h\tobstructed\ttarget_lean\tselected_pace\twalk_limit\tblocks_s\tground\tgait\tstep_ms\tmap_ms\tcamera_z\troll\tfine_axis\n");
     private Stage stage = Stage.READY;
+    private DepotPostureCheck posture;
     private int since, lastTick, bagStage, lastClick;
     private long lastPlayed;
     private int acceptedSteps, dispatches;
@@ -110,7 +111,7 @@ final class DepotCheck {
         sprint |= state.sprint();
         openDoor |= visit.door() > 0;
         require(!frame.inWall(), "body intersects blocks");
-        require(Math.abs(frame.collider() - (1.35 + .45 * state.height())) < 1e-5, "collider");
+        require(Math.abs(frame.collider() - (state.prone() ? .60 : 1.35 + .45 * state.height())) < 1e-5, "collider");
         require(Math.abs(frame.eye() - (frame.collider() - .18)) < 1e-5, "eye");
         if (visit.step() != null) {
             var step = visit.step();
@@ -152,7 +153,7 @@ final class DepotCheck {
         var route = run.route;
         int age = frame.tick() - since;
         double x = frame.feet().x;
-        require(age < 240 || stage == Stage.HOLD, "no progress");
+        require(age < (stage == Stage.POSTURE ? 420 : 240) || stage == Stage.HOLD, "no progress");
         switch (stage) {
             case READY -> {
                 if (age < 22 || mc.screen != null) return;
@@ -173,11 +174,19 @@ final class DepotCheck {
                     next(Stage.DEFAULT_LEAN);
                     return;
                 }
+                if (route == CRAWL) {
+                    posture = new DepotPostureCheck(run);
+                    next(Stage.POSTURE);
+                    return;
+                }
                 if (route.hall()) wheel(-2);
                 if (route == EMPTY) shot = "entrance";
                 beforeWalk = body.stamina();
                 key(GLFW_KEY_W, GLFW_PRESS);
                 next(Stage.WALK);
+            }
+            case POSTURE -> {
+                if (posture.step(mc, frame)) next(Stage.WALK);
             }
             case DEFAULT_LEAN -> {
                 if (age < 8) return;

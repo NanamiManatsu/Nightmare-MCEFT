@@ -3,6 +3,8 @@ package io.github.nanamimanatsu.depot.mixin;
 import io.github.nanamimanatsu.depot.DepotControls;
 import io.github.nanamimanatsu.depot.DepotWheel;
 import net.minecraft.client.MouseHandler;
+import net.minecraft.client.player.LocalPlayer;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
@@ -11,6 +13,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(MouseHandler.class)
 abstract class MouseMixin implements DepotWheel {
+    @Redirect(method = "turnPlayer", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/player/LocalPlayer;turn(DD)V"))
+    private void depot$turn(LocalPlayer player, double x, double y) {
+        DepotControls.turn(player, x, y);
+    }
+
     @Override
     @Invoker("onMove")
     public abstract void depot$move(long window, double x, double y);

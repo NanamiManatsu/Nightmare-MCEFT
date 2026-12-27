@@ -115,7 +115,7 @@ class ControlRouterTest {
     @Test void noUniversalDoubleTapDelayForCOrSpace() {
         tap("C", 0, 40);
         tap("Space", 45, 60);
-        assertEquals(List.of(CROUCH), keys.sample(60).actions());
+        assertEquals(List.of(CROUCH, JUMP), keys.sample(60).actions());
         assertEquals(List.of("Duck", "Jump"), fires());
         assertEquals(List.of(FIRE, START, FIRE, END), log.stream().map(ControlRouter.Signal::phase).toList());
         assertEquals(40, log.getFirst().elapsed());

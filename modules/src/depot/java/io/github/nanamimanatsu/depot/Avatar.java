@@ -1,6 +1,9 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.motion.Prone;
 import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
@@ -11,6 +14,9 @@ import net.neoforged.neoforge.event.entity.EntityEvent;
 final class Avatar {
     private final Player player;
     private double height = 1;
+    private boolean prone;
+    private static final EntityDimensions LOW = EntityDimensions.scalable(.6f, (float) Prone.HEIGHT)
+            .withEyeHeight((float) (Prone.HEIGHT - .18));
 
     Avatar(Player player) { this.player = player; }
 
@@ -20,7 +26,7 @@ final class Avatar {
     }
 
     void resize(EntityEvent.Size event) {
-        if (event.getEntity() == player) event.setNewSize(dimensions(height));
+        if (event.getEntity() == player) event.setNewSize(prone ? LOW : dimensions(height));
     }
 
     boolean fits(double target) {
@@ -28,9 +34,40 @@ final class Avatar {
         return player.level().noCollision(player, box.deflate(1e-6));
     }
 
-    void apply(double next, boolean sprint) {
-        var pose = next < .6 ? Pose.CROUCHING : Pose.STANDING;
-        boolean changed = height != next;
+    private boolean clear(double x, double z) {
+        var box = LOW.makeBoundingBox(player.position().add(x, 0, z)).deflate(1e-6);
+        return player.level().noCollision(player, box);
+    }
+
+    private double floor(double x, double z) {
+        var point = player.position().add(x, 0, z);
+        var hit = player.level().clip(new ClipContext(point.add(0, .51, 0), point.add(0, -.55, 0),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return hit.getType() == HitResult.Type.MISS ? Double.NaN : hit.getLocation().y;
+    }
+
+    Prone.Access entry(float yaw, boolean grounded) {
+        double rad = Math.toRadians(yaw);
+        double x = -Math.sin(rad) * Prone.END, z = Math.cos(rad) * Prone.END;
+        double front = floor(x, z), rear = floor(-x, -z);
+        boolean support = grounded && Double.isFinite(front) && Double.isFinite(rear);
+        return new Prone.Access(Prone.Health.CLEAR, support, Math.toDegrees(Math.atan2(front - rear, 2 * Prone.END)),
+                Prone.fits(this::clear, 0, 0, yaw));
+    }
+
+    float turn(float from, float to) {
+        return (float) Prone.turn(this::clear, from, to);
+    }
+
+    Vec3 crawl(Vec3 step, float yaw) {
+        double fraction = Prone.fraction(this::clear, step.x, step.z, yaw);
+        return new Vec3(step.x * fraction, step.y, step.z * fraction);
+    }
+
+    void apply(double next, boolean sprint, boolean lying) {
+        var pose = lying ? Pose.SWIMMING : next < .6 ? Pose.CROUCHING : Pose.STANDING;
+        boolean changed = height != next || prone != lying;
+        prone = lying;
         height = next;
         player.setForcedPose(pose);
         if (player.getPose() != pose) player.setPose(pose);
@@ -39,6 +76,8 @@ final class Avatar {
     }
 
     void release() {
+        prone = false;
+        height = 1;
         player.setForcedPose(null);
         player.setSprinting(false);
         player.setPose(fits(1) ? Pose.STANDING : Pose.CROUCHING);

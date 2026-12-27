@@ -47,7 +47,8 @@ final class DepotTrace {
         var body = frame.body();
         record(now(), "tick", frame.tick() + " " + input.actions() + " blocked=" + input.blocked()
                 + " fine=" + input.fineLean() + " lean=" + body.lean() + " targetLean=" + body.targetLean()
-                + " pose=" + body.height() + " targetPose=" + body.targetHeight());
+                + " aim=" + frame.baseYaw() + " prone=" + body.prone() + " denied=" + body.denied()
+                + " turnBlocked=" + frame.turnBlocked() + " bodyYaw=" + frame.bodyYaw() + " pose=" + body.height() + " targetPose=" + body.targetHeight());
     }
 
     synchronized void save() {

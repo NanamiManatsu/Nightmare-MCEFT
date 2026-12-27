@@ -26,7 +26,8 @@ final class DepotGround {
 
     DepotGround(ServerLevel level) { this.level = level; }
 
-    void prepare(String name, boolean hall) throws IOException {
+    void prepare(String name, DepotRoute route) throws IOException {
+        boolean hall = route.hall();
         var root = level.getServer().getWorldPath(LevelResource.ROOT);
         var maps = new MapLibrary(root.resolve("mceft/maps"));
         maps.save(name, DepotRoute.layout(), null);
@@ -52,6 +53,14 @@ final class DepotGround {
                 put(x, 0, z, POLISHED_DEEPSLATE);
                 put(x, 1, z, LIME_CONCRETE);
                 put(x, 2, z, SEA_LANTERN);
+            }
+        }
+        if (route == DepotRoute.CRAWL) {
+            for (int x = 4; x < 9; x++) {
+                put(x, 1, 0, x < 7 ? SMOOTH_STONE.defaultBlockState()
+                        : SMOOTH_STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP));
+                put(x, 0, -1, STONE_BRICKS);
+                put(x, 0, 1, STONE_BRICKS);
             }
         }
         if (!hall) return;
