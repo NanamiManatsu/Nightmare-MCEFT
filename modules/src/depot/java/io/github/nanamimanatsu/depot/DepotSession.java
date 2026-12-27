@@ -20,6 +20,7 @@ final class DepotSession {
     final String name;
     final Loadout expected;
     final MotionMailbox input;
+    final DepotTrace trace;
     volatile boolean ready, active, cancelled, released;
     volatile Frame frame;
     volatile String error;
@@ -29,6 +30,7 @@ final class DepotSession {
         this.route = route;
         this.expected = expected;
         this.name = "depot_" + attempt;
+        this.trace = new DepotTrace(name);
         this.input = new MotionMailbox(route == DepotRoute.WEST ? 90 : -90);
     }
 }

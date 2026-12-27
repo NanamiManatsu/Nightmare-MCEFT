@@ -96,6 +96,11 @@ public final class MotionBody {
                         request(next, true, fits);
                     }
                 }
+                case HOLD_LEFT, HOLD_RIGHT -> {
+                    if (!sprint && !starting) leanTarget = action == MotionInput.Action.HOLD_LEFT ? -1 : 1;
+                }
+                case RELEASE_LEFT -> { if (leanTarget < 0) leanTarget = 0; }
+                case RELEASE_RIGHT -> { if (leanTarget > 0) leanTarget = 0; }
                 case LEFT, RIGHT -> {
                     if (!sprint && !starting) {
                         int sign = action == MotionInput.Action.LEFT ? -1 : 1;

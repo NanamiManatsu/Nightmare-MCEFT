@@ -30,7 +30,7 @@ final class DepotHud {
         var visit = DepotBridge.visit();
         g.fill(7, y, 182, y + 87, 0xd00c1215);
         g.fill(7, y, 9, y + 87, state.obstructed() ? GOLD : GREEN);
-        text(g, 15, y + 6, WHITE, "DEPOT   /   " + run.route.label);
+        text(g, 15, y + 6, WHITE, "DEPOT   /   " + run.route.label + "   ·   " + DepotControls.label());
         text(g, 15, y + 20, MUTED, String.format(Locale.ROOT, "%.2f kg   力量 %d   耐力 %d",
                 frame.carry().grams() / 1000.0, frame.carry().strength(), frame.carry().endurance()));
         text(g, 15, y + 34, WHITE, state.sprint() ? "冲刺" : "步速");

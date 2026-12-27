@@ -11,11 +11,16 @@ sourceSets {
         runtimeClasspath += output + sourceSets.motion.output + sourceSets.depot.output + sourceSets.test.runtimeClasspath
     }
 }
+// Private input copies stay outside resources, test reports and build caches.
+def controls = file('../private/controls')
 def tests = tasks.register('motionTest', Test) {
     group = 'verification'
     description = 'Checks solo movement, depot geometry and input focus without a game instance.'
     testClassesDirs = sourceSets.motionTest.output.classesDirs
     classpath = sourceSets.motionTest.runtimeClasspath
+    systemProperty 'mceft.motion.controls', controls.absolutePath
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
     useJUnitPlatform()
 }
 check.dependsOn tests
@@ -35,6 +40,7 @@ runs {
 tasks.matching { it.name == 'runMotionClient' }.configureEach {
     boolean scripted = providers.gradleProperty('motionCheck').getOrElse('false').toBoolean()
     systemProperty 'mceft.depot', work.absolutePath
+    systemProperty 'mceft.motion.controls', controls.absolutePath
     systemProperty 'mceft.depot.check', Boolean.toString(scripted)
     systemProperty 'mceft.devAudio', file('../dev-assets/audio/active').absolutePath
     def result = new File(work, 'route.ok')
@@ -51,6 +57,8 @@ onboardAccessibility:false
 tutorialStep:none
 pauseOnLostFocus:false
 autoJump:false
+soundCategory_master:${scripted ? '0.0' : '1.0'}
+soundCategory_music:0.0
 lang:zh_cn
 renderDistance:5
 simulationDistance:5

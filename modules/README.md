@@ -26,7 +26,7 @@ Set-Location modules
 
 ## M3 B 单人动作路线
 
-在 `modules/` 下执行 `.\gradlew.bat motionTest --rerun` 只跑规则测试。执行 `.\gradlew.bat runMotionClient` 进入单人路线，加 `-PmotionCheck=true` 自动跑九轮。每次只开一个客户端，使用新的开发世界。详见[按键、回放与结果](../tests/solo-movement.md)。
+在 `modules/` 下执行 `.\gradlew.bat motionTest --rerun` 只跑规则测试。执行 `.\gradlew.bat runMotionClient` 进入单人路线，加 `-PmotionCheck=true` 使用[本机个人方案](../tests/motion-input.md)自动跑九轮。每次只开一个客户端，使用新的开发世界。详见[按键、回放与结果](../tests/solo-movement.md)。
 
 [人物规则](src/motion/)、[试验场](src/depot/)与[测试](src/motionTest/)由[独立任务](motion-trial.gradle)管理。正常客户端、服务端和两个 JAR 都不加载试验场，无须更新玩家文件。
 

@@ -22,7 +22,7 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
 final class DepotCheck {
-    private enum Stage { READY, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
+    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
         FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
     private static String shot;
     private final DepotSession run;
@@ -82,6 +82,16 @@ final class DepotCheck {
     static void tap(int code) {
         key(code, GLFW_PRESS);
         key(code, GLFW_RELEASE);
+    }
+
+    private static void controlRight() {
+        var mc = Minecraft.getInstance();
+        var mouse = (DepotWheel) mc.mouseHandler;
+        long window = mc.getWindow().getWindow();
+        key(GLFW_KEY_LEFT_CONTROL, GLFW_PRESS);
+        mouse.depot$button(window, GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS, GLFW_MOD_CONTROL);
+        mouse.depot$button(window, GLFW_MOUSE_BUTTON_RIGHT, GLFW_RELEASE, GLFW_MOD_CONTROL);
+        key(GLFW_KEY_LEFT_CONTROL, GLFW_RELEASE);
     }
 
     private static void wheel(double delta) {
@@ -155,8 +165,33 @@ final class DepotCheck {
                 require(visit.phase() == Phase.TRAVELLING, "spawn");
                 mc.gui.getChat().clearMessages(false);
                 require(frame.ground(), "feet not on a loaded support");
+                require(DepotControls.label().equals("P"), "replay must start on P");
+                if (route == FLAT) {
+                    tap(GLFW_KEY_F10);
+                    require(DepotControls.label().equals("B"), "restore B");
+                    key(GLFW_KEY_Q, GLFW_PRESS);
+                    next(Stage.DEFAULT_LEAN);
+                    return;
+                }
                 if (route.hall()) wheel(-2);
                 if (route == EMPTY) shot = "entrance";
+                beforeWalk = body.stamina();
+                key(GLFW_KEY_W, GLFW_PRESS);
+                next(Stage.WALK);
+            }
+            case DEFAULT_LEAN -> {
+                if (age < 8) return;
+                require(body.lean() < -.9, "default Q hold");
+                key(GLFW_KEY_Q, GLFW_RELEASE);
+                next(Stage.DEFAULT_RETURN);
+            }
+            case DEFAULT_RETURN -> {
+                if (age < 8) return;
+                require(body.lean() == 0, "default Q release");
+                tap(GLFW_KEY_F9);
+                require(DepotControls.label().equals("P"), "restore P");
+                controlRight();
+                require(run.trace.observed("ChangeAimScope"), "field chord leaked to inventory");
                 beforeWalk = body.stamina();
                 key(GLFW_KEY_W, GLFW_PRESS);
                 next(Stage.WALK);
@@ -201,6 +236,13 @@ final class DepotCheck {
                 if (stoppedAt == 0) {
                     stoppedAt = x;
                     key(GLFW_KEY_D, GLFW_PRESS);
+                    if (route == EMPTY) {
+                        var pos = DepotBridge.center(Loadout.item(DepotBridge.view(), "mceft:flask"));
+                        var window = mc.getWindow();
+                        ((DepotWheel) mc.mouseHandler).depot$move(window.getWindow(),
+                                (pos[0] + .5) * window.getScreenWidth() / mc.screen.width,
+                                (pos[1] + .5) * window.getScreenHeight() / mc.screen.height);
+                    }
                     wheel(1);
                     if (route == PACK) shot = "bag";
                 }
@@ -346,6 +388,9 @@ final class DepotCheck {
         var bag = Loadout.item(view, "mceft:canvas_pack");
         var cell = Loadout.item(view, "mceft:cell");
         if (run.route == EMPTY) {
+            controlRight();
+            require(run.trace.observed("ThrowItem") && run.trace.targeted("mceft:flask"), "bag target or chord");
+            require(DepotBridge.view() == view && !DepotBridge.waiting(), "probe mutated the inventory");
             // A single click must leave Tab free to close the entire screen.
             DepotBridge.click(Loadout.item(view, "mceft:flask"), 0, false);
             return true;

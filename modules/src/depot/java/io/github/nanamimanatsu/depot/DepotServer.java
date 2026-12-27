@@ -128,6 +128,7 @@ public final class DepotServer {
         run.frame = new DepotSession.Frame(++tick, player.position(), DepotBridge.stepSupport(player), distance, travelled * 20,
                 player.getEyeHeight(), player.getBoundingBox().getYsize(),
                 !player.level().noCollision(player, player.getBoundingBox().deflate(1e-6)), carry, sample.keys(), state);
+        run.trace.server(run.frame);
     }
 
     private static void close() {

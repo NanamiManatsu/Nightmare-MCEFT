@@ -2,7 +2,15 @@ package io.github.nanamimanatsu.depot;
 
 import io.github.nanamimanatsu.mceft.DepotBridge;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
-import io.github.nanamimanatsu.mceft.motion.MotionKeys.Key;
+import io.github.nanamimanatsu.mceft.motion.ControlFiles;
+import io.github.nanamimanatsu.mceft.motion.MotionInput;
+import net.minecraft.network.chat.Component;
+
+import java.io.IOException;
+import java.nio.file.Path;
+
+import static io.github.nanamimanatsu.mceft.motion.ControlFiles.Selection.*;
+import static io.github.nanamimanatsu.mceft.motion.MotionKeys.Focus.*;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -18,7 +26,10 @@ import static org.lwjgl.glfw.GLFW.*;
 public final class DepotControls {
     private static final Minecraft MC = Minecraft.getInstance();
     private static DepotControls active;
-    private final MotionKeys keys = new MotionKeys();
+    private static final ControlFiles.Library PROFILES = library();
+    private final MotionKeys keys;
+    private ControlFiles.Selection current;
+    private MotionKeys.Focus previousFocus;
     private final LocalPlayer player;
     private final CameraType original;
     private final Avatar avatar;
@@ -29,6 +40,9 @@ public final class DepotControls {
 
     private DepotControls(DepotSession session) {
         this.session = session;
+        current = PROFILES.trial(Depot.CHECK);
+        keys = new MotionKeys(PROFILES.select(current), session.trace::signal);
+        session.trace.record(session.trace.now(), "profile", current.name());
         player = MC.player;
         avatar = new Avatar(player);
         original = MC.options.getCameraType();
@@ -50,6 +64,7 @@ public final class DepotControls {
         old.avatar.release();
         MC.options.setCameraType(old.original);
         KeyMapping.releaseAll();
+        old.session.trace.save();
     }
 
     static void resize(EntityEvent.Size event) {
@@ -58,13 +73,13 @@ public final class DepotControls {
 
     static void send() {
         if (active != null) {
-            active.keys.block(!active.focused || MC.screen != null); // Screen focus always wins.
+            active.syncFocus();
             active.flush();
         }
     }
 
     private void flush() {
-        session.input.offer(keys.sample(), player.getYRot(), player.getXRot());
+        session.input.offer(keys.sample(session.trace.now()), player.getYRot(), player.getXRot());
     }
 
     public static boolean owns(Player player) {
@@ -85,58 +100,103 @@ public final class DepotControls {
     static void focus(boolean focused) {
         if (active == null) return;
         active.focused = focused;
-        active.keys.block(!focused || MC.screen != null);
-        if (!focused) active.flush();
+        active.syncFocus();
     }
 
-    private static Key binding(int key) {
-        return switch (key) {
-            case GLFW_KEY_W -> Key.W;
-            case GLFW_KEY_A -> Key.A;
-            case GLFW_KEY_S -> Key.S;
-            case GLFW_KEY_D -> Key.D;
-            case GLFW_KEY_C -> Key.C;
-            case GLFW_KEY_Q -> Key.Q;
-            case GLFW_KEY_E -> Key.E;
-            case GLFW_KEY_CAPS_LOCK -> Key.CAPS;
-            case GLFW_KEY_LEFT_SHIFT -> Key.SHIFT;
-            case GLFW_KEY_LEFT_ALT -> Key.ALT;
-            default -> null;
-        };
+    private static ControlFiles.Library library() {
+        try {
+            var result = ControlFiles.load(Path.of(System.getProperty("mceft.motion.controls")));
+            if (result.personal().isEmpty()) {
+                if (Depot.CHECK) throw new IllegalStateException("P unavailable. Cannot certify a personal replay.");
+                Depot.LOG.warn("No local control profiles. Using project defaults for this manual trial.");
+            }
+            return result;
+        } catch (IOException ex) {
+            throw new IllegalStateException("Trial controls failed verification", ex);
+        }
+    }
+
+    static String label() { return active == null ? "" : active.current == PERSONAL ? "P" : "B"; }
+
+    private void select(ControlFiles.Selection which) {
+        if (which == PERSONAL && PROFILES.personal().isEmpty()) {
+            MC.gui.setOverlayMessage(Component.literal("未找到个人按键方案"), false);
+            return;
+        }
+        session.input.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
+        keys.select(PROFILES.select(which));
+        current = which;
+        session.trace.record(session.trace.now(), "profile", current.name());
+    }
+
+    private void syncFocus() {
+        var focus = !focused ? OTHER : MC.screen == null ? FIELD : MC.screen == bag ? BAG : OTHER;
+        if (previousFocus != focus) {
+            session.trace.record(session.trace.now(), "focus", focus.name());
+            keys.focus(focus);
+            previousFocus = focus;
+            if (focus != FIELD) flush();
+        }
+    }
+
+    private boolean edge(String key, int action) {
+        syncFocus();
+        if (key == null || action == GLFW_REPEAT) return false;
+        long ms = session.trace.now();
+        if (previousFocus == FIELD) session.trace.record(ms, action == GLFW_PRESS ? "down" : "up", key);
+        if (action == GLFW_PRESS) keys.press(key, ms);
+        if (action == GLFW_RELEASE) keys.release(key, ms);
+        if (keys.takeInventory()) {
+            if (MC.screen == null) {
+                bag = DepotBridge.bag();
+                MC.setScreen(bag);
+            } else if (MC.screen == bag) {
+                bag.onClose();
+            }
+            syncFocus();
+            return true;
+        }
+        if (keys.takeDiscard() && MC.screen == bag && bag instanceof DepotBag probe) {
+            int[] pos = DepotBridge.pointer(bag);
+            var target = probe.depot$target(pos[0], pos[1]);
+            session.trace.probe(ms, target == null ? null : target.template().key());
+            if (target != null) {
+                player.displayClientMessage(Component.literal("试验场仅验证丢弃输入，物品保留"), true);
+                return true;
+            }
+            // Leave Delete to editable fields. An empty Ctrl+right-click must not open a menu.
+            return !"Delete".equals(key);
+        }
+        return false;
     }
 
     public static boolean key(long window, int key, int action) {
         if (window != MC.getWindow().getWindow() || MC.player == null) return false;
         if (MC.screen == null && Depot.shortcut(key, action)) return true;
         if (!owns(MC.player)) return false;
-        if (key == GLFW_KEY_TAB && (MC.screen == null || MC.screen == active.bag)) {
-            if (action == GLFW_PRESS && active.focused) {
-                if (MC.screen == null) {
-                    active.keys.block(true);
-                    active.flush();
-                    active.bag = DepotBridge.bag();
-                    MC.setScreen(active.bag);
-                } else {
-                    active.bag.onClose();
-                }
-            }
+        if (MC.screen == null && (key == GLFW_KEY_F9 || key == GLFW_KEY_F10)) {
+            if (action == GLFW_PRESS && active.focused) active.select(key == GLFW_KEY_F9 ? PERSONAL : DEFAULT);
             return true;
         }
-        Key mapped = binding(key);
-        if (mapped != null) {
-            active.keys.block(MC.screen != null || !active.focused);
-            if (action == GLFW_PRESS) active.keys.press(mapped);
-            if (action == GLFW_RELEASE) active.keys.release(mapped);
-        }
+        if (active.edge(DepotDevice.key(key), action)) return true;
         if (MC.screen != null) return false;
-        // Keep pause, chat, screenshots and system controls. Do not forward gameplay keys to vanilla.
         return key != GLFW_KEY_ESCAPE && key != GLFW_KEY_T && key != GLFW_KEY_SLASH
                 && key != GLFW_KEY_F1 && key != GLFW_KEY_F2 && key != GLFW_KEY_F3 && key != GLFW_KEY_F11;
     }
 
+    public static boolean button(long window, int button, int action) {
+        if (window != MC.getWindow().getWindow() || !owns(MC.player)) return false;
+        return active.edge(DepotDevice.button(button), action) || MC.screen == null;
+    }
+
     public static boolean scroll(long window, double amount) {
         if (window != MC.getWindow().getWindow() || !owns(MC.player) || MC.screen != null) return false;
-        if (active.focused) active.keys.scroll(amount);
+        active.syncFocus();
+        if (active.focused) {
+            long ms = active.session.trace.now();
+            active.session.trace.record(ms, "wheel", Double.toString(amount));
+            active.keys.scroll(amount, ms);
+        }
         return true;
     }
 

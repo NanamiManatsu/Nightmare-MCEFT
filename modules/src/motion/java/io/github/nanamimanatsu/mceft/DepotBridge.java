@@ -36,8 +36,15 @@ public final class DepotBridge {
     public static String status() { return Mceft.INBOX.status(); }
     public static Screen bag() { return new StashScreen(); }
 
-    /** Scripted modifier, real hit testing, drag release and stash round trip. Not a hardware test. */
-    public static void click(Entry item, int button, boolean ctrl) {
+    public static int[] pointer(Screen screen) {
+        var mc = Minecraft.getInstance();
+        var layout = StashLayout.fit(screen.width, screen.height);
+        var window = mc.getWindow();
+        return new int[] { layout.x(mc.mouseHandler.xpos() * screen.width / window.getScreenWidth()),
+                layout.y(mc.mouseHandler.ypos() * screen.height / window.getScreenHeight()) };
+    }
+
+    public static int[] center(Entry item) {
         var screen = (StashScreen) Minecraft.getInstance().screen;
         var layout = StashLayout.fit(screen.width, screen.height);
         boolean packed = item.container() != null;
@@ -45,6 +52,14 @@ public final class DepotBridge {
         int top = packed ? StashLayout.ContainerPanel.measure(0, 189, 0).bag() + 20 : StashLayout.Y;
         int x = layout.screenX(left + item.grid().x() * StashLayout.CELL + StashLayout.CELL / 2);
         int y = layout.screenY(top + item.grid().y() * StashLayout.CELL + StashLayout.CELL / 2);
+        return new int[] {x, y};
+    }
+
+    /** Scripted modifier, real hit testing, drag release and stash round trip. Not a hardware test. */
+    public static void click(Entry item, int button, boolean ctrl) {
+        var screen = (StashScreen) Minecraft.getInstance().screen;
+        var target = center(item);
+        int x = target[0], y = target[1];
         if (!screen.click(x, y, button, ctrl, false)) throw new IllegalStateException("Missed " + item.template().key());
         screen.mouseReleased(x, y, button);
     }
