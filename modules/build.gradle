@@ -70,6 +70,7 @@ runs {
 
 apply from: 'motion-trial.gradle'
 apply from: 'field-probe.gradle'
+apply from: 'peer-trial.gradle'
 
 // Keep the development server local without replacing an existing configuration.
 tasks.matching { it.name == 'runServer' }.configureEach {

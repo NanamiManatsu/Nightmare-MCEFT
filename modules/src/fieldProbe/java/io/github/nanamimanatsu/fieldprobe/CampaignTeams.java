@@ -15,7 +15,9 @@ import static io.github.nanamimanatsu.fieldprobe.FieldProbe.*;
 import static io.github.nanamimanatsu.fieldprobe.TrialTeams.id;
 
 /** Two pairs on the same geometry. The first pair queues a second time using the same profiles. */
-record CampaignTeams(AdmissionStore store) {
+record CampaignTeams(AdmissionStore store, java.util.function.IntFunction<UUID> account) {
+    CampaignTeams(AdmissionStore store) { this(store, TrialTeams::id); }
+
     static final ItemId BAG = new ItemId(id(12)), CELL = new ItemId(id(13)), RIG = new ItemId(id(32));
 
     static List<ItemId> filler() {
@@ -38,7 +40,7 @@ record CampaignTeams(AdmissionStore store) {
         for (int i = 1; i <= 4; i++) {
             var path = directory.resolve("preparation-" + i);
             var root = new Parent.RootId(id(200 + i));
-            var profile = new PlayerProfile(id(100 + i), id(i), root);
+            var profile = new PlayerProfile(id(100 + i), account.apply(i), root);
             var layout = new Layout(Map.of("main", new Size(i == 3 ? 3 : 2, 3)), Set.of("bag", "rig", "secure"));
             var stash = new InventoryRoot(root, new InventoryRoot.Stash(profile.profileId()), layout, 0);
             var items = new ArrayList<ItemInstance>();
@@ -63,18 +65,18 @@ record CampaignTeams(AdmissionStore store) {
             try (var source = RaidStore.create(path, snapshot)) {
                 check(source.snapshot().sessions().isEmpty(), "preparation is already in use");
             }
-            copies.add(PreparationCopy.read(path, id(i), i == 1 ? Set.of(BAG, CELL) : Set.of()));
+            copies.add(PreparationCopy.read(path, account.apply(i), i == 1 ? Set.of(BAG, CELL) : Set.of()));
         }
         check(await(store.importCopies(copies)) == 4, "expected four new profiles");
-        for (int i = 1; i <= 4; i++) await(store.insurance().setup(id(i), funding, 1, true));
+        for (int i = 1; i <= 4; i++) await(store.insurance().setup(account.apply(i), funding, 1, true));
     }
 
-    Session login(int n) { return await(store.connect(id(n))); }
+    Session login(int n) { return await(store.connect(account.apply(n))); }
 
     TrialTeams.Pair pair(int leader, int number) {
         long version = number == 2 ? 2 : 0;
         var plan = new Plan(id(700 + 10 * leader + number), FieldTemplate.DEPOT.map(), Shift.FIRST,
-                new Member(id(leader), version), new Member(id(leader + 1), version));
+                new Member(account.apply(leader), version), new Member(account.apply(leader + 1), version));
         var a = login(leader);
         var b = login(leader + 1);
         var service = store.insurance();

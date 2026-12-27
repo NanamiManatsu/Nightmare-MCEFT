@@ -60,7 +60,8 @@ public final class FieldPilot {
         if (pilot != null) pilot.driver.resize(event);
     }
 
-    public static boolean drives(Player player) { return pilots.containsKey(player); }
+    static Player local;
+    public static boolean drives(Player player) { return player == local || pilots.containsKey(player); }
 
     static void detach(ServerPlayer player) {
         var pilot = pilots.remove(player);
@@ -75,7 +76,10 @@ public final class FieldPilot {
     }
 
     private Carry carry() {
-        var stock = ((Admission.InRaid) await(store.view(session))).carried();
+        return carry(((Admission.InRaid) await(store.view(session))).carried());
+    }
+
+    static Carry carry(Admission.Stock stock) {
         int grams = 0;
         for (var entry : stock.entries()) {
             var item = entry.item();

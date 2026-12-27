@@ -22,7 +22,7 @@ Set-Location modules
 
 ## M3 A2 同图双场地
 
-在 [A2 验收记录](../tests/raid-fields.md)查看复跑命令和实测边界。单台本机专用服依次执行 `prepare`、`recover`、`audit`，每阶段自动停服。独立目录为 `build/field-trials/case-<编号>/`。仅 [runFieldServer](field-probe.gradle) 加载两个维度、[服务器夹具](src/fieldProbe/)、[消息编解码检查](src/fieldWire/)和 SQLite 驱动。普通 `runServer`、客户端及发布 JAR 保留原入口和存档。
+在 [A2 验收记录](../tests/raid-fields.md)查看复跑命令和实测边界。单台本机专用服依次执行 `prepare`、`recover`、`audit`，每阶段自动停服。独立目录为 `build/field-trials/case-<编号>/`。[runFieldServer](field-probe.gradle) 和 [联机试验](peer-trial.gradle) 按各自入口加载两个维度、[服务器夹具](src/fieldProbe/)、[消息编解码检查](src/fieldWire/)和 SQLite 驱动。普通 `runServer`、客户端及发布 JAR 保留原入口和存档。
 
 ## M3 C1 同局搜包
 
@@ -49,6 +49,8 @@ Set-Location modules
 [主项目人物隔离](../tests/raid-player-boundary.md)使用独立的 `isolate`、`swapRoles`、`home` 三阶段，通过服务器原版存盘和 MCEFT 试验账本分别验证交接。
 
 [双人动作与交接](../tests/raid-field-motion.md)用独立的 `motion` 阶段复跑同场动作、碰撞、搜索、听者隔离和实际撤离计时。
+
+[双客户端联机](../tests/raid-field-peers.md)使用 `runPeerServer` 与两个独立的 `runPeerClient`，验证同一只背包连续两局的归属和异场可见性。只检查报文时执行 `peerTest`。
 
 ## M3 B 单人动作路线
 

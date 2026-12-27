@@ -80,40 +80,57 @@ public final class FieldFootsteps {
         return List.copyOf(out);
     }
 
-    /** The same listener inbox and codecs as the client. No audio device or native playback on a server. */
+    /** The sample stays in the normal step format even when sent over the opt-in development channel. */
+    public record Contact(CustomPacketPayload packet) {
+        public static final net.minecraft.network.codec.StreamCodec<net.minecraft.network.FriendlyByteBuf, Contact> CODEC =
+                StepChannel.CODEC.map(Contact::new, Contact::step);
+
+        private StepChannel step() { return (StepChannel) packet; }
+        public long sequence() { return step().sequence(); }
+        public boolean own() { return step().own(); }
+        public Surface surface() { return step().surface(); }
+    }
+
+    /** Only the receiving actor's subscription, map and clock are needed on the client. */
     public static final class Receiver {
         private final MapInbox inbox = new MapInbox();
-        private final Listener listener;
+        private final UUID owner, token;
         private final RaidEnvironment timeline;
 
         public Receiver(Listener listener, FieldRun run) {
-            this.listener = listener;
-            var k = run.key();
-            if (!listener.key().equals(k)) throw new IllegalArgumentException("Subscription belongs to another field");
-            timeline = new RaidEnvironment(k.raid(), 0, 1, List.of(new RaidEnvironment.Keyframe(0,
-                    run.scene().weather() == FieldRun.Weather.RAIN ? 1 : 0, 0, 0)));
-            var owner = listener.connection();
-            var token = listener.subscription();
-            long now = run.scene().elapsedMs();
+            this(listener.connection(), listener.subscription(), listener.actor(), run.key().raid(),
+                    run.key().dimension(), run.scene().elapsedMs(), run.scene().weather() == FieldRun.Weather.RAIN,
+                    run.plan().shift() == io.github.nanamimanatsu.mceft.storage.Admission.Shift.FIRST);
+            if (!listener.key().equals(run.key())) throw new IllegalArgumentException("Subscription belongs to another field");
+        }
+
+        public Receiver(UUID owner, UUID token, UUID actor, UUID raid, String dimension, long now,
+                        boolean rain, boolean first) {
+            this.owner = owner;
+            this.token = token;
+            timeline = new RaidEnvironment(raid, 0, 1, List.of(new RaidEnvironment.Keyframe(0, rain ? 1 : 0, 0, 0)));
             var reading = new EnvironmentInbox.Reading(token, timeline, now);
-            var layout = FieldTemplate.DEPOT.bind(k.dimension());
-            inbox.begin(token, run.plan().map());
-            var map = new MapChannel.Layout(owner, token, k.raid(), run.plan().map(), layout);
-            var spawn = run.plan().shift() == io.github.nanamimanatsu.mceft.storage.Admission.Shift.FIRST
-                    ? MapCourse.Gate.WEST : MapCourse.Gate.EAST;
-            var state = new MapChannel.State(owner, token, k.raid(), now, MapChannel.Anchor.absolute(layout),
+            var layout = FieldTemplate.DEPOT.bind(dimension);
+            var name = FieldTemplate.DEPOT.map();
+            inbox.begin(token, name);
+            var map = new MapChannel.Layout(owner, token, raid, name, layout);
+            var spawn = first ? MapCourse.Gate.WEST : MapCourse.Gate.EAST;
+            var state = new MapChannel.State(owner, token, raid, now, MapChannel.Anchor.absolute(layout),
                     new MapCourse.Progress(MapCourse.Phase.TRAVELLING, spawn, 0));
             if (!inbox.accept(owner, reading, FieldWire.copy(MapChannel.Layout.CODEC, map))
                     || !inbox.accept(owner, reading, FieldWire.copy(MapChannel.State.CODEC, state))) {
                 throw new IllegalStateException("Could not bind step receiver");
             }
-            inbox.bindSteps(listener.actor());
+            inbox.bindSteps(actor);
         }
 
         public boolean receive(Delivery message, long ms) {
-            var step = FieldWire.copy(StepChannel.CODEC, (StepChannel) message.payload());
-            if (!inbox.accept(listener.connection(), new EnvironmentInbox.Reading(listener.subscription(), timeline, ms),
-                    step)) return false;
+            return receive(FieldWire.copy(Contact.CODEC, new Contact(message.payload())), ms);
+        }
+
+        public boolean receive(Contact contact, long ms) {
+            var step = contact.step();
+            if (!inbox.accept(owner, new EnvironmentInbox.Reading(token, timeline, ms), step)) return false;
             if (!step.equals(inbox.pollStep(ms)) || inbox.pollStep(ms) != null) throw new IllegalStateException("Stale playback");
             return true;
         }

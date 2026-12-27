@@ -1,0 +1,116 @@
+package io.github.nanamimanatsu.fieldprobe;
+
+
+import io.github.nanamimanatsu.mceft.FieldFootsteps.Contact;
+import io.github.nanamimanatsu.mceft.motion.MotionInput;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+/** Development clients have the test script locally. The host only announces the current checkpoint. */
+final class PeerProtocol {
+    enum Cue { LOBBY, ENTER, CLOSED, APPROACH, REVEAL, TAKE, CROSS, OBSERVE, RETURN, HOME, DONE }
+    enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN }
+
+    static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
+                         Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps) {
+        var wire = event.registrar("1");
+        wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
+        wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
+        wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
+        wire.playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
+    }
+
+    private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> key(String id) {
+        return new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("mceft_fields", id));
+    }
+
+    record Bind(UUID connection, UUID token, UUID actor, UUID raid, String dimension) implements CustomPacketPayload {
+        static final Type<Bind> TYPE = key("bind");
+        static final StreamCodec<FriendlyByteBuf, Bind> CODEC = StreamCodec.of((b, m) -> {
+            b.writeUUID(m.connection);
+            b.writeUUID(m.token);
+            b.writeUUID(m.actor);
+            b.writeUUID(m.raid);
+            b.writeUtf(m.dimension, 64);
+        }, b -> new Bind(b.readUUID(), b.readUUID(), b.readUUID(), b.readUUID(), b.readUtf(64)));
+
+        @Override public Type<Bind> type() { return TYPE; }
+    }
+
+    record Sound(Contact contact) implements CustomPacketPayload {
+        static final Type<Sound> TYPE = key("contact");
+        static final StreamCodec<FriendlyByteBuf, Sound> CODEC = Contact.CODEC.map(Sound::new, Sound::contact);
+        @Override public Type<Sound> type() { return TYPE; }
+    }
+
+    /** Per-player view. No peer coordinates, private inventories or unsearched child properties. */
+    record Update(UUID token, Cue cue, long ms, double x, double y, double z, float yaw, float pitch,
+                  float height, float lean, float stamina, int grams, int charge, long version,
+                  boolean door, boolean start, int exitMs) implements CustomPacketPayload {
+        static final Type<Update> TYPE = key("view");
+        static final StreamCodec<FriendlyByteBuf, Update> CODEC = StreamCodec.of((b, m) -> {
+            b.writeUUID(m.token);
+            b.writeEnum(m.cue);
+            b.writeVarLong(m.ms);
+            b.writeDouble(m.x); b.writeDouble(m.y); b.writeDouble(m.z);
+            b.writeFloat(m.yaw); b.writeFloat(m.pitch);
+            b.writeFloat(m.height); b.writeFloat(m.lean); b.writeFloat(m.stamina);
+            b.writeVarInt(m.grams); b.writeByte(m.charge); b.writeVarLong(m.version);
+            b.writeBoolean(m.door); b.writeBoolean(m.start); b.writeVarInt(m.exitMs);
+        }, b -> new Update(b.readUUID(), b.readEnum(Cue.class), b.readVarLong(), b.readDouble(), b.readDouble(),
+                b.readDouble(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(),
+                b.readVarInt(), b.readByte(), b.readVarLong(), b.readBoolean(), b.readBoolean(), b.readVarInt()));
+
+        static Update lobby(UUID token, Cue cue) {
+            return new Update(token, cue, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, false, false, 0);
+        }
+
+        @Override public Type<Update> type() { return TYPE; }
+    }
+
+    /** The transport never accepts a location, item, time of day or chosen character from the client. */
+    record Intent(UUID token, Cue cue, long serial, MotionInput input, float yaw, float pitch,
+                  Op op, long version) implements CustomPacketPayload {
+        static final Type<Intent> TYPE = key("intent");
+        static final StreamCodec<FriendlyByteBuf, Intent> CODEC = StreamCodec.of((b, m) -> {
+            b.writeUUID(m.token);
+            b.writeEnum(m.cue);
+            b.writeVarLong(m.serial);
+            b.writeByte(m.input.forward()); b.writeByte(m.input.right()); b.writeByte(m.input.fineLean());
+            b.writeBoolean(m.input.blocked());
+            b.writeVarInt(m.input.actions().size());
+            for (var action : m.input.actions()) b.writeEnum(action);
+            b.writeFloat(m.yaw); b.writeFloat(m.pitch);
+            b.writeEnum(m.op); b.writeVarLong(m.version);
+        }, b -> {
+            var token = b.readUUID();
+            var cue = b.readEnum(Cue.class);
+            long n = b.readVarLong();
+            int forward = b.readByte(), right = b.readByte(), fine = b.readByte();
+            boolean stopped = b.readBoolean();
+            int count = b.readVarInt();
+            if (count < 0 || count > 8) throw new IllegalArgumentException("Too many edges");
+            var edges = new MotionInput.Action[count];
+            for (int i = 0; i < count; i++) edges[i] = b.readEnum(MotionInput.Action.class);
+            var input = new MotionInput(forward, right, fine, stopped, List.of(edges));
+            return new Intent(token, cue, n, input, b.readFloat(), b.readFloat(), b.readEnum(Op.class), b.readVarLong());
+        });
+
+        Intent {
+            if (serial < 1 || version < 0 || !Float.isFinite(yaw) || !Float.isFinite(pitch)
+                    || Math.abs(yaw) > 360 || Math.abs(pitch) > 90 || input.actions().size() > 8 || !input.space().isEmpty())
+                throw new IllegalArgumentException("Invalid route input");
+        }
+
+        @Override public Type<Intent> type() { return TYPE; }
+    }
+}

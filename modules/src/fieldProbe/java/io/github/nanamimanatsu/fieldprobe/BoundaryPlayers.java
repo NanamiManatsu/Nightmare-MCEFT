@@ -38,7 +38,9 @@ record BoundaryPlayers(MinecraftServer server) {
         return client;
     }
 
-    void seed(ServerPlayer player, int n) {
+    void seed(ServerPlayer player, int n) { seed(player, n, id(n)); }
+
+    void seed(ServerPlayer player, int n, java.util.UUID expected) {
         player.teleportTo(server.overworld(), n - 1.5, 80, 0.5, 30 * n, 0);
         check(player.getInventory().isEmpty(), "host already initialized");
         var nativeItem = new ItemStack(Items.DIAMOND, 10 + n);
@@ -54,19 +56,19 @@ record BoundaryPlayers(MinecraftServer server) {
         player.getFoodData().setFoodLevel(10 + n);
         player.getFoodData().setSaturation(2.5f);
         player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 6000 + n, 0, false, false));
-        home(player, n, false);
+        checkHome(player, n, false, n - 1.5, expected);
     }
 
     static void home(ServerPlayer p, int n, boolean later) {
-        checkHome(p, n, later, n - 1.5);
+        checkHome(p, n, later, n - 1.5, id(n));
     }
 
     static void atFallback(ServerPlayer p) {
-        checkHome(p, 3, false, 0.5);
+        checkHome(p, 3, false, 0.5, id(3));
     }
 
-    private static void checkHome(ServerPlayer p, int n, boolean later, double x) {
-        check(p.getUUID().equals(id(n)) && !PlayerBoundary.inside(p) && p.serverLevel() == p.server.overworld()
+    static void checkHome(ServerPlayer p, int n, boolean later, double x, java.util.UUID expected) {
+        check(p.getUUID().equals(expected) && !PlayerBoundary.inside(p) && p.serverLevel() == p.server.overworld()
                 && p.gameMode.getGameModeForPlayer() == GameType.SURVIVAL && p.distanceToSqr(x, 80, 0.5) < 1e-5
                 && Math.abs(p.getYRot() - 30 * n) < 1e-3, "host identity, location or angle");
         var hand = p.getMainHandItem();

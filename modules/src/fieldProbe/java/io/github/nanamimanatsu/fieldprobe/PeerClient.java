@@ -1,0 +1,336 @@
+package io.github.nanamimanatsu.fieldprobe;
+
+
+import com.mojang.logging.LogUtils;
+import io.github.nanamimanatsu.mceft.FieldFootsteps;
+import io.github.nanamimanatsu.mceft.motion.*;
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import org.slf4j.Logger;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.EnumSet;
+import java.util.UUID;
+
+import static io.github.nanamimanatsu.fieldprobe.PeerProtocol.*;
+import static io.github.nanamimanatsu.fieldprobe.PeerProtocol.Cue.*;
+
+/** Only loaded by runPeerClient. Input replay goes through this client's selected profile. */
+@Mod(value = "mceft_fields", dist = Dist.CLIENT)
+public final class PeerClient {
+    private static final Logger LOG = LogUtils.getLogger();
+    private static final BlockPos DOOR = new BlockPos(3, 64, 7);
+    private final String phase = System.getProperty("mceft.field.step");
+    private final Path dir = Path.of(System.getProperty("mceft.peer.client"));
+    private final int n = Integer.parseInt(System.getProperty("mceft.peer.seat"));
+    private final boolean apart = phase.equals("apart");
+    private final boolean owner = n == (phase.equals("second") ? 2 : 1);
+    private final long until = Util.getMillis() + 215_000;
+    private final EnumSet<Cue> pictures = EnumSet.noneOf(Cue.class);
+    private final MotionKeys keys;
+    private final boolean personal;
+    private Avatar avatar;
+    private Bind binding;
+    private Update view;
+    private FieldFootsteps.Receiver ear;
+    private Cue cue;
+    private UUID lobbyToken;
+    private long serial, ms, eventTime, sequence;
+    private int age, ticks, self, peer, duplicates;
+    private boolean done, forward, bag, dropped, sat, rose, held, stale, sawPeer, opened, proved, lowEye;
+
+    public PeerClient(IEventBus bus) throws IOException {
+        var profiles = ControlFiles.load(Path.of(System.getProperty("mceft.motion.controls")));
+        var selection = profiles.trial(true);
+        personal = selection == ControlFiles.Selection.PERSONAL;
+        keys = new MotionKeys(profiles.select(selection), ignored -> {});
+        LOG.info("C9 client {} {} profile={}", phase, n, selection);
+        bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
+                this::bind, this::receive, this::sound));
+        NeoForge.EVENT_BUS.addListener(this::tick);
+        NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
+            if (avatar != null) avatar.resize(event);
+        });
+    }
+
+    private void bind(Bind m) {
+        if (binding != null || cue != LOBBY) throw new IllegalStateException("Unexpected placement");
+        binding = m;
+        ear = new FieldFootsteps.Receiver(m.connection(), m.token(), m.actor(), m.raid(), m.dimension(), 0, false, true);
+    }
+
+    private void receive(Update update) {
+        if (update.cue() == LOBBY) lobbyToken = update.token();
+        if (update.cue().ordinal() >= ENTER.ordinal() && update.cue().ordinal() < RETURN.ordinal()) {
+            if (binding == null || !binding.token().equals(update.token()) || update.ms() < ms) return;
+            ms = update.ms();
+        }
+        view = update;
+    }
+
+    private void sound(Sound m) {
+        var contact = m.contact();
+        if (ear == null) throw new IllegalStateException("Contact outside field");
+        if (!ear.receive(contact, ms)) {
+            if (contact.sequence() != 1 || sequence != 1 || ++duplicates > 1)
+                throw new IllegalStateException("Unexpected contact rejection");
+            return;
+        }
+        if (contact.sequence() != ++sequence || apart && (!contact.own() || n != 1))
+            throw new IllegalStateException("Unexpected contact");
+        if (contact.own()) self++;
+        else peer++;
+    }
+
+    private void release() {
+        if (avatar != null) {
+            avatar.release();
+            avatar = null;
+            FieldPilot.local = null;
+        }
+        if (ear != null) {
+            ear.close();
+            ear = null;
+        }
+        keys.focus(MotionKeys.Focus.OTHER);
+    }
+
+    private void picture(Minecraft mc, Cue key) throws IOException {
+        if (!pictures.add(key)) return;
+        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            image.writeToFile(dir.resolve(key.name() + ".png"));
+        }
+    }
+
+    private void tick(ClientTickEvent.Post event) {
+        if (done) return;
+        var mc = Minecraft.getInstance();
+        try {
+            if (Util.getMillis() > until) throw new IllegalStateException("Client time limit");
+            if (++ticks % 120 == 0) {
+                LOG.info("C9 client {} waits {} view={} screen={} peers={} packets={} x={}", n, cue,
+                        view == null ? null : view.cue(), mc.screen == null ? "-" : mc.screen.getClass().getSimpleName(),
+                        mc.level == null ? -1 : mc.level.players().size(), serial, view == null ? null : view.x());
+            }
+            if (mc.screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen)
+                throw new IllegalStateException("Disconnected during " + cue);
+            if (view == null || mc.player == null || mc.level == null || mc.getConnection() == null) return;
+            if (age > 0 && age % 80 == 0) {
+                var ground = mc.level.getBlockState(DOOR);
+                var pos = mc.gameRenderer.getMainCamera().getPosition();
+                LOG.info("C9 actual {} at {} roster={} visible={} empty={} hand={} chunk={} door={} camera={}",
+                        cue, mc.level.dimension().location(), mc.getConnection().getOnlinePlayers().size(),
+                        mc.level.players().size(), mc.player.getInventory().isEmpty(), mc.player.getMainHandItem().getCount(),
+                        mc.level.hasChunkAt(DOOR), ground, pos);
+                if (cue == ENTER || cue == HOME) picture(mc, cue);
+            }
+            if (cue != view.cue()) {
+                cue = view.cue();
+                age = 0;
+                opened = false;
+                proved = false;
+                LOG.info("C9 client {} {} time={} x={} grams={} contacts={}/{}", n, cue, view.ms(), view.x(),
+                        view.grams(), self, peer);
+            }
+            age++;
+            if (cue == DONE) {
+                boolean sounds = apart && n == 2 ? duplicates + self + peer == 0
+                        : duplicates == 1 && self > 0 && (apart ? peer == 0 : peer > 0);
+                if (avatar != null || !sounds || !stale || !apart && (!sawPeer || !lowEye))
+                    throw new IllegalStateException("Missing client evidence");
+                Files.writeString(dir.resolve("peer.ok"), phase, StandardOpenOption.CREATE_NEW);
+                LOG.info("C9 peer PASS seat={} self={} other={} duplicates={} lowEye={} peerVisible={}",
+                        n, self, peer, duplicates, lowEye, sawPeer);
+                done = true;
+                mc.stop();
+            } else if (cue == RETURN) {
+                release();
+            } else if (cue == LOBBY || cue == HOME) {
+                if (cue == HOME) release();
+                if (lobby(mc)) send(Op.READY, MotionInput.STOP);
+            } else if (position(mc)) {
+                input(mc);
+            }
+        } catch (Exception | AssertionError failure) {
+            LOG.error("C9 client failed {}", n, failure);
+            done = true;
+            mc.stop();
+        }
+    }
+
+    private boolean lobby(Minecraft mc) throws IOException {
+        var p = mc.player;
+        if (p.level().dimension() != Level.OVERWORLD || age < 5 || !p.getMainHandItem().is(Items.DIAMOND)
+                || p.getMainHandItem().getCount() != 10 + n || !p.getOffhandItem().is(Items.BOOK)
+                || !p.getInventory().getItem(38).is(Items.LEATHER_CHESTPLATE)
+                || mc.getConnection().getOnlinePlayers().size() != 2 || mc.level.players().size() != 2) return false;
+        if (!opened) {
+            if (mc.screen != null) return false;
+            mc.setScreen(new InventoryScreen(p));
+            opened = true;
+            age = 0;
+        } else if (mc.screen instanceof InventoryScreen && age >= 5) {
+            picture(mc, cue);
+            mc.setScreen(null);
+            proved = true;
+        }
+        return proved && mc.screen == null;
+    }
+
+    private boolean position(Minecraft mc) throws IOException {
+        var p = mc.player;
+        if (!p.level().dimension().location().toString().equals(binding.dimension())) return false;
+        if (avatar == null || FieldPilot.local != p) {
+            FieldPilot.local = p;
+            avatar = new Avatar(p);
+        }
+        p.setPos(view.x(), view.y(), view.z());
+        p.setYRot(view.yaw());
+        p.setYHeadRot(view.yaw());
+        p.setXRot(view.pitch());
+        p.setDeltaMovement(Vec3.ZERO);
+        avatar.apply(view.height(), false, false);
+        if (mc.screen != null || !mc.level.hasChunkAt(DOOR) || !p.getInventory().isEmpty()) return false;
+        var actual = mc.level.getBlockState(DOOR);
+        if (!actual.is(Blocks.OAK_DOOR) || actual.getValue(DoorBlock.OPEN) != view.door()) return false;
+        var expected = apart ? 1 : 2;
+        var roster = mc.getConnection().getOnlinePlayers().size();
+        var count = mc.level.players().size();
+        if (cue == ENTER && (roster != expected || count != expected)) return false;
+        if (apart && cue != ENTER && (roster != 1 || count != 1 || n == 2 && view.door()))
+            throw new IllegalStateException("Foreign roster, entity or portal");
+        if (!apart && count == 2) sawPeer = true;
+        var camera = mc.gameRenderer.getMainCamera();
+        double eye = camera.getPosition().y - view.y();
+        if (cue == CROSS && view.height() < .1 && eye > 1 && eye < 1.32) lowEye = true;
+        if (cue == ENTER && (!camera.isInitialized() || camera.getEntity() != p || eye < 1.35 || eye > 1.9)) return false;
+        if ((cue == ENTER && age >= 10) || cue == REVEAL && age == 30 || cue == OBSERVE && age == 6
+                || cue == CROSS && view.x() >= 6 && view.height() < .1) picture(mc, cue);
+        if (!stale) {
+            PacketDistributor.sendToServer(new Intent(lobbyToken, cue, ++serial,
+                    new MotionInput(-1, 0, false, java.util.List.of()), -90, 0, Op.OPEN, 0));
+            stale = true;
+        }
+        return true;
+    }
+
+    private long time() { return eventTime = Math.max(eventTime + 1, Util.getMillis()); }
+
+    private void tap(String key) {
+        keys.press(key, time());
+        keys.release(key, time());
+    }
+
+    private void walk(boolean go) {
+        if (forward == go) return;
+        forward = go;
+        if (go) keys.press("W", time());
+        else keys.release("W", time());
+    }
+
+    private void open(boolean active) {
+        if (bag == active) return;
+        walk(false);
+        tap("Tab");
+        if (!keys.takeInventory()) throw new IllegalStateException("Missing inventory binding");
+        bag = active;
+        keys.focus(active ? MotionKeys.Focus.BAG : MotionKeys.Focus.FIELD);
+    }
+
+    private void discard() {
+        if (personal) {
+            keys.press("LeftControl", time());
+            tap("Mouse1");
+            keys.release("LeftControl", time());
+        } else tap("Delete");
+        if (!keys.takeDiscard()) throw new IllegalStateException("Missing discard binding");
+        dropped = true;
+    }
+
+    private void input(Minecraft mc) {
+        Op op = Op.SAMPLE;
+        double x = view.x();
+        switch (cue) {
+            case ENTER -> {
+                if (age >= 12 && pictures.contains(ENTER)) op = Op.READY;
+            }
+            case CLOSED -> {
+                if (n == 1) {
+                    walk(true);
+                    if (x > 2.69 && age >= 23) op = Op.OPEN;
+                }
+            }
+            case APPROACH -> {
+                // Close to the visible, stationary teammate. A fixed absolute X can fall just
+                // outside the 1.30-block search radius after a single extra movement tick.
+                boolean stop = n == 1 ? x >= 5.52 : apart || view.start() && mc.level.players().stream()
+                        .anyMatch(p -> p != mc.player && Math.abs(p.getX() - x) <= 1.24);
+                if (stop) {
+                    open(true);
+                    if (owner && !apart && !dropped) {
+                        discard();
+                        op = Op.DROP;
+                    }
+                } else walk(view.start());
+            }
+            case OBSERVE -> {
+                if (age >= 10 && pictures.contains(OBSERVE)) op = Op.SEEN;
+            }
+            case REVEAL -> {
+                if (!bag || view.charge() != -1 && age > 1) throw new IllegalStateException("Unsearched charge");
+                if (!owner) op = Op.SEARCH;
+            }
+            case TAKE -> {
+                if (!bag || !owner && view.charge() != 72) throw new IllegalStateException("Missing contents");
+                op = Op.TAKE;
+            }
+            case CROSS -> {
+                open(false);
+                if (!sat) {
+                    tap("C");
+                    sat = true;
+                } else if (!rose && x >= 9.45) {
+                    tap("C");
+                    rose = true;
+                }
+                if (age > 2 && (view.grams() != (owner ? 0 : 930) || view.charge() != (owner ? -1 : 72)))
+                    throw new IllegalStateException("Incorrect load on client");
+                if (x >= (n == 1 ? 13.5 : 12.3)) {
+                    walk(false);
+                    held = true;
+                } else if (view.start() && (view.height() <= .1 || rose)) walk(true);
+            }
+        }
+        String status = bag ? "背包" : "行动";
+        mc.gui.setOverlayMessage(Component.literal("M3    " + status + "    " + view.grams() + " g    "
+                + Math.round(view.stamina()) + "    " + (view.charge() < 0 ? "" : view.charge() + "%")
+                + (view.exitMs() < 0 ? "" : "    撤离  " + (10_000 - view.exitMs()) / 1000.0 + " s")), false);
+        var input = keys.sample(time());
+        if (bag && !input.blocked()) throw new IllegalStateException("Bag did not stop walking");
+        send(op, held || apart && n == 2 ? MotionInput.STOP : input);
+    }
+
+    private void send(Op op, MotionInput input) {
+        PacketDistributor.sendToServer(new Intent(view.token(), cue, ++serial, input, -90, 0, op, view.version()));
+    }
+}

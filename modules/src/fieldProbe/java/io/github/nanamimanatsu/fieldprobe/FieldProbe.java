@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 import static io.github.nanamimanatsu.mceft.storage.FieldTemplate.*;
 
 /** Dedicated development service. A single successful run is one stage, never an implicit reset. */
-@Mod("mceft_fields")
+@Mod(value = "mceft_fields", dist = net.neoforged.api.distmarker.Dist.DEDICATED_SERVER)
 public final class FieldProbe {
     private final FieldTickets tickets = new FieldTickets();
     private final Path dir = Path.of(System.getProperty("mceft.field.server"));
@@ -33,12 +33,17 @@ public final class FieldProbe {
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
-    private final boolean motion = "motion".equals(step);
+    private final boolean network = java.util.Set.of("first", "second", "apart").contains(step);
+    private final boolean motion = network || "motion".equals(step);
+    private PeerScenario peers;
     private boolean passed;
     private int ticks;
 
     public FieldProbe(IEventBus bus) {
         bus.addListener(tickets::register);
+        if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+                PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
+                        ignored -> {}, ignored -> {}, ignored -> {}));
         if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
         if (motion) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
@@ -64,7 +69,11 @@ public final class FieldProbe {
         try {
             var file = dir.resolve("fields.sqlite");
             var catalog = ItemCatalog.load(dir.resolve("templates"));
-            if (motion) {
+            if (network) {
+                boolean again = step.equals("second");
+                store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
+                if (!again) PeerScenario.accounts(store, step).seed(dir, catalog);
+            } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);
             } else if (boundary) {
@@ -96,6 +105,11 @@ public final class FieldProbe {
         WaitingArea.build(server.overworld());
         var west = ground(server, WEST);
         var east = ground(server, EAST);
+        if (network) {
+            peers = new PeerScenario(server, dir, step, store, west, east);
+            trial = peers::test;
+            return;
+        }
         trial = motion ? new MotionScenario(server, store, west, east)::test
                 : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
@@ -105,7 +119,7 @@ public final class FieldProbe {
     private void tick(ServerTickEvent.Post event) {
         if (trial == null) return;
         try {
-            check(++ticks < 600, "trial timed out");
+            check(++ticks < (network ? 5200 : 600), "trial timed out");
             if (!trial.test(step)) return;
             passed = true;
         } catch (Exception | AssertionError failure) {
@@ -123,7 +137,7 @@ public final class FieldProbe {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);
