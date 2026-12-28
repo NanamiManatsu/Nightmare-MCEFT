@@ -84,7 +84,7 @@ final class PeerScenario implements PeerHost {
         Room room;
         FieldPilot pilot;
         PlayerBoundary lease;
-        long serial;
+        long serial, publishedGear = -1;
         double homeX;
         boolean ready, dropped, searched, exited, seen, passedRoof, slab, stopped, bagOpened;
         int self, other, stale;
@@ -219,6 +219,11 @@ final class PeerScenario implements PeerHost {
             // A successful drop or pickup can change ownership after this tick's motion sample.
             var state = (InRaid) await(store.view(pilot.session));
             var stock = state.carried();
+            if (stock.version() != publishedGear) {
+                PacketDistributor.sendToPlayer(player, CarriedGear.from(state, room.run.key().raid(),
+                        pilot.listener().actor(), token));
+                publishedGear = stock.version();
+            }
             var load = FieldPilot.carry(stock);
             var navigation = CarriedNavigation.from(state, room.pair.plan().map(), NavigationLoadout.NEEDLE, 4);
             int charge = stock.entries().stream().filter(e -> e.item().id().equals(CELL))
@@ -232,7 +237,7 @@ final class PeerScenario implements PeerHost {
             PacketDistributor.sendToPlayer(player, new Update(token, cue, s.elapsedMs(), f.feet().x, f.feet().y,
                     f.feet().z, f.baseYaw(), player.getXRot(), (float) f.body().height(),
                     (float) f.body().lean(), (float) f.body().stamina(), load.grams(), charge, version(),
-                    s.open(), start, exit, observed(), navigation));
+                    s.open(), start, exit, observed(), navigation, Gauges.from(f)));
         }
 
         void returned() {

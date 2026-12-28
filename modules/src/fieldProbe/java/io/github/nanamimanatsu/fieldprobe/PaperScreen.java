@@ -1,37 +1,59 @@
 package io.github.nanamimanatsu.fieldprobe;
 
-
 import io.github.nanamimanatsu.mceft.FieldLabels;
+import io.github.nanamimanatsu.mceft.StashScreen;
+import io.github.nanamimanatsu.mceft.storage.StashService.View;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/** The drawing accepts no world, roster, player, marker list or live door state. */
-final class PaperScreen extends Screen {
-    private static final int TEXT = 0xffe9eeea, MUTED = 0xff9baaa9, GOLD = 0xffe4c584;
+import java.util.function.Supplier;
+
+/** Shared equipment view plus a static plan. The plan has no world, roster, markers or live door state. */
+final class PaperScreen extends StashScreen {
     private static final int INK = 0xff283e3c, ACCENT = 0xff945132, RULE = 0xff919b88;
     private final CarriedNavigation.Selection page;
     private final FieldLabels labels = new FieldLabels();
+    private final PaperZoom zoom = new PaperZoom();
 
-    PaperScreen(CarriedNavigation.Selection page) {
-        super(Component.literal("行囊与地图"));
+    PaperScreen(CarriedNavigation.Selection page, Supplier<View> feed) {
+        super(Component.literal("装备"), feed);
         this.page = page;
     }
 
-    private float scale() { return Math.min(width / 640f, height / 360f); }
-    private int x(double mx) { return (int) Math.floor((mx - width * .5) / scale() + 320); }
-    private int y(double my) { return (int) Math.floor((my - height * .5) / scale() + 180); }
+    @Override protected boolean hasChart() { return page.access().chart() == CarriedNavigation.Chart.DEPOT; }
+    @Override protected boolean showMap() { return page.map(); }
+    @Override protected int compassKey() { return page.access().compassSlot(); }
+    @Override protected void map(boolean on) {
+        if (page.map() != on) zoom.reset();
+        page.showPlan(on);
+    }
+    @Override protected String mapHint() {
+        return switch (page.access().chart()) {
+            case NONE -> "未携带地图";
+            case OTHER -> "这张地图不适用于当前区域";
+            case DEPOT -> "";
+        };
+    }
+    int[] chartTab() { return tabCenter(true); }
+    int[] atPoint(int x, int y) { return new int[]{screenX(x), screenY(y)}; }
 
-    @Override public boolean isPauseScreen() { return false; }
+    @Override protected boolean chartClick(int x, int y) {
+        return zoom.press(x, y, logicalHeight());
+    }
 
-    @Override public boolean mouseClicked(double mx, double my, int button) {
-        if (button != 0 || y(my) < 26 || y(my) >= 54) return false;
-        int x = x(mx);
-        if (x >= 570 && x < 608) onClose();
-        else if (x >= 32 && x < 132) page.showPlan(false);
-        else if (x >= 134 && x < 234) page.showPlan(true);
-        else return false;
+    @Override public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (!showMap()) return super.mouseDragged(mx, my, button, dx, dy);
+        if (button == 0) zoom.drag(logicalX(mx), logicalY(my), logicalHeight());
         return true;
+    }
+
+    @Override public boolean mouseReleased(double mx, double my, int button) {
+        zoom.release();
+        return showMap() || super.mouseReleased(mx, my, button);
+    }
+
+    @Override protected boolean chartScroll(int x, int y, double delta) {
+        return zoom.wheel(x, y, delta, logicalHeight());
     }
 
     @Override public void removed() {
@@ -44,52 +66,35 @@ final class PaperScreen extends Screen {
         labels.draw(g, text, x, y, size, color, false);
     }
 
-    private void tab(GuiGraphics g, int x, String title, boolean selected, boolean enabled, int mx, int my) {
-        boolean hover = enabled && mx >= x && mx < x + 100 && my >= 26 && my < 54;
-        g.fill(x, 26, x + 100, 54, selected ? 0xffdedbcc : hover ? 0xff465655 : 0xff273437);
-        text(g, title, x + 14, 33, 13, selected ? 0xff121d1e : enabled ? TEXT : 0xff839090);
-    }
-
-    @Override public void render(GuiGraphics g, int mx, int my, float partialTick) {
-        g.fill(0, 0, width, height, 0xe003090c);
+    @Override protected void chart(GuiGraphics g, int mx, int my, int height) {
+        g.fill(12, 48, 1908, height - 14, 0xc5030506);
+        g.renderOutline(12, 48, 1896, height - 62, 0xff3e4c52);
+        // The scissor stack works in GUI units, independent of the virtual canvas pose.
+        g.enableScissor(screenX(14), screenY(50), screenX(1906), screenY(height - 16));
         var pose = g.pose();
         pose.pushPose();
         try {
-            pose.translate(width * .5, height * .5, 0);
-            pose.scale(scale(), scale(), 1);
-            pose.translate(-320, -180, 0);
-            g.fill(28, 22, 612, 338, 0xff0e171a);
-            g.renderOutline(28, 22, 584, 316, 0xff526364);
-            int x = x(mx), y = y(my);
-            tab(g, 32, "随身物品", !page.map(), true, x, y);
-            tab(g, 134, "地图", page.map(), page.access().chart() == CarriedNavigation.Chart.DEPOT, x, y);
-            g.fill(570, 26, 608, 54, x >= 570 && x < 608 && y >= 26 && y < 54 ? 0xff914536 : 0xff592721);
-            text(g, "×", 583, 31, 16, TEXT);
-            if (page.map()) drawDepot(g);
-            else inventory(g);
+            pose.translate(960 + zoom.x(), PaperZoom.center(height) + zoom.y(), 0);
+            pose.scale(zoom.scale(), zoom.scale(), 1);
+            pose.translate(-320, -196, 0);
+            g.fill(30, 56, 610, 336, 0x8f080907);
+            drawDepot(g);
         } finally {
             pose.popPose();
+            g.disableScissor();
         }
-    }
-
-    private void inventory(GuiGraphics g) {
-        var kit = page.access();
-        text(g, "导航装备", 52, 82, 19, TEXT);
-        g.fill(52, 117, 588, 118, 0xff3b4849);
-        text(g, "纸质地图", 52, 139, 13, MUTED);
-        text(g, switch (kit.chart()) {
-            case NONE -> "未携带";
-            case OTHER -> "货场平面图";
-            case DEPOT -> "转运仓平面图";
-        }, 187, 138, 15, TEXT);
-        text(g, "指南针", 52, 190, 13, MUTED);
-        text(g, kit.compassSlot() < 0 ? "未绑定" : "快捷栏   " + kit.compassSlot(), 187, 189, 15, TEXT);
-        g.fill(52, 256, 588, 257, 0xff3b4849);
-        text(g, switch (kit.chart()) {
-            case NONE -> "需要携带转运仓平面图。";
-            case OTHER -> "携带的地图不适用于此区域。";
-            case DEPOT -> "选择上方的地图页查看平面图。";
-        }, 52, 281, 13, GOLD);
+        int x = PaperZoom.LEFT, top = PaperZoom.top(height);
+        g.fill(x - 3, top - 3, x + 23, top + 239, 0xd00b0e10);
+        g.fill(x + 8, top + 24, x + 12, top + 212, 0xff414547);
+        int pos = top + zoom.knob();
+        g.fill(x + 4, pos - 6, x + 16, pos + 6, 0xffb8c7ce);
+        for (int offset : new int[]{0, 216}) {
+            int y = top + offset;
+            boolean hot = mx >= x && mx < x + 20 && my >= y && my < y + 20;
+            g.fill(x, y, x + 20, y + 20, hot ? 0xff606c72 : 0xff282d31);
+            g.fill(x + 4, y + 9, x + 16, y + 11, 0xffc8d5d7);
+            if (offset == 0) g.fill(x + 9, y + 4, x + 11, y + 16, 0xffc8d5d7);
+        }
     }
 
     // Original schematic for FieldTemplate.DEPOT revision 1. Three grid squares separate the

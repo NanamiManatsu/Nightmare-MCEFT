@@ -25,11 +25,12 @@ public final class DepotBridge {
                 last.elapsedMs(), last.surface().key(), last.gait().name()));
     }
 
+    public static void fieldHud(UUID subscription) { MapCommands.fieldHud(subscription); }
     public static UUID subscription() { return Mceft.MAP.subscription(); }
     public static View view() { return Mceft.INBOX.view(); }
     public static boolean waiting() { return Mceft.INBOX.waiting(); }
     public static String status() { return Mceft.INBOX.status(); }
-    public static Screen bag() { return new StashScreen(); }
+    public static Screen bag() { return new StashScreen(true); }
 
     public static int[] pointer(Screen screen) {
         var mc = Minecraft.getInstance();
@@ -43,7 +44,7 @@ public final class DepotBridge {
         var screen = (StashScreen) Minecraft.getInstance().screen;
         var layout = StashLayout.fit(screen.width, screen.height);
         boolean packed = item.container() != null;
-        int left = packed ? 791 : StashLayout.X;
+        int left = packed ? StashLayout.gridLeft("bag") : StashLayout.X;
         int top = packed ? StashLayout.ContainerPanel.measure(0, 189, 0).bag() + 20 : StashLayout.Y;
         int x = layout.screenX(left + item.grid().x() * StashLayout.CELL + StashLayout.CELL / 2);
         int y = layout.screenY(top + item.grid().y() * StashLayout.CELL + StashLayout.CELL / 2);

@@ -15,7 +15,7 @@ import static org.lwjgl.glfw.GLFW.*;
 final class StashPlayback {
     private static final String BAG = "canvas_pack", CELL = "cell", WATER = "flask";
     private static final String STACK = "ceramic_bead", SAFE = "safe_case";
-    private static final Point BAG_SLOT = new Point(720, 510), SPLIT = root(7, 4);
+    private static final Point BAG_SLOT = new Point(720, 574), SPLIT = root(7, 4);
     private record Action(String name, Runnable run, boolean commits) {}
     private final ArrayDeque<Action> actions = new ArrayDeque<>();
     private final StringBuilder trace = new StringBuilder();
@@ -42,20 +42,25 @@ final class StashPlayback {
         shortcut();
         nested();
         water();
+        compareLoadouts();
     }
 
     private void step(String name, Runnable work) { actions.add(new Action(name, work, false)); }
     private void change(String name, Runnable work) { actions.add(new Action(name, work, true)); }
     private void picture(String name) { step("show " + name, () -> ClientCheck.screenshot(mc, name)); }
 
-    boolean tick() {
+    private long previousFrame = -1;
+
+    boolean tick(long frame) {
         if (reload != null) {
             if (!reload.isDone()) return false;
             reload.join();
             reload = null;
             delay = 6;
         }
-        if (delay-- > 0 || ui.version() < version) return false;
+        // Client ticks can run back-to-back while the renderer is catching up.
+        if (delay-- > 0 || frame == previousFrame || ui.version() < version || mc.getOverlay() != null) return false;
+        previousFrame = frame;
         check(ui.version() == version, "Unexpected extra commit");
         if (actions.isEmpty()) {
             PackCheck.write("inventory.tsv", trace.toString().strip());
@@ -105,7 +110,7 @@ final class StashPlayback {
     }
 
     private void equipment() {
-        Point grip = new Point(681, 552), caseGrip = new Point(680, 702), safeCell = new Point(822, 710);
+        Point grip = new Point(681, 616), caseGrip = new Point(680, 769), safeCell = new Point(822, 777);
         step("full equipped", () -> {
             ctrl(BAG_SLOT, GLFW_KEY_LEFT_CONTROL);
             boolean notified = (long) ui.state("noSpaceUntil") > Util.getMillis();
@@ -135,7 +140,7 @@ final class StashPlayback {
             });
         }
         // Grab bottom left. The pack covers rows 0-2 when the pointer reaches the case's last row.
-        step("first whole pack into case", () -> mouse.drag(grip, new Point(822, 836), 0));
+        step("first whole pack into case", () -> mouse.drag(grip, new Point(822, 903), 0));
         picture("intoCase");
         change("release inside case", () -> {
             check((boolean) ui.state("validDrop") && "bag".equals(field(ui.named(BAG), "slot")),
@@ -145,8 +150,8 @@ final class StashPlayback {
         picture("packed");
         change("return from collapsed panel", () -> {
             check(ui.hasParent(BAG, SAFE) && ui.hasParent(CELL, BAG), "Lost pack or contents");
-            // The case rose by 61 pixels when the pack left its slot.
-            ctrl(new Point(822, 649), GLFW_KEY_RIGHT_CONTROL);
+            // The case rose by 66 pixels when the pack left its slot.
+            ctrl(new Point(822, 711), GLFW_KEY_RIGHT_CONTROL);
         });
         change("re-equip whole pack", () -> {
             ui.location(BAG, 0, 0);
@@ -243,6 +248,41 @@ final class StashPlayback {
             twice(ui.item(CELL), CELL, false);
         });
         picture("detail");
+        step("move and resize preview", () -> {
+            var frame = ui.state("inspection");
+            int x = (int) field(frame, "x"), y = (int) field(frame, "y");
+            mouse.drag(new Point(x + 64, y + 10), new Point(344, 143), 0);
+            mouse.release(0);
+            int left = (int) field(frame, "x"), top = (int) field(frame, "y");
+            check(Math.abs(left - 280) < 5 && Math.abs(top - 133) < 5, "Inspect caption missed, at " + left + "/" + top
+                    + " from " + x + "/" + y + ", focus=" + mc.isWindowActive());
+            int right = left + (int) field(frame, "w"), bottom = top + (int) field(frame, "h");
+            mouse.drag(new Point(right + 2, bottom + 2), new Point(right + 122, bottom + 112), 0);
+            mouse.release(0);
+            check(Math.abs((int) field(frame, "w") - 920) < 5 && (int) field(frame, "h") > 640, "Inspect corner missed, size " + field(frame, "w")
+                    + "/" + field(frame, "h") + ", focus=" + mc.isWindowActive());
+        });
+        picture("resized");
+        step("container menu", () -> {
+            var frame = ui.state("inspection");
+            mouse.click(new Point((int) field(frame, "x") + (int) field(frame, "w") - 16,
+                    (int) field(frame, "y") + 11), 0, 0);
+            check(ui.state("selected") == null, "Close missed after resize");
+            menu(ui.item(BAG), BAG);
+        });
+        picture("containerMenu");
+        step("inspect container", () -> {
+            var menu = ui.state("menu");
+            mouse.click(new Point((int) field(menu, "x") + 40, (int) field(menu, "y") + 9), 0, 0);
+            check(ui.id(BAG).equals(ui.state("selected")) && ui.layers().isEmpty(), "Bag inspect via menu");
+        });
+        picture("containerDetail");
+        step("open from preview", () -> {
+            // First row = equip, insure, open, offer, measured in the base dialog.
+            var frame = ui.state("inspection");
+            mouse.click(new Point((int) field(frame, "x") + 489, (int) field(frame, "y") + 345), 0, 0);
+            check(ui.state("selected") == null && ui.layers().size() == 1, "Open action missed");
+        });
         step("open", () -> {
             escape();
             twice(ui.item(BAG), BAG, true);
@@ -366,7 +406,8 @@ final class StashPlayback {
         picture("nested");
         step("refuse self", () -> mouse.drag(bagCell(1), ui.floating(0), 0));
         step("release invalid", () -> {
-            check((boolean) ui.state("dragging") && !(boolean) ui.state("validDrop"), "Accepted own contents");
+            check((boolean) ui.state("dragging") && !(boolean) ui.state("validDrop"), "Unexpected self drop at " + ui.state("dragX") + "," + ui.state("dragY")
+                    + ", dragging=" + ui.state("dragging") + ", preview=" + ui.state("validDrop") + ", expected=" + ui.floating(0));
             mouse.release(0);
         });
         change("window battery left Ctrl", () -> {
@@ -392,6 +433,31 @@ final class StashPlayback {
         var draft = ui.state("draft");
         check(String.valueOf(expected).equals(field(draft, "digits")) && (boolean) field(draft, "selected"),
                 "Expected current amount preselected");
+    }
+
+    private void compareLoadouts() {
+        String rig = "field_rig";
+        step("park pointer", () -> mouse.move(new Point(1150, 120)));
+        picture("emptyGear");
+        change("equip rig alone", () -> ctrl(ui.item(rig), GLFW_KEY_LEFT_ALT));
+        picture("onlyRig");
+        change("equip bag and rig", () -> ctrl(ui.item(BAG), GLFW_KEY_LEFT_ALT));
+        change("equip safe case", () -> ctrl(ui.item(SAFE), GLFW_KEY_LEFT_ALT));
+        step("check loadout", () -> {
+            check("rig".equals(field(ui.named(rig), "slot")) && "bag".equals(field(ui.named(BAG), "slot"))
+                    && "secure".equals(field(ui.named(SAFE), "slot")), "Missing equipment");
+            mouse.move(new Point(1150, 120));
+        });
+        picture("allGear");
+        change("return case", () -> returnItem(new Point(678,766),root(3,0)));
+        change("return rig", () -> returnItem(new Point(678,187),root(5,0)));
+        picture("onlyBag");
+        change("return backpack", () -> returnItem(new Point(678,530),root(8,0)));
+    }
+
+    private void returnItem(Point grip, Point destination) {
+        mouse.drag(grip,destination,0);
+        mouse.release(0);
     }
 
     private void water() {

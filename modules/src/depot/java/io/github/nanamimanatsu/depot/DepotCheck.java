@@ -31,7 +31,7 @@ final class DepotCheck {
     private final Set<String> gaits = new HashSet<>();
     private final StringBuilder trace = new StringBuilder(
             "tick\tstage\tforward\tright\tblocked\tactions\tx\ty\tz\tdistance\tposture\tcollider\teye\tlean\tpace\tsprint\tstamina\tgrams\tstrength\tphase\tremaining_ms\tdoor\tstep\tsurface\tcamera_y"
-            + "\ttarget_h\tobstructed\ttarget_lean\tselected_pace\twalk_limit\tblocks_s\tground\tgait\tstep_ms\tmap_ms\tcamera_z\troll\tfine_axis\n");
+            + "\ttarget_h\tobstructed\ttarget_lean\tselected_pace\twalk_limit\tblocks_s\tground\tgait\tstep_ms\tmap_ms\tcamera_z\troll\tfine_axis\thands\thands_capacity\tstamina_capacity\n");
     private Stage stage = Stage.READY;
     private DepotPostureCheck posture;
     private DepotAirCheck air;
@@ -42,6 +42,7 @@ final class DepotCheck {
     private long firstHold = -1, sequence;
     private boolean stepUp, denied, sprint, openDoor, focusChecked, completed;
     private double stoppedAt, beforeWalk, afterWalk, heldLean;
+    private boolean capturedHands, capturedProne;
 
     DepotCheck(DepotSession run) { this.run = run; }
 
@@ -109,6 +110,18 @@ final class DepotCheck {
 
     private void record(Minecraft mc, Visit visit, MotionDriver.Frame frame) {
         var state = frame.body();
+        if (mc.screen == null && shot == null) {
+            if (!capturedProne && run.route == CRAWL && state.prone() && frame.feet().x > 5) {
+                shot = "prone";
+                capturedProne = true;
+            }
+            var traversal = frame.traversal();
+            if (!capturedHands && run.route == AIR && traversal.climbs() > 0 && frame.feet().x > 8) {
+                require(traversal.hands() + 5 < traversal.handsCapacity(), "missing hand cost after vault and climb");
+                shot = "climb";
+                capturedHands = true;
+            }
+        }
         denied |= state.obstructed();
         stepUp |= frame.feet().y >= Y + .49;
         sprint |= state.sprint();
@@ -126,7 +139,7 @@ final class DepotCheck {
         if (visit.phase() == Phase.COUNTDOWN) {
             if (firstHold < 0) {
                 firstHold = visit.millis();
-                require(visit.remaining() == run.route.holdMs(), "wrong route hold");
+                require(visit.remaining() == run.route.holdMs(), "wrong route hold " + visit + ", expected " + run.route.holdMs());
             }
             require(visit.remaining() + visit.millis() - firstHold == run.route.holdMs(), "timer drift");
         }
@@ -136,7 +149,7 @@ final class DepotCheck {
         var step = visit.step();
         trace.append(String.format(Locale.ROOT,
                 "%d\t%s\t%d\t%d\t%b\t%s\t%.4f\t%.4f\t%.4f\t%.4f\t%.3f\t%.4f\t%.4f\t%.3f\t%.3f\t%b\t%.5f\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%.4f"
-                        + "\t%.3f\t%b\t%.3f\t%.5f\t%.5f\t%.4f\t%b\t%s\t%d\t%d\t%.4f\t%.2f\t%d%n",
+                        + "\t%.3f\t%b\t%.3f\t%.5f\t%.5f\t%.4f\t%b\t%s\t%d\t%d\t%.4f\t%.2f\t%d\t%.5f\t%.5f\t%.5f%n",
                 frame.tick(), stage, input.forward(), input.right(), input.blocked(), input.actions(),
                 pos.x, pos.y, pos.z, frame.distance(), state.height(), frame.collider(), frame.eye(), state.lean(),
                 state.walkSpeed(), state.sprint(), state.stamina(), frame.carry().grams(), frame.carry().strength(),
@@ -144,7 +157,8 @@ final class DepotCheck {
                 camera.getPosition().y, state.targetHeight(), state.obstructed(), state.targetLean(),
                 state.selectedPace(), frame.carry().walkLimit(), frame.horizontalSpeed(), frame.ground(),
                 step == null ? "-" : step.gait(), step == null ? -1 : step.millis(), visit.millis(),
-                camera.getPosition().z, camera.getRoll(), input.fineLean()));
+                camera.getPosition().z, camera.getRoll(), input.fineLean(),
+                frame.traversal().hands(), frame.traversal().handsCapacity(), state.capacity()));
     }
 
     void step(Minecraft mc, Visit visit) {
@@ -459,6 +473,8 @@ final class DepotCheck {
     void finish(Visit visit) throws IOException {
         saveTrace();
         long held = visit.millis() - firstHold;
+        if (run.route == CRAWL) require(capturedProne && Files.exists(Depot.WORK.resolve("prone.png")), "prone HUD");
+        if (run.route == AIR) require(capturedHands && Files.exists(Depot.WORK.resolve("climb.png")), "climb HUD");
         require(firstHold >= 0 && held >= run.route.holdMs() && visit.phase() == Phase.EXTRACTED, "exit");
         require(stage == Stage.HOLD && run.frame.distance() >= 11 && sequence > 2, "insufficient travel or steps");
         require(surfaces.contains("concrete"), "no stone step");

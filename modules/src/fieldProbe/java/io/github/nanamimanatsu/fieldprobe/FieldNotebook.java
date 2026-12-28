@@ -1,19 +1,23 @@
 package io.github.nanamimanatsu.fieldprobe;
 
-
 import io.github.nanamimanatsu.mceft.FieldLabels;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
+import io.github.nanamimanatsu.mceft.storage.StashService.View;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 
 import java.util.Locale;
 
-/** Navigation uses only the actor's current equipment permission and facing. */
+/** Only the current subscription's equipment and navigation permissions live here. */
 final class FieldNotebook {
     private final CarriedNavigation.Selection page = new CarriedNavigation.Selection();
     private final FieldLabels labels = new FieldLabels();
     private int direction;
+    private View view;
+
+    void receive(PeerProtocol.Bind binding, CarriedGear update) {
+        if (update.accepts(binding, view)) view = update.view();
+    }
 
     void update(CarriedNavigation access, float yaw, MotionKeys keys) {
         page.update(access);
@@ -22,46 +26,40 @@ final class FieldNotebook {
     }
 
     void open(Minecraft mc) {
+        if (view == null || !FieldNavigation.inField()) throw new IllegalStateException("Missing carried equipment");
         page.bag(true);
-        mc.setScreen(new PaperScreen(page));
+        if (!(mc.screen instanceof PaperScreen)) mc.setScreen(new PaperScreen(page, () -> view));
+    }
+
+    void close(Minecraft mc) {
+        if (mc.screen instanceof PaperScreen) mc.setScreen(null);
+        page.bag(false);
     }
 
     void clear() {
-        var mc = Minecraft.getInstance();
-        if (mc.screen instanceof PaperScreen sheet) sheet.onClose();
+        close(Minecraft.getInstance());
+        view = null;
         page.update(CarriedNavigation.EMPTY);
         labels.clear();
     }
 
+    View view() { return view; }
     CarriedNavigation.Selection page() { return page; }
     int direction() { return direction; }
 
     void render(RenderGuiEvent.Post event) {
-        if (!page.compass() || Minecraft.getInstance().screen != null || !FieldInput.owns()) return;
-        GuiGraphics g = event.getGuiGraphics();
+        var mc = Minecraft.getInstance();
+        if (!page.compass() || mc.screen != null || !FieldInput.owns() || mc.options.hideGui) return;
+        var g = event.getGuiGraphics();
         var pose = g.pose();
         pose.pushPose();
         try {
-            pose.translate(g.guiWidth() / 2f, 0, 0);
-            float scale = Math.min(g.guiWidth() / 640f, g.guiHeight() / 360f);
+            pose.translate(g.guiWidth(), g.guiHeight(), 0);
+            float scale = Math.min(g.guiWidth() / 1920f, g.guiHeight() / 1080f);
             pose.scale(scale, scale, 1);
-            // Reserve the top line for the host's connection status.
-            pose.translate(0, 16, 0);
-            g.fill(-90, 15, 90, 65, 0xe4121e21);
-            g.fill(-90, 15, 90, 16, 0xff9ca290);
-            for (int d = -40; d <= 40; d++) {
-                int heading = Math.floorMod(direction + d, 360);
-                if (heading % 5 != 0) continue;
-                int x = d * 2;
-                g.fill(x, 26, x + 1, heading % 15 == 0 ? 36 : 31, 0xffa9b9b7);
-            }
-            g.fill(-1, 20, 2, 38, 0xffffc675);
-            String cardinal = switch (((direction + 22) / 45) % 8) {
-                case 0 -> "N"; case 1 -> "NE"; case 2 -> "E"; case 3 -> "SE";
-                case 4 -> "S"; case 5 -> "SW"; case 6 -> "W"; default -> "NW";
-            };
-            labels.draw(g, cardinal, -10, 42, 15, 0xffffc675, true);
-            labels.draw(g, String.format(Locale.ROOT, "%03d°", direction), 0, 42, 15, 0xffeef2eb, false);
+            g.fill(-133, -92, -45, -51, 0x8605090a);
+            String value = String.format(Locale.ROOT, "%03d°", direction);
+            labels.draw(g, value, -59, -85, 24, 0xffffc675, true);
         } finally {
             pose.popPose();
         }

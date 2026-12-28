@@ -58,6 +58,10 @@ final class StashText {
         return result;
     }
 
+    void prepare(String value, int px) {
+        label(value, px);
+    }
+
     void clear() {
         var manager = Minecraft.getInstance().getTextureManager();
         for (var label : cache.values()) if (label.texture()!=null) manager.release(label.texture());

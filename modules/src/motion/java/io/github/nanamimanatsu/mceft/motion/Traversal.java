@@ -5,6 +5,8 @@ import java.util.List;
 /** One server-owned press stream and one physical action per actor. Advance once, then report contact. */
 public final class Traversal {
     public static final int JUMP_RELEASE_MS = 600;
+    // Baseline without a perk modifier. The HUD always receives the current limit with the value.
+    private static final double HANDS_CAPACITY = 80, HANDS_RESTORATION = 2.1;
     public enum Phase { FREE, WINDUP, JUMP, VAULT, CLIMB, FALL }
     public enum Reject { NONE, LONG_PRESS, AIR, HEALTH, STAMINA, OBSTRUCTED, CANCELLED }
     public record Health(boolean medicating, boolean treatingLeg, boolean noJump,
@@ -17,7 +19,7 @@ public final class Traversal {
         boolean jump() { return !medicating && !treatingLeg && !noJump; }
     }
     public record State(Phase phase, Reject reject, long id, int prepared, int jumps, int vaults, int climbs,
-                        int landings, int interrupted, int injuredDamage, int slowTicks, double hands) {}
+                        int landings, int interrupted, int injuredDamage, int slowTicks, double hands, double handsCapacity) {}
     public record Step(MotionInput controls, Phase phase, double speedFactor, double forward, double up) {
         public boolean crossing() { return phase == Phase.VAULT || phase == Phase.CLIMB; }
     }
@@ -27,7 +29,7 @@ public final class Traversal {
     private long seen, pending, id;
     private int prepared, jumps, vaults, climbs, landings, interrupted, injuredDamage;
     private int slowTicks, waitTicks, index, armWait;
-    private double hands = 80, lift, speed;
+    private double hands = HANDS_CAPACITY, lift, speed;
     private boolean airborne;
     private Crossing.Plan plan;
     private Crossing.Space path;
@@ -40,7 +42,7 @@ public final class Traversal {
 
     public State state() {
         return new State(phase, reject, id, prepared, jumps, vaults, climbs, landings, interrupted,
-                injuredDamage, slowTicks, hands);
+                injuredDamage, slowTicks, hands, HANDS_CAPACITY);
     }
 
     public Step advance(MotionInput keys, MotionBody body, Carry carry, Health health, boolean floor,
@@ -48,7 +50,7 @@ public final class Traversal {
         double factor = slowTicks == 0 ? 1 : .70;
         if (slowTicks > 0) slowTicks--;
         if (armWait > 0) armWait--;
-        else hands = Math.min(80, hands + 2.1 / 20);
+        else hands = Math.min(HANDS_CAPACITY, hands + HANDS_RESTORATION / 20);
         if (keys.blocked()) {
             pending = 0;
             if (phase == Phase.WINDUP) cancel(Reject.CANCELLED);

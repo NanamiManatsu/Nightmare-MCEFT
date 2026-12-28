@@ -47,7 +47,7 @@ public final class FieldProbe {
         bus.addListener(tickets::register);
         if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                 PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
-                        ignored -> {}, ignored -> {}, ignored -> {}));
+                        ignored -> {}, ignored -> {}, ignored -> {}, ignored -> {}));
         if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
         if (motion || departure) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);

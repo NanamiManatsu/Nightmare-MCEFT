@@ -323,7 +323,8 @@ def verify_screen(root, size, inventory):
     if inventory or equipped:
         require((root / "client/inventory.tsv").is_file(), "Missing action trace")
         captures = ("full", "intoCase", "packed", "source", "green", "invalid", "nestedSlot") if equipped else (
-            "context", "detail", "pack", "split", "hold", "nested", "use", "reload")
+            "context", "detail", "resized", "containerMenu", "containerDetail", "pack", "split", "hold", "nested", "use", "reload",
+            "emptyGear", "onlyRig", "allGear", "onlyBag")
         for name in captures:
             verify_image(root / "client", name, width, height)
 
@@ -387,7 +388,7 @@ if __name__ == "__main__":
     parser.add_argument("instance", type=Path, help="Local version directory")
     parser.add_argument("case")
     parser.add_argument("--baseline", help="Add the ordinary JAR on both sides and compare with this clean case")
-    parser.add_argument("--size", choices=["1280x800", "1280x720", "1920x1080"], default="1280x800")
+    parser.add_argument("--size", choices=["1280x800", "1280x720", "1920x1080", "2560x1600"], default="1280x800")
     parser.add_argument("--inventory", action="store_true", help="Run the extended stash exercise")
     parser.add_argument("--equipped", action="store_true", help="Start fully equipped with all stash cells used")
     parser.add_argument("--duo", action="store_true", help="Two guests switch roles in the same isolated host")

@@ -197,7 +197,10 @@ def verify_paper(root, player, loadout, size):
     import sqlite3
 
     client = root / "client"
-    for name in ("paperKit", "bearing", "paperStart", "paperHall"):
+    screens = ["paperKit", "bearing", "paperStart", "paperHall", "paperBag", "paperMenu", "paperDetail"]
+    if loadout == "depot":
+        screens.append("paperZoom")
+    for name in screens:
         verify_image(client, name, *map(int, size.split("x")))
     expected = {"bare": "NONE\t-1\t930", "wrong": "OTHER\t4\t1081", "depot": "DEPOT\t4\t1081"}[loadout]
     require(table(client / "paper.tsv") == [expected + "\t90"], "Wrong navigation access, weight or heading")
@@ -363,6 +366,12 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
             "Unexpected client mod set")
     width, height = map(int, size.split("x"))
     frames = ["LOBBY", "HOME", "outside", "returned"]
+    if phase == "controls":
+        frames.append("RETURN")
+        layers = set(table(output / "layers.tsv"))
+        require({"minecraft:crosshair", "minecraft:hotbar", "minecraft:player_health", "minecraft:food_level",
+                 "yes_steve_model:ysm_extra_player", "yes_steve_model:ysm_loading_state"} <= layers,
+                f"Host layers did not leave and return {layers}")
     if phase == "rejoin":
         frames.extend(("RUN", "SWAP", "BACK", "HOST", "witness", "witnessMap"))
         if client.name == "client":
@@ -446,7 +455,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("instance", type=Path)
     parser.add_argument("case")
-    parser.add_argument("--size", choices=["1280x720", "1920x1080"], default="1280x720")
+    parser.add_argument("--size", choices=["1280x720", "1920x1080", "2560x1600"], default="1280x720")
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--pair", choices=["rounds", "apart", "rejoin"], help="contest, split fields or live reconnect")
     parser.add_argument("--navigation", choices=["bare", "wrong", "depot"], help="solo carried chart and compass")

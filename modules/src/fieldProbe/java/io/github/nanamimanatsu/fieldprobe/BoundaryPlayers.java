@@ -71,7 +71,8 @@ record BoundaryPlayers(MinecraftServer server) {
     static void checkHome(ServerPlayer p, int n, boolean later, double x, java.util.UUID expected) {
         check(p.getUUID().equals(expected) && !PlayerBoundary.inside(p) && p.serverLevel() == p.server.overworld()
                 && p.gameMode.getGameModeForPlayer() == GameType.SURVIVAL && p.distanceToSqr(x, 80, 0.5) < 1e-5
-                && Math.abs(p.getYRot() - 30 * n) < 1e-3, "host identity, location or angle");
+                && Math.abs(p.getYRot() - 30 * n) < 1e-3, "host identity, location or angle at " + p.position()
+                        + ", yaw=" + p.getYRot() + " expected=" + (30 * n));
         var hand = p.getMainHandItem();
         check(p.getInventory().selected == 2 && hand.is(Items.DIAMOND) && hand.getCount() == 10 + n
                 && hand.getHoverName().getString().equals("Host" + n)

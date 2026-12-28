@@ -12,7 +12,6 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -52,6 +51,7 @@ public final class RecoveryClient {
     private long clock, serial, disconnected;
     private Bind binding;
     private Update view;
+    private PilotHud hud;
     private Cue stage;
     private Avatar avatar;
     private int age, step, ticks;
@@ -73,7 +73,9 @@ public final class RecoveryClient {
         keys.focus(MotionKeys.Focus.OTHER);
         LOG.info("C10 client {} profile={}", n, selection);
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
-                this::bind, this::receive, ignored -> { throw new IllegalStateException("Unexpected feed"); }));
+                this::bind, this::receive, ignored -> { throw new IllegalStateException("Unexpected feed"); },
+                ignored -> { throw new IllegalStateException("Unexpected carried gear"); }));
+        hud = new PilotHud(() -> view);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
@@ -139,6 +141,7 @@ public final class RecoveryClient {
     }
 
     private void release() {
+        hud.clear();
         control = null;
         if (pack != null) pack.release();
         keys.focus(MotionKeys.Focus.OTHER);
@@ -291,9 +294,6 @@ public final class RecoveryClient {
             require(age < 50, "foreign host inventory or player");
             return;
         }
-        mc.gui.setOverlayMessage(Component.literal("M3   " + view.grams() + " g    "
-                + Math.round(view.stamina()) + "    " + (view.exitMs() < 0 ? "" : "撤离  "
-                + (10_000 - view.exitMs()) / 1000.0 + " s")), false);
         if (stage == RESUME) {
             require(view.x() >= 12 && view.height() < .01 && view.grams() == 930 && view.charge() == 72
                     && view.exitMs() > 0 && view.stamina() > 60, "missing restored body");

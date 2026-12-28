@@ -85,7 +85,7 @@ public final class PackFixture {
                 return new StashService.Entry(entry.id(), entry.template(), entry.quantity(), entry.charge(),
                         null, new Grid("main", 4, 6, Rotation.QUARTER_TURN), null, entry.remaining(), entry.durability());
             }).toList();
-            if (end.version() != start.version() + (inventory ? 18 : 1) || !expected.equals(end.items()))
+            if (end.version() != start.version() + (inventory ? 24 : 1) || !expected.equals(end.items()))
                 throw new IllegalStateException("Mismatch in stash commits, identities, coordinates or charges");
             Files.writeString(root.resolve(report), start.version() + " -> " + end.version() + "\n",
                     StandardOpenOption.CREATE_NEW);

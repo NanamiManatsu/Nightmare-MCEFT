@@ -9,7 +9,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -50,6 +49,7 @@ public final class PeerClient {
     private final MotionKeys keys;
     private final ControlExercise controls;
     private final ControlExercise pack;
+    private final FieldNotebook book = new FieldNotebook();
     private final NavigationExercise navigation;
     private final JumpExercise jump;
     private final PeerObservation observation;
@@ -58,6 +58,7 @@ public final class PeerClient {
     private Avatar avatar;
     private Bind binding;
     private Update view;
+    private PilotHud hud;
     private FieldFootsteps.Receiver ear;
     private Cue cue;
     private UUID lobbyToken;
@@ -74,8 +75,7 @@ public final class PeerClient {
         keys = new MotionKeys(profiles.select(selection), ignored -> {});
         controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal, phase) : null;
         navigation = controls != null && Boolean.getBoolean("mceft.trial.paper")
-                ? new NavigationExercise(dir, controls, keys) : null;
-        if (navigation != null) NeoForge.EVENT_BUS.addListener(navigation.book::render);
+                ? new NavigationExercise(dir, controls, keys, book) : null;
         jump = navigation != null && Boolean.getBoolean("mceft.trial.jump") ? new JumpExercise(dir, controls) : null;
         observation = Boolean.getBoolean("mceft.trial.observe") ? new PeerObservation(dir, n) : null;
         // Each client runs its own movement script. A background window must not borrow OS focus
@@ -90,7 +90,9 @@ public final class PeerClient {
         if (pack != null && controls == null) NeoForge.EVENT_BUS.addListener(this::facePeer);
         LOG.info("C9 client {} {} profile={}", phase, n, selection);
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
-                this::bind, this::receive, this::sound));
+                this::bind, this::receive, this::sound, gear -> book.receive(binding, gear)));
+        NeoForge.EVENT_BUS.addListener(book::render);
+        hud = new PilotHud(() -> view);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
@@ -153,9 +155,11 @@ public final class PeerClient {
     }
 
     private void release() {
+        hud.clear();
         observed.clear();
         binding = null;
         if (navigation != null) navigation.release();
+        else book.clear();
         if (pack != null) pack.release();
         if (avatar != null) {
             avatar.release();
@@ -212,6 +216,8 @@ public final class PeerClient {
                         : duplicates == 1 && self > 0 && (apart || controls != null ? peer == 0 : peer > 0);
                 if (avatar != null || observed.active() || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
                     throw new IllegalStateException("Missing client evidence");
+                if (navigation != null) navigation.verifyMeters();
+                if (controls != null) Files.writeString(dir.resolve("layers.tsv"), hud.evidence(), StandardOpenOption.CREATE_NEW);
                 Files.writeString(dir.resolve("peer.ok"), phase, StandardOpenOption.CREATE_NEW);
                 LOG.info("C9 peer PASS seat={} self={} other={} duplicates={} lowEye={} peerVisible={}",
                         n, self, peer, duplicates, lowEye, sawPeer);
@@ -220,9 +226,13 @@ public final class PeerClient {
             } else if (cue == RETURN) {
                 release();
             } else if (cue == LOBBY || cue == HOME) {
-                if (cue == HOME) release();
+                if (cue == HOME) {
+                    if (age == 1) LOG.info("C9 home view yaw={} pitch={}", mc.player.getYRot(), mc.player.getXRot());
+                    release();
+                }
                 // The same cue may remain visible while the acknowledgement is in flight.
                 if (!proved && lobby(mc)) {
+                    LOG.info("C9 confirmed {} yaw={} pitch={}", cue, mc.player.getYRot(), mc.player.getXRot());
                     proved = true;
                     send(Op.READY, MotionInput.STOP);
                 }
@@ -277,9 +287,11 @@ public final class PeerClient {
         p.setXRot(view.pitch());
         p.setDeltaMovement(Vec3.ZERO);
         avatar.apply(view.height(), false, false);
-        if (navigation != null) navigation.book.update(view.navigation(), view.yaw(), keys);
+        book.update(view.navigation(), view.yaw(), keys);
         if (controls != null) {
             if (controls.paused()) {
+                if (age % 80 == 0) LOG.info("C15 replay paused in {} focus={} screen={} overlay={}",
+                        cue, mc.isWindowActive(), mc.screen, mc.getOverlay());
                 send(Op.SAMPLE, MotionInput.STOP);
                 return false;
             }
@@ -296,7 +308,7 @@ public final class PeerClient {
                 return false;
             }
         }
-        if (mc.screen != null && !(navigation != null && mc.screen instanceof PaperScreen)) return false;
+        if (mc.screen != null && !(mc.screen instanceof PaperScreen)) return false;
         if (!mc.level.hasChunkAt(DOOR) || !p.getInventory().isEmpty()) return false;
         var actual = mc.level.getBlockState(DOOR);
         if (!actual.is(Blocks.OAK_DOOR) || actual.getValue(DoorBlock.OPEN) != view.door()) return false;
@@ -311,6 +323,7 @@ public final class PeerClient {
         double eye = camera.getPosition().y - view.y();
         if (cue == CROSS && view.height() < .1 && eye > 1 && eye < 1.32) lowEye = true;
         if (cue == ENTER && (!camera.isInitialized() || camera.getEntity() != p || eye < 1.35 || eye > 1.9)) return false;
+        if (cue == CROSS && view.exitMs() >= 1000 && controls != null) picture(mc, RETURN);
         if ((cue == ENTER && age >= 10) || cue == REVEAL && age >= 8 || cue == OBSERVE && age >= 6
                 || cue == CROSS && view.x() >= 6 && view.height() < .1) picture(mc, cue);
         if (pack != null && controls == null && cue == ENTER && age >= 6) pack.peerKeys(mc);
@@ -353,7 +366,7 @@ public final class PeerClient {
         walk(false);
         tap("Tab");
         if (!keys.takeInventory()) throw new IllegalStateException("Missing inventory binding");
-        if (!active && Minecraft.getInstance().screen instanceof PaperScreen sheet) sheet.onClose();
+        if (!active) book.close(Minecraft.getInstance());
         bag = active;
         if (controls != null) controls.bag(active);
         else keys.focus(active ? MotionKeys.Focus.BAG : MotionKeys.Focus.FIELD);
@@ -384,7 +397,7 @@ public final class PeerClient {
                 } else if (jump != null && jump.active()) {
                     jump.advance(mc, view, active -> {
                         open(active);
-                        if (active) navigation.book.open(mc);
+                        if (active) book.open(mc);
                     });
                 } else if (n == 1) {
                     walk(true);
@@ -406,7 +419,10 @@ public final class PeerClient {
                 } else walk(view.start());
             }
             case OBSERVE -> {
-                if (controls != null && age >= 4) controls.inspectBag(mc, x);
+                if (controls != null && age >= 4) {
+                    controls.inspectBag(mc, x);
+                    if (age == 4 && navigation == null) book.open(mc);
+                }
                 if (age >= (controls == null ? 10 : 14) && pictures.contains(OBSERVE)
                         && (navigation == null || navigation.observe(mc, view.grams()))) op = Op.SEEN;
             }
@@ -438,10 +454,6 @@ public final class PeerClient {
                 } else if (view.start() && (view.height() <= .1 || rose)) walk(true);
             }
         }
-        String status = bag ? "背包" : "行动";
-        mc.gui.setOverlayMessage(Component.literal("M3    " + status + "    " + view.grams() + " g    "
-                + Math.round(view.stamina()) + "    " + (view.charge() < 0 ? "" : view.charge() + "%")
-                + (view.exitMs() < 0 ? "" : "    撤离  " + (10_000 - view.exitMs()) / 1000.0 + " s")), false);
         var input = keys.sample(time());
         if (cue == CLOSED && jump != null && jump.active()) jump.record(mc, view, input);
         if (bag && !input.blocked()) throw new IllegalStateException("Bag did not stop walking");

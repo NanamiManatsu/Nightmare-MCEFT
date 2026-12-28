@@ -150,6 +150,23 @@ class TraversalTest {
         }
     }
 
+    @Test void armsRecoverOnTheirOwnClockAndCapIndependentlyOfTheLegs() {
+        assertEquals(80, t.state().handsCapacity());
+        assertEquals(VAULT, step(key(PRESS), true, 2, RAIL).phase());
+        double legs = b.stamina();
+        assertEquals(75, t.state().hands());
+        t.contact(false, false, false, NORMAL);
+        for (int i = 1; i <= 64; i++) {
+            step(STOP, true, 0, Crossing.EMPTY);
+            t.contact(true, false, false, NORMAL);
+            double restored = Math.max(0, i - 2) * 2.1 / 20;
+            assertEquals(Math.min(75 + restored, 80), t.state().hands(), 1e-8);
+            assertEquals(legs, b.stamina());
+        }
+        assertEquals(FREE, t.state().phase());
+        assertEquals(t.state().handsCapacity(), t.state().hands());
+    }
+
     @Test void beforeConfirmationTheSpaceIsCheckedEveryTick() {
         var platform = new CrossingTest.Scene(1, 1);
         platform.top = false;

@@ -29,6 +29,14 @@ public final class ClientCheck {
             duo.hotbar();
     }
 
+    private static long frames;
+
+    @SubscribeEvent
+    public static void rendered(net.neoforged.neoforge.client.event.RenderFrameEvent.Post event) {
+        var mc = Minecraft.getInstance();
+        if (mc.getOverlay() == null && mc.screen != null) frames++;
+    }
+
     private static StashPlayback inventory;
     private static boolean equipped;
     private static Phase phase = Phase.JOIN;
@@ -119,7 +127,7 @@ public final class ClientCheck {
             }
             case ACTIONS -> {
                 try {
-                    if (inventory.tick()) leave(mc);
+                    if (inventory.tick(frames)) leave(mc);
                 } catch (IllegalStateException failure) {
                     failure.printStackTrace();
                     PackCheck.write("failed", failure.toString());

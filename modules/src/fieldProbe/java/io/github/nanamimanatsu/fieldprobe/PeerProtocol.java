@@ -21,12 +21,13 @@ final class PeerProtocol {
     enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN, BAG }
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
-                         Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps) {
-        var wire = event.registrar("5");
+                         Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps, Consumer<CarriedGear> gear) {
+        var wire = event.registrar("6");
         wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
         wire.playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
+        wire.playToClient(CarriedGear.TYPE, CarriedGear.CODEC, (msg, context) -> gear.accept(msg));
     }
 
     private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> key(String id) {
@@ -75,12 +76,47 @@ final class PeerProtocol {
         }
     }
 
+    /** Relative pace and stamina capacity are computed with the pilot's actual skill and load. */
+    record Gauges(float capacity, float hands, float handsCapacity, float pace, boolean prone, boolean sprint) {
+        static final Gauges NONE = new Gauges(0, 0, 0, 0, false, false);
+
+        Gauges {
+            if (!Float.isFinite(capacity) || capacity < 0 || !Float.isFinite(pace) || pace < 0 || pace > 1
+                    || !Float.isFinite(hands) || !Float.isFinite(handsCapacity) || hands < 0 || hands > handsCapacity
+                    || (capacity == 0) != (handsCapacity == 0) || prone && sprint
+                    || capacity == 0 && (pace != 0 || prone || sprint))
+                throw new IllegalArgumentException("Invalid movement gauges");
+        }
+
+        static Gauges from(io.github.nanamimanatsu.mceft.motion.MotionDriver.Frame frame) {
+            var body = frame.body();
+            var arms = frame.traversal();
+            return new Gauges((float) body.capacity(), (float) arms.hands(), (float) arms.handsCapacity(),
+                    (float) Math.clamp(body.walkSpeed() / frame.carry().walkBase(), 0, 1), body.prone(), body.sprint());
+        }
+
+        void write(FriendlyByteBuf b) {
+            b.writeFloat(capacity);
+            b.writeFloat(hands);
+            b.writeFloat(handsCapacity);
+            b.writeFloat(pace);
+            b.writeBoolean(prone);
+            b.writeBoolean(sprint);
+        }
+
+        static Gauges read(FriendlyByteBuf b) {
+            return new Gauges(b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(), b.readBoolean(), b.readBoolean());
+        }
+    }
+
     /** Per-player view. No peer coordinates, private inventories or unsearched child properties. */
     record Update(UUID token, Cue cue, long ms, double x, double y, double z, float yaw, float pitch,
                   float height, float lean, float stamina, int grams, int charge, long version,
                   boolean door, boolean start, int exitMs, Posture observed,
-                  CarriedNavigation navigation) implements CustomPacketPayload {
+                  CarriedNavigation navigation, Gauges gauges) implements CustomPacketPayload {
         Update {
+            if (!Float.isFinite(stamina) || stamina < 0 || stamina > gauges.capacity())
+                throw new IllegalArgumentException("Body stamina outside current capacity");
             if (observed.entity() != 0 && !(cue.ordinal() >= Cue.ENTER.ordinal() && cue.ordinal() < Cue.RETURN.ordinal()))
                 throw new IllegalArgumentException("Posture outside a two-seat field");
         }
@@ -106,13 +142,14 @@ final class PeerProtocol {
             b.writeBoolean(m.door); b.writeBoolean(m.start); b.writeVarInt(m.exitMs);
             m.observed.write(b);
             b.writeEnum(m.navigation.chart()); b.writeByte(m.navigation.compassSlot());
+            m.gauges.write(b);
         }, b -> new Update(b.readUUID(), b.readEnum(Cue.class), b.readVarLong(), b.readDouble(), b.readDouble(),
                 b.readDouble(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(),
                 b.readVarInt(), b.readByte(), b.readVarLong(), b.readBoolean(), b.readBoolean(), b.readVarInt(),
-                Posture.read(b), new CarriedNavigation(b.readEnum(CarriedNavigation.Chart.class), b.readByte())));
+                Posture.read(b), new CarriedNavigation(b.readEnum(CarriedNavigation.Chart.class), b.readByte()), Gauges.read(b)));
 
         static Update lobby(UUID token, Cue cue) {
-            return new Update(token, cue, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, false, false, 0, Posture.NONE, CarriedNavigation.EMPTY);
+            return new Update(token, cue, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, false, false, 0, Posture.NONE, CarriedNavigation.EMPTY, Gauges.NONE);
         }
 
         @Override public Type<Update> type() { return TYPE; }

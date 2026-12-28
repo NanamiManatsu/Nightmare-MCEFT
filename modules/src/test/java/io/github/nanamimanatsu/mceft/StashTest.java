@@ -272,13 +272,83 @@ class StashTest {
 
     @Test void unequippedContainersCollapseWithoutReservingGridSpace() {
         var empty = StashLayout.ContainerPanel.measure(0, 0, 0);
-        assertEquals(24, empty.pockets() - empty.rig() - 148);
-        assertEquals(24, empty.secure() - empty.bag() - 148);
+        assertEquals(new StashLayout.ContainerPanel(147,317,490,660,822), empty);
         assertTrue(empty.bottom() <= StashLayout.fit(1440, 810).bottom());
+        var bag = StashLayout.ContainerPanel.measure(0, 315, 0);
+        var rig = StashLayout.ContainerPanel.measure(259, 0, 0);
         var full = StashLayout.ContainerPanel.measure(259, 315, 189);
-        assertEquals(131, full.pockets() - empty.pockets());
-        assertEquals(131 + 187, full.secure() - empty.secure());
-        assertEquals(131 + 187 + 61, full.bottom() - empty.bottom());
+        assertEquals(new StashLayout.ContainerPanel(147,317,490,852,1014), bag);
+        assertEquals(new StashLayout.ContainerPanel(147,455,628,798,960), rig);
+        assertEquals(new StashLayout.ContainerPanel(147,455,628,990,1213), full);
+        assertEquals(726, StashLayout.ContainerPanel.measure(0,189,0).secure());
+    }
+
+    @Test void gearAndMapTabsFollowTheDrawnHeaderAtEveryGuiScale() {
+        for (int[] wh : new int[][]{{1280,720}, {1920,1080}, {2560,1600}, {640,360}, {480,300}, {900,360}}) {
+            var fit=StashLayout.fit(wh[0], wh[1]);
+            for (int j : new int[]{StashLayout.GEAR_TAB, StashLayout.MAP_TAB}) {
+                for (boolean lobby : new boolean[]{false,true}) {
+                    int index=StashLayout.tabIndex(j,lobby);
+                    int x=fit.screenX(StashLayout.tabX(index)+60), y=fit.screenY(27);
+                    assertEquals(j,StashLayout.tabAt(fit.x(x), fit.y(y), lobby));
+                }
+            }
+        }
+        assertEquals(-1, StashLayout.tabAt(629, 11, true));
+        assertEquals(-1, StashLayout.tabAt(629, 42, true));
+        assertEquals(-1, StashLayout.tabAt(1900, 30, true));
+    }
+
+    @Test void contextAndInspectHaveDistinctActionsAndNoClickableGaps() throws IOException {
+        var v = seed(a);
+        var id = item(v, "field_rig");
+        var rig = entry(send(v, "equip " + id).view(), id);
+        var menu = StashMenu.at(rig, 1919, 1199, 1200);
+        assertEquals(List.of("INSPECT","UNEQUIP","MODIFY","INSURE","OPEN","FIND","RELATED",
+                "REQUIRED","WISH","DISCARD"), menu.rows().stream().map(Enum::name).toList());
+        assertEquals(1918, menu.x() + StashMenu.WIDTH);
+        assertEquals(1198, menu.y() + menu.height());
+        for (int i = 0; i < menu.rows().size(); i++) {
+            assertEquals(menu.rows().get(i), menu.hit(menu.x()+15, menu.top(i)+5));
+            assertNull(menu.hit(menu.x()+15, menu.top(i)+18));
+        }
+        assertNull(menu.hit(menu.x(), menu.top(menu.rows().size()-1)-4));
+        assertFalse(menu.enabled(StashMenu.Action.MODIFY, Set.of("rig")));
+        assertTrue(menu.enabled(StashMenu.Action.OPEN, Set.of("rig")));
+        var field = StashMenu.at(rig, 100, 100, 1080, false);
+        assertFalse(field.rows().contains(StashMenu.Action.INSURE));
+        assertFalse(field.rows().contains(StashMenu.Action.FIND));
+        var window = new StashInspect(rig, true, 1080);
+        assertFalse(window.actions.contains(StashMenu.Action.INSPECT));
+        assertTrue(window.actions.contains(StashMenu.Action.OPEN));
+        for (int i = 0; i < window.actions.size(); i++) {
+            assertEquals(window.actions.get(i), window.hit(window.buttonX(i)+3, window.buttonY(i)+4));
+            assertNull(window.hit(window.buttonX(i)+window.buttonWidth(), window.buttonY(i)+4));
+        }
+    }
+
+    @Test void resizingPreviewKeepsDescriptionButtonsAndCloseHandleInsideCanvas() throws IOException {
+        var v = seed(a);
+        var box = new StashInspect(entry(v,item(v,"flask")),true,1200);
+        assertEquals(800,box.w());
+        assertEquals(560,box.x());
+        int margin=box.y()+box.h()-box.statsTop();
+        box.press(box.x()+20,box.y()+10);
+        box.drag(-900,-900,1200);
+        box.release();
+        assertEquals(2,box.x());
+        assertEquals(2,box.y());
+        box.press(box.x()+box.w(),box.y()+box.h());
+        box.drag(4000,3000,1200);
+        box.release();
+        assertEquals(1918,box.x()+box.w());
+        assertEquals(1198,box.y()+box.h());
+        box.fit(1080);
+        assertEquals(1078,box.y()+box.h());
+        assertEquals(margin,box.y()+box.h()-box.statsTop());
+        assertTrue(box.close(box.x()+box.w()-10,box.y()+10));
+        int i=box.actions.indexOf(StashMenu.Action.USE);
+        assertEquals(StashMenu.Action.USE,box.hit(box.buttonX(i)+10,box.buttonY(i)+10));
     }
 
     @Test void fitUsesBothAxesAndKeepsGridClipped() {

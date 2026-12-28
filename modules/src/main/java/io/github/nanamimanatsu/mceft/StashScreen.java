@@ -13,22 +13,23 @@ import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.*;
+import java.util.function.Supplier;
+import io.github.nanamimanatsu.mceft.GearDrawing.Mark;
 
 import static io.github.nanamimanatsu.mceft.StashLayout.*;
 import static org.lwjgl.glfw.GLFW.*;
 import static io.github.nanamimanatsu.mceft.StashSymbols.*;
 
 /** Server snapshots supply the stash and equipped containers. */
-final class StashScreen extends Screen {
+public class StashScreen extends Screen {
     private static final int WHITE = 0xffe1e7e8, DIM = 0xff92a5ad, EDGE = 0xff3c464a;
-    private static final int GOLD = 0xffecce6a, BLUE = 0xff8fd3ea;
+    private static final int GOLD = 0xffecce6a;
     private static final ResourceLocation FRAME = ResourceLocation.parse("mceft:textures/gui/frame.png");
-    private static final String[] TABS = {"总览","装备","健康","自定义","技能","地图","任务","成就","转生"};
-    private static final StashSymbols[] TAB_ICONS = {PERSON,VEST,HEALTH,SHIRT,SKILL,PIN,TASK,CUP,RETURN};
-    private static final StashSymbols[] FOOT_ICONS = {PERSON,CART,MARKET,PRESET,BOOK,MAIL,SEARCH,BOX};
-    private static final String[] FILTERS = {"▦","◇","◈","✚","◐","⚡","◆","▣","▥","☰","✦","◉","⌖","✧","✓"};
-    private static final String[] HOTKEYS = {"G","Mb5","1","2","3","4","5","6","7","8","9","0"};
-    private static final String[] FOOT = {"角色","商人","市场","预设","手册","消息","调查","扩展"};
+    private GearChrome chrome;
+    // A carried view is a separate, read-only feed. It never uses the lobby inbox or its session.
+    private final Supplier<View> carried;
+    private final boolean course;
+    private int grams;
     private final Map<String, Entry> equipped = new HashMap<>();
     private ContainerPanel panel = ContainerPanel.measure(0, 0, 0);
     private StashLayout layout;
@@ -37,7 +38,7 @@ final class StashScreen extends Screen {
     private Click firstClick;
     private StashMenu menu;
     private final StashText labels = new StashText();
-    private Entry hovered;
+    private Entry hovered, readPress;
     private GridDrag held;
     private boolean dragging;
     private boolean split;
@@ -49,13 +50,45 @@ final class StashScreen extends Screen {
     private int pressX, pressY;
     private int dragX, dragY;
     private final StashWindows windows=new StashWindows();
-    private int closeX, closeY;
+    private StashInspect inspection;
     private View last;
     private List<Entry> items = List.of();
     private boolean customFrame;
     private int iconGeneration = -1;
 
-    StashScreen() { super(Component.literal("物资整备")); }
+    StashScreen() { this(false); }
+
+    StashScreen(boolean course) {
+        super(Component.literal(course ? "装备" : "物资整备"));
+        this.course = course;
+        this.carried = null;
+    }
+
+    protected StashScreen(Component title, Supplier<View> carried) {
+        super(title);
+        this.carried = Objects.requireNonNull(carried);
+        this.course = false;
+    }
+
+    private boolean lobby() { return carried == null && !course; }
+    private View feed() { return carried == null ? Mceft.INBOX.view() : carried.get(); }
+    protected boolean hasChart() { return false; }
+    protected boolean showMap() { return false; }
+    protected void map(boolean on) {}
+    protected void chart(GuiGraphics g,int mx,int my,int height) {}
+    protected boolean chartClick(int x,int y) { return false; }
+    protected boolean chartScroll(int x,int y,double delta) { return false; }
+    protected int compassKey() { return -1; }
+    protected String mapHint() { return ""; }
+    protected final int screenX(int x) { return layout.screenX(x); }
+    protected final int screenY(int y) { return layout.screenY(y); }
+    protected final int logicalX(double x) { return layout.x(x); }
+    protected final int logicalY(double y) { return layout.y(y); }
+    protected final int logicalHeight() { return layout.height(); }
+
+    protected final int[] tabCenter(boolean map) {
+        return new int[]{layout.screenX(tabX(tabIndex(map ? MAP_TAB : GEAR_TAB,lobby())) + 61), layout.screenY(27)};
+    }
 
     @Override protected void init() {
         firstClick=null;
@@ -63,6 +96,8 @@ final class StashScreen extends Screen {
         menu = null;
         cancelDrag();
         layout = StashLayout.fit(width, height);
+        chrome = new GearChrome(layout,font,labels);
+        if (inspection!=null) inspection.fit(layout.height());
         equipmentScroll = Math.min(equipmentScroll, maxEquipmentScroll());
         if (last != null) {
             scroll = Math.min(scroll, maxScroll());
@@ -84,6 +119,7 @@ final class StashScreen extends Screen {
     @Override public void removed() {
         labels.clear();
         StashIcons.clear();
+        if (carried != null) return;
         if (Mceft.INBOX.showing() && Mceft.INBOX.view() != null && minecraft.getConnection() != null
                 && minecraft.getConnection().getConnection().isConnected()) {
             PacketDistributor.sendToServer(Mceft.INBOX.begin("leave"));
@@ -104,6 +140,7 @@ final class StashScreen extends Screen {
                 .sorted(Comparator.comparingInt((Entry i) -> i.grid().y()).thenComparingInt(i -> i.grid().x())).toList();
         equipped.clear();
         for (var i : view.items()) if (i.slot() != null) equipped.put(i.slot(), i);
+        grams = GearWeight.grams(view.items());
         panel = ContainerPanel.measure(gridHeight("rig"), gridHeight("bag"), gridHeight("secure"));
         equipmentScroll = Math.min(equipmentScroll, maxEquipmentScroll());
         if (view.items().stream().noneMatch(i -> i.id().equals(selected))) selected = null;
@@ -122,7 +159,7 @@ final class StashScreen extends Screen {
 
     private String slotAt(int x, int y) {
         if (windows.at(x,y)!=null) return null;
-        if (x >= 656 && x < 784 && y >= 50 && y < layout.bottom()) {
+        if (x >= SLOT_X && x < SLOT_X+SLOT && y >= 50 && y < layout.bottom()) {
             int rowY = y + equipmentScroll - 20;
             if (rowY >= panel.rig() && rowY < panel.rig()+128) return "rig";
             if (rowY >= panel.bag() && rowY < panel.bag()+128) return "bag";
@@ -145,14 +182,14 @@ final class StashScreen extends Screen {
         if (last == null) return null;
         var window=windows.at(x,y);
         if (window!=null) return window.surface(x,y);
-        if (layout.inside(x,y)) {
+        if (carried == null && layout.inside(x,y)) {
             var root = new GridDrag.Surface(null,"main",last.layout().grids().get("main"),X,Y-scroll,CELL);
             return root.contains(x,y) ? root : null;
         }
-        if (x<791 || x>=1213 || y<50 || y>=layout.bottom()) return null;
+        if (x<GRID_X-3 || x>=1213 || y<50 || y>=layout.bottom()) return null;
         for (var bag : equipped.values()) {
             var grid = new GridPreview(bag);
-            var s=grid.surface(x,y,791,slotTop(bag.slot()),grid.scale());
+            var s=grid.surface(x,y,gridLeft(bag.slot()),slotTop(bag.slot()),grid.scale());
             if (s!=null) return s;
         }
         return null;
@@ -161,8 +198,10 @@ final class StashScreen extends Screen {
     private void cancelDrag() {
         insertions.clear();
         held = null;
+        readPress = null;
         quickClick = null;
         dragging = false;
+        validDrop = false;
         split = false;
     }
 
@@ -198,6 +237,10 @@ final class StashScreen extends Screen {
             if (button==0 && draft.sliding) draft.slide(layout.x(mx));
             return true;
         }
+        if (selected != null) {
+            if (button == 0) inspection.drag(layout.x(mx), layout.y(my), layout.height());
+            return true;
+        }
         if (windows.moving()) {
             if (button==0) windows.drag(layout.x(mx),layout.y(my),layout.height());
             return true;
@@ -212,6 +255,7 @@ final class StashScreen extends Screen {
         if (Math.abs(dragX-pressX)>=5 || Math.abs(dragY-pressY)>=5) {
             if (!dragging) prepareDrag();
         }
+        if (dragging) validDrop=dropCommand(dragX,dragY)!=null;
         return true;
     }
 
@@ -236,6 +280,7 @@ final class StashScreen extends Screen {
             if (held.item().template().rotatable()) {
                 held = held.rotate();
                 prepareDrag();
+                validDrop=dropCommand(dragX,dragY)!=null;
             }
             return true;
         }
@@ -255,8 +300,18 @@ final class StashScreen extends Screen {
             if (button==0) draft.sliding=false;
             return true;
         }
+        if (selected != null) {
+            inspection.release();
+            return true;
+        }
         if (windows.moving()) {
             if (button==0) windows.release();
+            return true;
+        }
+        if (carried != null) {
+            var hit=readPress;
+            readPress=null;
+            if (button==0 && hit!=null && last==feed() && hit==at(layout.x(mx), layout.y(my))) selectOrOpen(hit);
             return true;
         }
         if ((held==null && quickClick==null) || button!=0) return false;
@@ -317,42 +372,28 @@ final class StashScreen extends Screen {
             if (button==1) { cancelDrag(); firstClick=null; }
             return true;
         }
-        if (Mceft.INBOX.waiting() || last != Mceft.INBOX.view()) return true;
+        if (last == null || last != feed() || carried == null && Mceft.INBOX.waiting()) return true;
         if (menu != null) {
             var current = menu;
             var action = current.hit(x,y);
             if (button==0 && action!=null) {
-                if (!current.enabled(action,equipped.keySet())) return true;
+                if (!allowed(current.item(), action)) return true;
                 menu = null;
-                switch (action) {
-                    case INSPECT -> selected=current.item().id();
-                    case OPEN -> windows.open(current.item(),layout.height());
-                    case USE -> draft=StashAmount.use(current.item(),x,y,layout.height());
-                    case EQUIP, UNEQUIP -> toggle(current.item());
-                }
+                act(current.item(),action,x,y);
                 return true;
             }
             menu = null;
             if (button==0) return true;
         }
         if (selected != null) {
-            int actionY = layout.height()/2+86;
-            if (button==0 && x>=1050 && x<1218 && y>=actionY && y<actionY+34) {
-                last.items().stream().filter(i -> i.id().equals(selected) && !i.template().layout().grids().isEmpty())
-                        .findFirst().ifPresent(i -> {
-                            selected=null;
-                            windows.open(i,layout.height());
-                        });
+            if (button != 0) return true;
+            if (inspection.close(x,y)) {
+                onClose();
                 return true;
             }
-            if (button == 0 && x >= 876 && x < 1044 && y >= actionY && y < actionY+34) {
-                last.items().stream().filter(i -> i.id().equals(selected)).findFirst().ifPresent(i -> {
-                    if (i.template().capacity()>0) draft=StashAmount.use(i,x,y,layout.height());
-                    else toggle(i);
-                });
-                return true;
-            }
-            if (button == 0 && x >= closeX && x < closeX+32 && y >= closeY && y < closeY+26) onClose();
+            var action = inspection.hit(x,y);
+            if (action == null) inspection.press(x,y);
+            else last.items().stream().filter(i -> i.id().equals(selected)).findFirst().ifPresent(i -> act(i,action,x,y));
             return true;
         }
         if (windows.press(x,y,button)) {
@@ -363,10 +404,29 @@ final class StashScreen extends Screen {
             onClose();
             return true;
         }
+        if (carried != null && button == 0 && windows.at(x,y) == null) {
+            int tab = tabAt(x,y,lobby());
+            if (tab == MAP_TAB || tab == GEAR_TAB) {
+                firstClick = null;
+                if (tab == GEAR_TAB || hasChart()) {
+                    while (windows.close()) { /* Switching tabs closes child panels. */ }
+                    map(tab == MAP_TAB);
+                }
+                return true;
+            }
+            if (showMap()) return chartClick(x,y);
+        }
+        if (showMap()) return true;
         var hit = at(x, y);
         if (button==1) {
             firstClick = null;
-            if (hit!=null) menu = StashMenu.at(hit,x,y,layout.height());
+            if (hit!=null) menu = StashMenu.at(hit,x,y,layout.height(),lobby());
+            return true;
+        }
+        if (carried != null) {
+            // Match the release semantics of the stash without ever creating a move or quick-transfer.
+            if (hit == null) firstClick = null;
+            else readPress = hit;
             return true;
         }
         if (hit!=null && alt) {
@@ -383,7 +443,7 @@ final class StashScreen extends Screen {
         }
         if (hit == null) return selectOrOpen(null);
         if (hit.slot()!=null) {
-            held = GridDrag.fromSlot(hit,x-656,y-slotTop(hit.slot()));
+            held = GridDrag.fromSlot(hit,x-SLOT_X,y-slotTop(hit.slot()));
         } else {
             var s = surface(x,y);
             split=ctrl && hit.template().maxStack()>1;
@@ -413,9 +473,28 @@ final class StashScreen extends Screen {
         switch (click.action(previous,!hit.template().layout().grids().isEmpty())) {
             case SELECT -> firstClick = click;
             case OPEN -> windows.open(hit,layout.height());
-            case INSPECT -> selected = hit.id();
+            case INSPECT -> inspect(hit);
         }
         return true;
+    }
+
+    private void inspect(Entry item) {
+        inspection = new StashInspect(item,lobby(),layout.height());
+        selected = item.id();
+    }
+
+    private void act(Entry item, StashMenu.Action action, int x, int y) {
+        if (!allowed(item,action)) return;
+        switch (action) {
+            case INSPECT -> inspect(item);
+            case OPEN -> {
+                selected = null;
+                windows.open(item,layout.height());
+            }
+            case USE -> draft=StashAmount.use(item,x,y,layout.height());
+            case EQUIP, UNEQUIP -> toggle(item);
+            default -> { }
+        }
     }
 
     private void toggle(Entry i) {
@@ -425,12 +504,13 @@ final class StashScreen extends Screen {
         selected = null;
     }
 
-    private int maxScroll() { return Math.max(0, last.layout().grids().get("main").height()*CELL - layout.gridHeight()); }
+    private int maxScroll() { return carried != null ? 0 : Math.max(0, last.layout().grids().get("main").height()*CELL - layout.gridHeight()); }
     private int maxEquipmentScroll() { return Math.max(0, panel.bottom() - layout.bottom()); }
 
     @Override public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
         if (draft!=null || menu!=null || windows.moving() || windows.at(layout.x(mx),layout.y(my))!=null) return true;
         if (last == null || selected != null) return false;
+        if (showMap()) return chartScroll(layout.x(mx),layout.y(my),vertical);
         firstClick = null;
         int x = layout.x(mx), y = layout.y(my), delta = (int)Math.round(vertical * CELL);
         if (x >= 620 && x <= 1225 && y >= 48 && y < layout.bottom()) {
@@ -458,6 +538,9 @@ final class StashScreen extends Screen {
 
     private String name(Entry i) {
         return switch (i.template().key()) {
+            case "mceft:depot_plan" -> "转运仓平面图";
+            case "mceft:yard_plan" -> "货场平面图";
+            case "mceft:field_compass" -> "指南针";
             case "mceft:field_rig" -> "分袋胸挂";
             case "mceft:safe_case" -> "便携安全箱";
             case "mceft:canvas_pack" -> "帆布背包";
@@ -490,7 +573,7 @@ final class StashScreen extends Screen {
     }
 
     @Override public void render(GuiGraphics g, int mx, int my, float partial) {
-        var view = Mceft.INBOX.view();
+        var view = feed();
         if (view == null) { super.onClose(); return; }
         boolean reload = iconGeneration != StashIcons.generation();
         if (reload) {
@@ -503,24 +586,35 @@ final class StashScreen extends Screen {
         }
         sync(view);
         int x = layout.x(mx), y = layout.y(my);
-        g.fillGradient(0,0,width,height,0xff203444,0xff03070c);
+        g.fill(0,0,width,height,0xff030609);
         var p = g.pose();
         p.pushPose();
         p.translate(layout.left(), layout.top(), 0);
         p.scale(layout.scale(), layout.scale(), 1);
         int bottom = layout.bottom();
-        g.fillGradient(0,0,WIDTH,layout.height(),0xff1d3242,0xff06090b);
-        g.fillGradient(0,48,WIDTH,bottom,0xff0b1821,0xff040608);
-        g.fillGradient(12,49,616,bottom,0x551d2232,0xaa000104);
-        g.fillGradient(621,49,1216,bottom,0x6026444a,0x70030607);
-        g.fill(617,49,621,bottom,0xff111e26);
-        frame(g,11,48,1897,bottom-48);
+        GearArt.background(g,layout.height());
+        boolean back = x>=1740 && y<44 && windows.at(x,y)==null;
+        if (showMap()) {
+            hovered=null;
+            chart(g,x,y,layout.height());
+            chrome.navigation(g,back,x,y,lobby(),true,hasChart());
+            p.popPose();
+            return;
+        }
+        g.fillGradient(12,49,616,bottom,0x38131522,0x63000104);
+        g.fillGradient(621,49,1216,bottom,0x14122630,0x52030607);
+        g.fill(617,49,621,bottom,0x62111e26);
+        frame(g,11,48,carried == null ? 1897 : 1213,bottom-48);
         if (dragging) validDrop = dropCommand(dragX,dragY)!=null;
         hovered = draft == null && menu == null && selected == null && !dragging && !windows.moving() ? at(x,y) : null;
-        equipment(g);
+        chrome.equipment(g,lobby(),grams);
         containers(g);
-        stash(g);
-        chrome(g, x >= 1740 && y < 44 && windows.at(x,y)==null);
+        if (carried == null) stash(g);
+        chrome.navigation(g,back,x,y,lobby(),false,hasChart());
+        Entry compass=compassKey()<0?null:last.items().stream()
+                .filter(i -> i.template().key().equals("mceft:field_compass")).findFirst().orElse(null);
+        chrome.quickBar(g,compassKey(),compass);
+        if (lobby()) chrome.footer(g);
         var target=dragging ? windows.at(dragX,dragY) : null;
         if (dragging && target==null) previewCells(g,dragX,dragY,false);
         for (var window : windows.layers()) {
@@ -530,22 +624,29 @@ final class StashScreen extends Screen {
         if (dragging) preview(g,dragX,dragY);
         if (!dragging && net.minecraft.Util.getMillis()<noSpaceUntil) {
             text(g,"没有可用空间，请检查装备容器或仓库",650,55,1.7f,0xffffbd85);
-        } else if (!dragging && (Mceft.INBOX.status().equals("rejected") || Mceft.INBOX.status().equals("stale"))) {
+        } else if (carried == null && !dragging && (Mceft.INBOX.status().equals("rejected") || Mceft.INBOX.status().equals("stale"))) {
             text(g,"操作未完成，请检查槽位或仓库空间",650,55,1.7f,0xffffbd85);
         }
         if (selected != null) {
-            view.items().stream().filter(i -> i.id().equals(selected)).findFirst().ifPresent(i -> detail(g,i));
+            view.items().stream().filter(i -> i.id().equals(selected)).findFirst().ifPresent(i -> detail(g,i,x,y));
         }
         if (draft!=null) {
             drawAmount(g,x,y);
         } else if (menu != null) {
             drawMenu(g,x,y);
+        } else if (carried!=null && selected==null && tabAt(x,y,false)==MAP_TAB && !hasChart()) {
+            String hint=mapHint();
+            int px=fontPx(g,1.675f);
+            int w=Math.round(labels.width(font,hint,px)/pixels(g))+22;
+            g.fill(x+16,48,x+w+16,78,0xf9000000);
+            outline(g,x+16,48,w,30,EDGE);
+            labels.draw(g,font,hint,x+27,55,px,DIM,false,false);
         } else if (hovered != null) {
             String label = name(hovered);
             int px = fontPx(g,1.75f);
             label = labels.fit(font,label,px,(int)(428*pixels(g)));
             int w = Math.round(labels.width(font,label,px)/pixels(g))+22;
-            int tx = Math.min(WIDTH-w-8,x+16), ty = y+16;
+            int tx = Math.max(2,Math.min(WIDTH-w-8,x+16)), ty = Math.min(y+16,layout.height()-35);
             g.fill(tx,ty,tx+w,ty+32,0xf9000000);
             outline(g,tx,ty,w,32,EDGE);
             labels.draw(g,font,label,tx+10,ty+8,px,WHITE,false,false);
@@ -589,144 +690,57 @@ final class StashScreen extends Screen {
         text(g,"接受",x+320,y+166,1.625f,valid ? WHITE : DIM);
     }
 
-    private void drawMenu(GuiGraphics g,int mx,int my) {
-        int x=menu.x(), y=menu.y(), w=StashMenu.WIDTH, h=StashMenu.ROW;
-        g.fill(x-2,y-2,x+w+2,y+menu.rows().size()*h+1,0xf0000000);
-        for (var action : menu.rows()) {
-            boolean enabled = menu.enabled(action,equipped.keySet());
-            boolean hot = enabled && menu.hit(mx,my)==action;
-            int ink = hot ? 0xff14191b : enabled ? WHITE : 0xff686d70;
-            g.fill(x,y,x+w,y+h-2,hot ? 0xffc4ced0 : enabled ? 0xff242728 : 0xff111314);
-            text(g,action.icon,x+16,y+3,1.7f,ink);
-            text(g,action.label,x+43,y+3,1.625f,ink);
-            y += h;
-        }
+    private boolean allowed(Entry item, StashMenu.Action action) {
+        return carried == null ? StashMenu.supported(item,action,equipped.keySet())
+                : action == StashMenu.Action.INSPECT || action == StashMenu.Action.OPEN;
     }
 
-    private void chrome(GuiGraphics g, boolean back) {
-        int h = layout.height();
-        for (int j = TABS.length-1; j >= 0; j--) {
-            int x = 12+j*122;
-            boolean active = j==1;
-            for (int k = 0; k < 30; k++) {
-                int color = active ? 0xfff4f7fa-k*0x020202 : 0xff2a3a47-(k/2)*0x010101;
-                g.fill(x,12+k,x+116+k,13+k,color);
-            }
-            int ink = active ? 0xff14202e : WHITE;
-            TAB_ICONS[j].draw(g,x+20,18,ink);
-            text(g,TABS[j],x+46,18,2.125f,ink);
-        }
-        text(g,"返回",1768,11,2.8f,back ? GOLD : WHITE);
-        int row = h - 121;
-        header(g,558,row-25,128,"快捷栏",false);
-        for (int j=0; j<HOTKEYS.length; j++) {
-            int x = 558+j*70;
-            g.fillGradient(x,row,x+65,row+65,0xff0b0e10,0xff212327);
-            outline(g,x,row,65,65,0xff53595b);
-            g.fill(x+2,row+2,x+(j==1?36:22),row+22,0xffc3cbca);
-            text(g,HOTKEYS[j],x+5,row+6,1.5f,0xff1c2326);
-        }
-        text(g,"NIGHTMARE    /    MCEFT   ·   装备预览",12,h-54,1.65f,DIM);
-        g.fill(0,h-33,WIDTH,h,0xff030405);
-        text(g,"☰   主菜单",18,h-25,1.85f,DIM);
-        text(g,"◆   整备区",136,h-25,1.85f,DIM);
-        for (int j=0;j<FOOT.length;j++) {
-            int x = 1092+j*96;
-            g.fill(x,h-30,x+90,h-2,j==0?0xffbab7a0:0xff16191c);
-            int ink=j==0?0xff101518:DIM;
-            FOOT_ICONS[j].draw(g,x+8,h-25,ink);
-            text(g,FOOT[j],x+32,h-24,1.7f,ink);
-        }
-        text(g,"⚙",1880,h-27,2.3f,DIM);
-    }
-
-    private void header(GuiGraphics g, int x, int y, int w, String label, boolean arrow) {
-        g.fillGradient(x,y,x+w,y+18,0xff384145,0xff111518);
-        text(g,label,x+4,y+1,1.875f,WHITE);
-        if (arrow) right(g,">",x+w-5,y+2,1.6f,DIM);
-    }
-
-    private void slot(GuiGraphics g, int x, int y, int w, int h, String label, String ghost) {
-        header(g,x,y,w,label,true);
-        y += 20;
-        g.fill(x,y,x+w,y+h,0x97030508);
-        for (int u=0;u<w;u+=10) {
-            int v=Math.min(w-u,h);
-            stripe(g,x+u,y,v);
-        }
-        for (int v=10;v<h;v+=10) stripe(g,x,y+v,Math.min(h-v,w));
-        outline(g,x,y,w,h,0xff33393c);
-        if (ghost == null) return;
-        if (ghost.equals("headset") || ghost.equals("glasses")) {
-            int sx=x+w/2, sy=y+h/2;
-            int c=0xff374248;
-            if (ghost.equals("headset")) {
-                g.fill(sx-27,sy-37,sx+27,sy-31,c);
-                for (int side : new int[]{-1,1}) {
-                    g.fill(sx+side*27,sy-32,sx+side*33,sy+20,c);
-                    g.fill(sx+side*19,sy,sx+side*37,sy+30,c);
-                }
-                g.fill(sx-24,sy+32,sx,sy+35,c);
-            } else {
-                g.fill(sx-43,sy-9,sx+43,sy-5,c);
-                outline(g,sx-40,sy-7,34,24,c);
-                outline(g,sx+6,sy-7,34,24,c);
-            }
+    private void actionButton(GuiGraphics g, Entry item, StashMenu.Action action, int x, int y, int w, boolean hover) {
+        boolean active = allowed(item,action);
+        int ink = !active ? 0xff727676 : hover ? 0xff14191b : WHITE;
+        int bg = switch (action) {
+            case DISCARD -> 0xff310f10;
+            case WISH -> 0xff0d2630;
+            default -> !active ? 0xff17191a : hover ? 0xffc4ced0 : 0xff252728;
+        };
+        g.fill(x+2,y,x+w,y+16,bg);
+        g.fill(x,y+2,x+2,y+16,bg);
+        g.fill(x,y+16,x+w-2,y+18,bg);
+        if (action == StashMenu.Action.FIXED) {
+            g.fill(x+w/2-1,y,x+w/2+1,y+18,0xff0b0c0d);
+            TACK.draw(g,x+w/4-6,y+3,12,ink);
+            LOCK.draw(g,x+w*3/4-6,y+3,12,ink);
             return;
         }
-        RenderSystem.enableBlend();
-        RenderSystem.setShaderColor(.68f,.75f,.77f,.34f);
-        int size = Math.min(w,h)-12;
-        g.blit(ResourceLocation.withDefaultNamespace("textures/item/"+ghost+".png"),
-                x+(w-size)/2,y+6,size,size,0f,0f,16,16,16,16);
-        RenderSystem.setShaderColor(1,1,1,1);
-        RenderSystem.disableBlend();
+        var mark = switch (action) {
+            case INSPECT -> INFO;
+            case EQUIP, UNEQUIP -> VEST;
+            case OPEN -> OPEN_BOX;
+            case USE -> USE_ITEM;
+            case MODIFY -> GEAR;
+            case INSURE -> SHIELD;
+            case REPAIR -> TOOL;
+            case OFFER -> CART;
+            case FIND -> SEARCH;
+            case RELATED, REQUIRED -> RELATION;
+            case WISH -> HEART;
+            case DISCARD -> TRASH;
+            default -> GRID;
+        };
+        mark.draw(g,x+15,y+3,12,ink);
+        text(g,action.label,x+43,y+3,1.43f,ink);
+        if (action == StashMenu.Action.WISH) text(g,"›",x+w-13,y-1,2f,ink);
     }
 
-    private void stripe(GuiGraphics g, int x, int y, int length) {
-        g.pose().pushPose();
-        g.pose().translate(x,y,0);
-        g.pose().mulPose(com.mojang.math.Axis.ZP.rotationDegrees(45));
-        g.fill(2,-2,(int)(length*1.414)-2,2,0x0d9cb2c4);
-        g.pose().popPose();
-    }
-
-    private void equipment(GuiGraphics g) {
-        g.fill(22,69,103,109,0xff27303a);
-        text(g,"◆",55,79,2.3f,WHITE);
-        outline(g,122,69,381,40,0xff55636b);
-        text(g,"PRESET   01",238,80,2.15f,WHITE);
-        g.fill(524,69,605,109,0xff233037);
-        text(g,"▣",556,79,2.3f,DIM);
-        // Neutral silhouette, independent of the primary server's skin and equipment.
-        int body = 0xff25292e;
-        g.fill(253,182,362,295,body);
-        g.fill(222,300,393,582,body);
-        g.fill(157,306,217,583,body);
-        g.fill(398,306,458,583,body);
-        g.fill(222,588,304,834,body);
-        g.fill(311,588,393,834,body);
-        slot(g,65,147,128,128,"耳机","headset");
-        slot(g,249,147,128,128,"头部装备","iron_helmet");
-        slot(g,433,147,128,128,"面部装备","leather_helmet");
-        slot(g,65,313,128,46,"臂带","string");
-        slot(g,65,393,128,48,"身份牌","name_tag");
-        slot(g,249,313,128,128,"身体护甲","iron_chestplate");
-        slot(g,433,313,128,128,"眼部装备","glasses");
-        slot(g,65,481,312,127,"主武器 (吊索)",null);
-        slot(g,433,481,128,127,"枪套",null);
-        slot(g,65,652,312,127,"主武器 (背部)",null);
-        slot(g,433,652,128,127,"刀鞘",null);
-        int y = layout.bottom()-53;
-        text(g,"负重",34,y,1.9f,0xffa5cfb1);
-        text(g,"--",78,y-7,3.5f,0xffa5cfb1);
-        text(g,"kg",110,y,1.9f,0xffa5cfb1);
-        text(g,"✚",193,y-2,2.4f,0xffbcdd54);
-        text(g,"--",226,y-7,3.5f,0xffbcdd54);
-        text(g,"水分",321,y,2,BLUE);
-        text(g,"--",365,y-7,3.5f,BLUE);
-        text(g,"能量",467,y,2,0xffded5ac);
-        text(g,"--",511,y-7,3.5f,0xffded5ac);
+    private void drawMenu(GuiGraphics g,int mx,int my) {
+        int x=menu.x(), y=menu.y(), w=StashMenu.WIDTH;
+        g.fill(x-5,y-5,x+w+5,y+menu.height()+4,0x48000000);
+        g.fill(x-2,y-2,x+w+2,y+menu.height(),0xfa000000);
+        for (int i=0; i<menu.rows().size(); i++) {
+            var action=menu.rows().get(i);
+            if (action == StashMenu.Action.DISCARD) g.fill(x,menu.top(i)-5,x+w,menu.top(i)-4,EDGE);
+            actionButton(g,menu.item(),action,x,menu.top(i),w,menu.hit(mx,my)==action);
+        }
     }
 
     private void clip(GuiGraphics g, int x, int y, int w, int h) {
@@ -753,11 +767,11 @@ final class StashScreen extends Screen {
         pose.last().pose().identity().translation(0,0,m.m32()).scale(1/scale,1/scale,1);
         for (int a=1;a<cols;a++) {
             int u = Math.round((m.m30()+(x+a*CELL)*m.m00())*scale);
-            g.fill(u,top,u+1,bottom,0xff303638);
+            g.fill(u,top,u+1,bottom,0xff292c2d);
         }
         for (int b=1;b<rows;b++) {
             int v = Math.round((m.m31()+(y+b*CELL)*m.m11())*scale);
-            g.fill(left,v,right,v+1,0xff303638);
+            g.fill(left,v,right,v+1,0xff292c2d);
         }
         g.renderOutline(left,top,right-left,bottom-top,color);
         pose.popPose();
@@ -766,7 +780,7 @@ final class StashScreen extends Screen {
     private void cells(GuiGraphics g,int x,int y,int cols,int rows) {
         for (int a=0;a<cols;a++) for (int b=0;b<rows;b++) {
             int u=x+a*CELL, v=y+b*CELL;
-            g.fillGradient(u,v,u+CELL,v+CELL,0xff191d20,0xff111416);
+            g.fillGradient(u,v,u+CELL,v+CELL,0xff1a1b1b,0xff111213);
         }
         lines(g,x,y,cols*CELL,rows*CELL,0xff51595c,cols,rows);
     }
@@ -781,36 +795,31 @@ final class StashScreen extends Screen {
         clip(g,623,50,590,layout.bottom()-50);
         g.pose().pushPose();
         g.pose().translate(0,-equipmentScroll,0);
-        equipmentRow(g,"rig",panel.rig(),"战术胸挂","leather_chestplate");
+        equipmentRow(g,"rig",panel.rig(),"战术胸挂",Mark.RIG);
         int pockets = panel.pockets(), y = pockets + 20;
-        header(g,656,pockets,128,"口袋",false);
-        for (int j=0;j<4;j++) cells(g,656+j*70,y,1,j==1||j==2?2:1);
-        header(g,946,pockets,128,"特殊装备栏",false);
+        chrome.header(g,SLOT_X,pockets,128,"口袋",false);
+        for (int j=0;j<4;j++) cells(g,SLOT_X+j*70,y,1,j==1||j==2?2:1);
+        chrome.header(g,946,pockets,128,"特殊装备栏",false);
         for (int j=0;j<3;j++) {
             int x = 946+j*73;
-            g.fill(x,y,x+65,y+65,0xff101417);
-            text(g,"SPEC",x+11,y+27,1.8f,0xff50595c);
+            GearArt.mark(g,Mark.SPECIAL,x,y,65,65);
+            text(g,"SPEC",x+10,y+24,2f,0xff52595b);
         }
-        equipmentRow(g,"bag",panel.bag(),"背包","bundle");
-        equipmentRow(g,"secure",panel.secure(),"安全箱","chest_minecart");
+        equipmentRow(g,"bag",panel.bag(),"背包",Mark.BAG);
+        equipmentRow(g,"secure",panel.secure(),"安全箱栏",Mark.SAFE);
         g.pose().popPose();
         g.disableScissor();
         if (maxEquipmentScroll() > 0) bar(g,1217,51,layout.bottom()-53,equipmentScroll,maxEquipmentScroll());
     }
 
     private void stash(GuiGraphics g) {
-        text(g,"▦",1231,57,2,GOLD);
-        g.fill(1265,57,1384,76,0xff263239);
-        text(g,"搜索",1272,60,1.5f,DIM);
-        g.fill(1390,57,1509,76,0xff263239);
-        text(g,"▦  整理栏位",1397,60,1.5f,DIM);
         int rows = last.layout().grids().get("main").height();
-        int used = items.stream().mapToInt(i -> i.template().size().width()*i.template().size().height()).sum();
-        right(g,"仓库    "+used+" / "+(rows*COLUMNS)+" 格",1893,56,1.85f,WHITE);
-        for (int j=0;j<FILTERS.length;j++) {
-            int y=79+j*34;
-            g.fill(1229,y,1261,y+31,j==0?0xff6e858a:0xff232d33);
-            text(g,FILTERS[j],1236,y+7,1.95f,WHITE);
+        if (course) {
+            chrome.header(g,X,56,155,"物品",false);
+        } else {
+            chrome.filters(g);
+            int used = items.stream().mapToInt(i -> i.template().size().width()*i.template().size().height()).sum();
+            right(g,"仓库    "+used+" / "+(rows*COLUMNS)+" 格",1893,54,2.1f,WHITE);
         }
         clip(g,X,Y,CELL*COLUMNS,layout.gridHeight());
         int start = scroll / CELL;
@@ -827,10 +836,10 @@ final class StashScreen extends Screen {
         if (rows*CELL < layout.gridHeight()) {
             int end=Y+rows*CELL;
             g.fill(X,end,X+CELL*COLUMNS,layout.bottom(),0xff0a0e11);
-            text(g,"仓库末端   /   "+rows+" 行",X+12,end+14,1.5f,DIM);
         }
         g.disableScissor();
-        bar(g,1899,Y,layout.gridHeight(),scroll,maxScroll());
+        if (maxScroll()>0) bar(g,1899,Y,layout.gridHeight(),scroll,maxScroll());
+        outline(g,X,Y,COLUMNS*CELL,Math.min(rows*CELL,layout.gridHeight()),0xff51595c);
     }
 
     private boolean highlighted(Entry item) {
@@ -862,12 +871,13 @@ final class StashScreen extends Screen {
 
     private void drawItem(GuiGraphics g, Entry i, int x, int y, int w, int h) {
         int color = switch (i.template().key()) {
-            case "mceft:field_rig", "mceft:safe_case", "mceft:canvas_pack" -> 0xff352940;
+            case "mceft:safe_case", "mceft:canvas_pack" -> 0xff302537;
+            case "mceft:field_rig" -> 0xff343638;
             case "mceft:flask" -> 0xff27434d;
             case "mceft:cell" -> 0xff4e482d;
             default -> 0xff353a3e;
         };
-        g.fillGradient(x,y,x+w,y+h,color,0xff191e22);
+        g.fillGradient(x,y,x+w,y+h,color,0xff1b1d1e);
         if (dragging && !split && insertions.containsKey(i.id())) g.fill(x,y,x+w,y+h,0x667c7604);
         icon(g,i,x,y,w,h,i.grid()!=null && i.grid().rotation()==Placement.Rotation.QUARTER_TURN);
         itemLabels(g,i,x,y,w,h);
@@ -886,6 +896,7 @@ final class StashScreen extends Screen {
         if (labels.width(font,label,px) > width) {
             label = switch (item.template().key()) {
                 case "mceft:cell" -> "电池";
+                case "mceft:depot_plan", "mceft:yard_plan" -> "地图";
                 case "mceft:flask" -> "水壶";
                 case "mceft:field_rig" -> "胸挂";
                 case "mceft:safe_case" -> "安全箱";
@@ -902,7 +913,7 @@ final class StashScreen extends Screen {
         if (!amount.isEmpty()) {
             int digits = px;
             while (digits>7 && labels.width(font,amount,digits)>width) digits--;
-            labels.draw(g,font,amount,right,bottom-digits,digits,item.template().capacity()>0?0xffff8757:GOLD,true,true);
+            labels.draw(g,font,amount,right,bottom-digits,digits,item.template().capacity()>0?0xffff542c:0xffdfdfba,true,true);
         }
         pose.popPose();
     }
@@ -937,21 +948,15 @@ final class StashScreen extends Screen {
 
     private void preview(GuiGraphics g,int x,int y) {
         var size=held.item().template().footprint(held.rotation());
-        boolean insert=!split && insertionAt(x,y)!=null;
         float pitch = CELL;
         int left = x-Math.round((held.dx()+0.5f)*pitch);
         int top = y-Math.round((held.dy()+0.5f)*pitch);
         int w = Math.round(size.width()*pitch), h = Math.round(size.height()*pitch);
-        boolean equip = held.canEquip(slotAt(x,y),equipped.keySet());
         int color = validDrop ? 0xff73eb99 : 0xffff6256;
         icon(g,held.item(),left,top,w,h,held.rotation()==Placement.Rotation.QUARTER_TURN);
         if (split && validDrop) {
             text(g,"÷",left+w-8,top-6,2.2f,color);
         }
-        String hint = split ? (validDrop ? "松开拆分" : "请选择空格") : held.canMerge(at(x,y)) ? "松开合并" : equip ? "松开装备" : insert ? "放入容器" : validDrop ? "松开放置" : "不可放置";
-        if (!equip && held.item().template().rotatable()) hint += "   R 旋转";
-        g.fill(650,53,995,78,0xff10191f);
-        text(g,hint+"   Esc 取消",657,57,1.7f,color);
     }
 
     private int gridHeight(String key) {
@@ -960,26 +965,26 @@ final class StashScreen extends Screen {
         return Math.round(grid.height()*grid.scale());
     }
 
-    private void equipmentRow(GuiGraphics g, String key, int y, String label, String ghost) {
+    private void equipmentRow(GuiGraphics g, String key, int y, String label, Mark ghost) {
         var item = equipped.get(key);
         if (item == null) {
-            slot(g,656,y,128,128,label,ghost);
+            chrome.slot(g,SLOT_X,y,SLOT,SLOT,label,ghost);
             if (dragging && held.canEquip(key,equipped.keySet())) {
                 outline(g,656,y+20,128,128,0xff00ff16);
             }
             return;
         }
         if (dragging && held.item().id().equals(item.id())) {
-            slot(g,656,y,128,128,label,ghost);
+            chrome.slot(g,SLOT_X,y,SLOT,SLOT,label,ghost);
             outline(g,656,y+20,128,128,validDrop ? 0xff73eb99 : 0xffff6256);
         } else {
-            header(g,656,y,128,label,true);
+            chrome.header(g,SLOT_X,y,SLOT,label,true);
             drawItem(g,item,656,y+20,128,128);
             outline(g,656,y+20,128,128,highlighted(item) ? GOLD : 0xff59636a);
         }
         var grid = new GridPreview(item);
         g.pose().pushPose();
-        g.pose().translate(791,y+20,0);
+        g.pose().translate(gridLeft(key),y+20,0);
         g.pose().scale(grid.scale(),grid.scale(),1);
         drawContents(g,grid);
         g.pose().popPose();
@@ -1012,7 +1017,7 @@ final class StashScreen extends Screen {
         g.fill(x,y,x+w,y+h,0xff090b0c);
         g.fill(x+2,y+2,x+w-2,y+22,active ? 0xff27292a : 0xff1c2021);
         outline(g,x,y,w,h,active ? GOLD : EDGE);
-        text(g,"⌕",x+6,y+4,1.8f,active ? GOLD : DIM);
+        SEARCH.draw(g,x+6,y+5,13,active ? GOLD : DIM);
         text(g,labels.fit(font,name(grid.item()),fontPx(g,1.75f),(int)((w-58)*pixels(g))),x+23,y+4,1.75f,WHITE);
         g.fill(x+w-30,y+3,x+w-3,y+21,0xff641c18);
         text(g,"×",x+w-21,y+4,1.8f,WHITE);
@@ -1023,48 +1028,98 @@ final class StashScreen extends Screen {
         g.pose().popPose();
     }
 
-    private void detail(GuiGraphics g, Entry i) {
-        closeX = 1326;
-        closeY = layout.height()/2-258;
-        int y = layout.height()/2-258;
-        g.fill(560,y,1360,y+516,0xff050607);
-        g.fill(562,y+2,1358,y+24,0xff24292c);
-        frame(g,560,y,800,516);
-        text(g,labels.fit(font,name(i),fontPx(g,1.8f),(int)(750*pixels(g))),572,y+5,1.8f,WHITE);
-        g.fill(1328,y+3,1356,y+22,0xff641c18);
-        text(g,"×",1336,y+5,1.8f,WHITE);
+    private void detail(GuiGraphics g, Entry i, int mx, int my) {
+        var d = inspection;
+        int x = d.x(), y = d.y(), w = d.w(), h = d.h(), right = x + w;
         var t = i.template();
-        right(g,String.format(Locale.ROOT,"%.3f kg",t.weightGrams()*(double)i.quantity()/1000),1342,y+35,1.8f,WHITE);
-        StashIcons.draw(g,t,818,y+38,284);
-        g.fill(562,y+340,1358,y+383,0xff1c2022);
-        if (t.capacity()>0) {
-            g.fill(876,y+344,1044,y+378,i.remaining()>0 ? 0xff285463 : 0xff222628);
-            text(g,"使用",944,y+352,2f,i.remaining()>0 ? WHITE : DIM);
-        } else if (i.container()==null && StashService.equipmentSlot(t) != null) {
-            boolean enabled = StashMenu.canToggle(i,equipped.keySet());
-            g.fill(876,y+344,1044,y+378,enabled ? 0xff285463 : 0xff222628);
-            text(g,i.slot()==null ? "装备" : "卸下回仓",924,y+352,2f,enabled ? WHITE : DIM);
+        g.fill(x-3,y-3,right+3,y+h+3,0x78000000);
+        g.fill(x,y,right,y+h,0xff010101);
+        GearArt.mark(g,Mark.INSPECT,x+2,y+22,w-4,d.panelTop()-y-22);
+        g.fill(x+2,y+2,right-2,y+22,0xff1a1b1b);
+        frame(g,x,y,w,h);
+        SEARCH.draw(g,x+8,y+6,13,WHITE);
+        text(g,labels.fit(font,name(i),fontPx(g,1.72f),(int)((w-65)*pixels(g))),x+28,y+4,1.72f,WHITE);
+        g.fill(right-29,y+3,right-4,y+20,d.close(mx,my)?0xff822c22:0xff541515);
+        text(g,"×",right-22,y+3,1.72f,WHITE);
+        text(g,category(i),x+12,y+29,1.45f,0xff7b8486);
+        var mass = String.format(Locale.ROOT,"%.3f kg",t.weightGrams()*(double)i.quantity()/1000);
+        int labelWidth = Math.round(labels.width(font,mass,fontPx(g,1.7f))/pixels(g));
+        MASS.draw(g,right-32-labelWidth,y+27,15,DIM);
+        right(g,mass,right-12,y+27,1.7f,WHITE);
+        int size = Math.min(w/2,d.panelTop()-y-37);
+        StashIcons.draw(g,t,x+(w-size)/2,(y+32+d.panelTop()-size)/2,size);
+        g.fill(x+2,d.panelTop(),right-2,d.statsTop()-17,0xff1a1b1b);
+        var hover = d.hit(mx,my);
+        for (int j=0; j<d.actions.size(); j++) {
+            var action=d.actions.get(j);
+            actionButton(g,i,action,d.buttonX(j),d.buttonY(j),d.buttonWidth(),hover==action);
         }
+        int top=d.statsTop(), half=(w-52)/2, col=x+32+half;
+        if (t.capacity()>0 || i.charge()>=0) {
+            boolean fluid=t.capacity()>0;
+            gauge(g,x+20,top,w-40,fluid?"资源量":"电量",fluid?i.remaining():i.charge(),fluid?t.capacity():100,
+                    fluid?DROPLET:ENERGY,fluid?"":"%");
+            top+=25;
+        }
+        if (t.maxDurability()>0) {
+            gauge(g,x+20,top,w-40,"耐久度",i.durability(),t.maxDurability(),TOOL,"");
+            top+=25;
+        }
+        row(g,x+20,top,half,GRID,"占用尺寸",t.size().width()+" × "+t.size().height());
         if (!t.layout().grids().isEmpty()) {
-            g.fill(1050,y+344,1218,y+378,0xff2c383c);
-            text(g,"打开",1118,y+352,2f,WHITE);
-        }
-        text(g,"物品检视",582,y+354,1.8f,WHITE);
-        right(g,"ESC   返回",1338,y+354,1.7f,DIM);
-        row(g,580,y+400,"占用尺寸",t.size().width()+" × "+t.size().height());
-        row(g,967,y+400,"物品数量",Integer.toString(i.quantity()));
-        if (t.capacity()>0) row(g,580,y+434,"资源量",i.remaining()+" / "+t.capacity());
-        else if (i.charge()>=0) row(g,580,y+434,"电量",i.charge()+"%");
-        else if (!t.layout().isEmpty()) {
             long cells = t.layout().grids().values().stream().mapToLong(s -> (long)s.width()*s.height()).sum();
-            row(g,580,y+434,"内部容量",cells+" 格");
-        } else row(g,580,y+434,"堆叠上限",Integer.toString(t.maxStack()));
-        if (t.maxDurability()>0) row(g,967,y+434,"耐久度",i.durability()+" / "+t.maxDurability());
+            row(g,col,top,half,BOX,"容器大小",Long.toString(cells));
+        } else if (t.maxStack()>1) {
+            row(g,col,top,half,BOX,"物品数量",i.quantity()+" / "+t.maxStack());
+        } else {
+            row(g,col,top,half,BOX,"物品数量",Integer.toString(i.quantity()));
+        }
+        String info=description(i);
+        if (!info.isEmpty()) text(g,info,x+20,top+39,1.61f,0xffcbd0d0);
     }
 
-    private void row(GuiGraphics g,int x,int y,String label,String value) {
-        g.fill(x,y,x+373,y+26,0xff131619);
-        text(g,label,x+8,y+6,1.6f,DIM);
-        right(g,value,x+364,y+6,1.6f,WHITE);
+    private String category(Entry item) {
+        return switch (item.template().key()) {
+            case "mceft:field_rig" -> "装备  ›  战术胸挂";
+            case "mceft:canvas_pack" -> "装备  ›  背包";
+            case "mceft:safe_case" -> "装备  ›  安全箱";
+            case "mceft:flask" -> "补给品  ›  饮品";
+            case "mceft:cell" -> "交换用物品  ›  电子产品";
+            case "mceft:ceramic_bead" -> "交换用物品  ›  日常用品";
+            case "mceft:depot_plan", "mceft:yard_plan" -> "情报物品  ›  地图";
+            case "mceft:field_compass" -> "装备  ›  导航工具";
+            default -> "物品";
+        };
+    }
+
+    private String description(Entry item) {
+        return switch (item.template().key()) {
+            case "mceft:cell" -> "小型便携电池。外壳上标有正负极，剩余电量以百分比表示。";
+            case "mceft:flask" -> "可随身携带的野外水壶。可以一次喝完，也可以选择饮用量。";
+            case "mceft:canvas_pack" -> "带独立侧袋的帆布背包。大件物品可放入主袋，侧袋可收纳地图和指南针。";
+            case "mceft:field_rig" -> "前胸带有多个独立口袋的战术胸挂。";
+            case "mceft:safe_case" -> "带锁扣的便携安全箱，内部有九格收纳空间。";
+            case "mceft:ceramic_bead" -> "小颗粒陶珠。可以叠放，也可以分成较小的几堆。";
+            case "mceft:depot_plan" -> "描绘转运仓西院、大厅和东侧空地的纸质平面图。";
+            case "mceft:yard_plan" -> "货场的纸质平面图。";
+            case "mceft:field_compass" -> "指示方向的便携指南针。";
+            default -> "";
+        };
+    }
+
+    private void gauge(GuiGraphics g,int x,int y,int w,String title,int value,int max,StashSymbols icon,String suffix) {
+        int fill=Math.round((w-4)*Math.clamp(value/(float)max,0f,1f));
+        if (fill>0) g.fillGradient(x+2,y+2,x+2+fill,y+19,0xff565c60,0xff32373a);
+        outline(g,x,y,w,21,0xff515959);
+        icon.draw(g,x+5,y+4,13,WHITE);
+        text(g,title,x+24,y+4,1.46f,WHITE);
+        right(g,suffix.isEmpty()?value+" / "+max:value+suffix,x+w-6,y+4,1.46f,WHITE);
+    }
+
+    private void row(GuiGraphics g,int x,int y,int w,StashSymbols icon,String label,String value) {
+        g.fill(x,y,x+w,y+23,0xff111212);
+        icon.draw(g,x+5,y+5,13,DIM);
+        text(g,label,x+27,y+5,1.46f,0xffbfc5c6);
+        right(g,value,x+w-7,y+5,1.46f,WHITE);
     }
 }
