@@ -50,6 +50,7 @@ record BoundaryPlayers(MinecraftServer server) {
         player.getInventory().setItem(38, new ItemStack(Items.LEATHER_CHESTPLATE));
         player.getInventory().setItem(40, new ItemStack(Items.BOOK));
         player.getEnderChestInventory().setItem(4, new ItemStack(Items.HONEYCOMB, 6 + n));
+        if (HostExtension.ENABLED) HostExtension.seed(player, n);
         player.giveExperiencePoints(30 + n);
         player.setScore(100);
         player.setHealth(12 + n);
@@ -70,13 +71,16 @@ record BoundaryPlayers(MinecraftServer server) {
     static void checkHome(ServerPlayer p, int n, boolean later, double x, java.util.UUID expected) {
         check(p.getUUID().equals(expected) && !PlayerBoundary.inside(p) && p.serverLevel() == p.server.overworld()
                 && p.gameMode.getGameModeForPlayer() == GameType.SURVIVAL && p.distanceToSqr(x, 80, 0.5) < 1e-5
-                && Math.abs(p.getYRot() - 30 * n) < 1e-3, "host identity, location or angle");
+                && Math.abs(p.getYRot() - 30 * n) < 1e-3, "host identity, location or angle at " + p.position()
+                        + ", yaw=" + p.getYRot() + " expected=" + (30 * n));
         var hand = p.getMainHandItem();
         check(p.getInventory().selected == 2 && hand.is(Items.DIAMOND) && hand.getCount() == 10 + n
                 && hand.getHoverName().getString().equals("Host" + n)
                 && p.getInventory().getItem(38).is(Items.LEATHER_CHESTPLATE) && p.getOffhandItem().is(Items.BOOK),
                 "native inventory changed");
+        if (HostExtension.ENABLED) HostExtension.home(p, n);
         for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+            if (HostExtension.ENABLED && (i == HostExtension.TOOL || i == HostExtension.BOX)) continue;
             if (i == 2 || i == 38 || i == 40) continue;
             var stack = p.getInventory().getItem(i);
             check(later && i == 9 ? stack.is(Items.APPLE) && stack.getCount() == 2 : stack.isEmpty(), "unexpected item");
@@ -99,10 +103,13 @@ record BoundaryPlayers(MinecraftServer server) {
         check(p.serverLevel() == p.server.overworld(), "host entered a running raid");
     }
 
-    static void blocked(ServerPlayer p, TrialGround site) {
+    static void blocked(ServerPlayer p, TrialGround site) { blocked(p, site, 20); }
+
+    static void blocked(ServerPlayer p, TrialGround site, int health) {
         check(PlayerBoundary.inside(p) && p.serverLevel() == site.level && p.getInventory().isEmpty()
-                && p.getEnderChestInventory().isEmpty() && p.getScore() == 0 && p.totalExperience == 0 && p.getHealth() == 20
+                && p.getEnderChestInventory().isEmpty() && p.getScore() == 0 && p.totalExperience == 0 && p.getHealth() == health
                 && p.getActiveEffects().isEmpty() && p.getFoodData().getFoodLevel() == 20, "host assets visible in raid");
+        if (HostExtension.ENABLED) HostExtension.blocked(p);
         var item = new ItemStack(Items.EMERALD);
         check(!p.getInventory().add(item) && item.getCount() == 1, "native inventory accepted deposit");
         p.getInventory().setItem(4, item);
@@ -131,8 +138,10 @@ record BoundaryPlayers(MinecraftServer server) {
         check(data.getUUID("UUID").equals(expected) && data.getString("Dimension").equals("minecraft:overworld")
                 && data.getInt("Score") == 100 && data.getInt("XpTotal") == 30 + n
                 && data.getFloat("Health") == 12 + n && data.getInt("foodLevel") == 10 + n
-                && data.getList("Inventory", 10).size() == (apples ? 4 : 3) && data.getList("EnderItems", 10).size() == 1
+                && data.getList("Inventory", 10).size() == (apples ? 4 : 3) + (HostExtension.ENABLED ? 2 : 0)
+                && data.getList("EnderItems", 10).size() == (HostExtension.ENABLED ? 2 : 1)
                 && data.getList("active_effects", 10).size() == 1, "host file contaminated");
+        if (HostExtension.ENABLED) HostExtension.saved(server, data, n);
         if (apples) {
             var slots = data.getList("Inventory", 10);
             for (int i = 0; i < slots.size(); i++) {

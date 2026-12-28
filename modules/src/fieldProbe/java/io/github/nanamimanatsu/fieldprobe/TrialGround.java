@@ -1,12 +1,14 @@
 package io.github.nanamimanatsu.fieldprobe;
 
 import io.github.nanamimanatsu.mceft.environment.MapLayout;
+import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
 import io.github.nanamimanatsu.mceft.storage.FieldRun;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
 import io.github.nanamimanatsu.mceft.storage.FieldStore;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
@@ -24,9 +26,11 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 import static io.github.nanamimanatsu.fieldprobe.FieldProbe.*;
 import static io.github.nanamimanatsu.mceft.storage.FieldRun.Outcome.ALIVE;
@@ -166,6 +170,78 @@ final class TrialGround {
 
     private Point sentry() { return new Point(guard.getX() + 0.5, guard.getY(), guard.getZ() + 0.5); }
 
+    // Capture before the first pilot moves. Reading another live entity half-way through this
+    // tick would let seat order decide whether the second pilot still sees a clear destination.
+    private Stamp occupancyStamp;
+    private Map<UUID, AABB> occupancy = Map.of();
+
+    Predicate<AABB> occupiedByOthers(FieldRun run, UUID self) {
+        check(run.key().dimension().equals(site) && run.phase() == RUNNING, "wrong field for body check");
+        if (!run.stamp().equals(occupancyStamp)) {
+            var boxes = new HashMap<UUID, AABB>();
+            for (var b : run.scene().bodies()) {
+                if (b.outcome() != ALIVE) continue;
+                var id = b.participation();
+                var live = PlayerBoundary.controller(run.key(), id);
+                Entity person = live != null ? live : actor(id);
+                check(person.level() == level && person.isAlive(), "missing body for occupancy");
+                var p = b.position();
+                boxes.put(id, person.getBoundingBox().move(
+                        p.x() - person.getX(), p.y() - person.getY(), p.z() - person.getZ()));
+            }
+            occupancy = Map.copyOf(boxes);
+            occupancyStamp = run.stamp();
+        }
+        var snapshot = occupancy;
+        check(snapshot.containsKey(self), "unknown body for occupancy");
+        return box -> {
+            for (var e : snapshot.entrySet()) if (!e.getKey().equals(self) && e.getValue().intersects(box)) return true;
+            return false;
+        };
+    }
+
+    /**
+     * The ledger settles all bodies in one transaction. Native players leave one at a time on the
+     * server thread. Until the last one leaves, their entities must not be projected as live again.
+     */
+    boolean returning(FieldRun run) {
+        if (run.scene() == null) return false;
+        boolean pending = false;
+        for (var body : run.scene().bodies()) {
+            if (body.outcome() == ALIVE) continue;
+            var player = PlayerBoundary.controller(run.key(), body.participation());
+            if (player == null) continue;
+            check(body.recorded() && player.serverLevel() == level && level.getEntity(player.getUUID()) == player
+                    && level.getEntity(body.participation()) == null, "invalid pending return");
+            pending = true;
+        }
+        return pending;
+    }
+
+    /** Commit all physical bodies and advance the clock in the same field transaction. */
+    FieldRun drive(FieldRun run, Map<Session, Point> measured) {
+        check(!returning(run), "movement before completed returns");
+        if (resting.isEmpty()) return await(fields.drive(run.stamp(), measured));
+        requireCurrent(run);
+        var proxies = new LinkedHashMap<UUID, Point>();
+        for (var entry : resting.entrySet()) {
+            var id = entry.getKey();
+            var saved = entry.getValue();
+            var body = run.scene().body(id);
+            if (body.outcome() != ALIVE) continue;
+            check(run.key().equals(saved.key()) && saved.atMs() == run.scene().elapsedMs()
+                    && PlayerBoundary.controller(run.key(), id) == null
+                    && actorMatches(run, id, body.position(), body.health()), "stale disconnected body");
+            var pos = saved.body().advance(actor(id), occupiedByOthers(run, id));
+            proxies.put(id, new Point(pos.x, pos.y, pos.z));
+        }
+        var next = await(fields.drive(run.stamp(), measured, proxies));
+        resting.entrySet().removeIf(e -> next.scene().body(e.getKey()).outcome() != ALIVE);
+        resting.replaceAll((id, saved) -> new FieldPilot.Rest(next.key(), next.scene().elapsedMs(), saved.body()));
+        if (next.phase() == RUNNING && !returning(next)) project(next);
+        return next;
+    }
+
     void project(FieldRun run) {
         requireCurrent(run);
         check(run.phase() == RUNNING && tickets.holds(level, run), "missing running ticket");
@@ -185,6 +261,7 @@ final class TrialGround {
                 continue;
             }
             if (b.outcome() != ALIVE) {
+                resting.remove(b.participation());
                 if (entity != null && entity.getTags().contains(tag(run))) entity.discard();
                 continue;
             }
@@ -192,6 +269,8 @@ final class TrialGround {
             check(actor.getTags().contains(tag(run)), "wrong actor owner");
             actor.setPos(b.position().x(), b.position().y(), b.position().z());
             actor.setHealth(b.health());
+            var saved = resting.get(b.participation());
+            if (saved != null) saved.body().project(actor);
         }
         verify(run);
     }
@@ -204,18 +283,80 @@ final class TrialGround {
                 && v.getHealth() == health && v.distanceToSqr(at.x(), at.y(), at.z()) < 1e-6;
     }
 
-    void verify(FieldRun run) {
+    // Only the managed sentry shares the lifetime and entity storage of this allocation's stand-ins.
+    // It carries participation IDs, never host items, profiles, positions, or the recovery test's witness.
+    static final String CONTROL = "mceft_fields:control";
+
+    private static CompoundTag seats(FieldRun run, Set<UUID> actors) {
+        var data = new CompoundTag();
+        data.putString("Site", run.key().dimension());
+        data.putLong("Batch", run.key().batch());
+        data.putUUID("Raid", run.key().raid());
+        for (var id : actors) data.putBoolean(id.toString(), true);
+        return data;
+    }
+
+    /** Called only after a verified handover, including normal logout. */
+    void markControllers(FieldRun run) {
+        var controlled = new HashSet<UUID>();
+        for (var b : run.scene().bodies()) {
+            if (b.outcome() == ALIVE && PlayerBoundary.controller(run.key(), b.participation()) != null)
+                controlled.add(b.participation());
+        }
+        var metadata = actor(run.scene().sentry()).getPersistentData();
+        if (controlled.isEmpty()) metadata.remove(CONTROL);
+        else metadata.put(CONTROL, seats(run, controlled));
+    }
+
+    /** Before any connection can enter this field. Never repair terrain, foreign entities or missing NPCs. */
+    boolean resume(FieldRun run) {
         requireCurrent(run);
+        check(run.phase() == RUNNING && level.players().isEmpty() && resting.isEmpty(), "not a cold field");
+        await(fields.verify(run.stamp(), false));
         var scene = run.scene();
-        boolean ok = tickets.holds(level, run) && matches(scene) && actorMatches(run, scene.sentry(), sentry(), 20);
+        if (!(level.getEntity(scene.sentry()) instanceof Villager guard)) return false;
+        var metadata = guard.getPersistentData();
+        var missing = new HashSet<UUID>();
+        if (metadata.contains(CONTROL)) {
+            var saved = metadata.getCompound(CONTROL);
+            var controlled = new HashSet<UUID>();
+            for (var b : scene.bodies()) {
+                var id = b.participation();
+                if (saved.getBoolean(id.toString())) {
+                    controlled.add(id);
+                    if (b.outcome() == ALIVE) missing.add(id);
+                }
+            }
+            if (controlled.isEmpty() || !saved.equals(seats(run, controlled))) return false;
+        }
+        if (!matchesActors(run, missing)) return false;
+        for (var id : missing) {
+            var body = scene.body(id);
+            spawn(run, id, body.position()).setHealth(body.health());
+        }
+        verify(run);
+        metadata.remove(CONTROL);
+        return true;
+    }
+
+    private boolean matchesActors(FieldRun run, Set<UUID> absent) {
+        var scene = run.scene();
+        if (!tickets.holds(level, run) || !matches(scene) || !actorMatches(run, scene.sentry(), sentry(), 20))
+            return false;
         int expected = 1;
         for (var b : scene.bodies()) {
-            if (b.outcome() == ALIVE) {
+            var id = b.participation();
+            if (b.outcome() == ALIVE && !absent.contains(id)) {
                 expected++;
-                ok &= actorMatches(run, b.participation(), b.position(), b.health());
-            } else ok &= level.getEntity(b.participation()) == null;
+                if (!actorMatches(run, id, b.position(), b.health())) return false;
+            } else if (level.getEntity(id) != null || PlayerBoundary.controller(run.key(), id) != null) return false;
         }
-        ok &= actors().size() == expected;
+        return actors().size() == expected;
+    }
+
+    void verify(FieldRun run) {
+        requireCurrent(run);
+        boolean ok = matchesActors(run, Set.of());
         await(fields.verify(run.stamp(), ok));
         check(ok, "field differs from committed scene " + site);
     }
@@ -237,6 +378,8 @@ final class TrialGround {
         requireCurrent(request);
         check(request.phase() == CLEANING, "cleanup not authorized");
         resting.clear();
+        occupancyStamp = null;
+        occupancy = Map.of();
         for (var entity : actors()) if (entity.getTags().contains(tag(request))) entity.discard();
         for (var p : List.of(door, door.above(), window)) place(p, null);
         if (level.getBlockEntity(crate) instanceof BarrelBlockEntity barrel) {

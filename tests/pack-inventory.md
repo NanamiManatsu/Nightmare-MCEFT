@@ -16,7 +16,7 @@
 
 ## 复跑
 
-先按[副本说明](pack-check.md)配置本地环境。每个代号只使用一次。输入参数 `--inventory` 需要对应基线。程序会检查游戏渲染目标和八张关键截图的实际像素数。
+先按[副本说明](pack-check.md)配置本地环境。每个代号只使用一次。输入参数 `--inventory` 需要对应基线。[界面收尾](gear-interface.md)增加详情缩放、容器菜单和四种穿戴画面，当时为 69 步、15 张关键画面，最终版本 30。[快捷栏](quick-slots.md)增加分配、换键、使用和失效检查后为 88 步、18 张关键画面，最终版本 38。原 C12 数据见下表。
 
 ```powershell
 py -B -X utf8 tools/check_pack.py $env:MCEFT_PACK_INSTANCE clean720 --size 1280x720

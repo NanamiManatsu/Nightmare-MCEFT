@@ -32,9 +32,13 @@ public final class FieldProbe {
     private Stage trial;
     private final boolean campaign = java.util.Set.of("exchange", "reenter", "rescue", "reconcile",
             "overlap", "returnTrip", "finalStock").contains(step);
-    private final boolean boundary = java.util.Set.of("isolate", "swapRoles", "home").contains(step);
+    private final boolean interrupted = java.util.Set.of("cut", "resumeCut", "auditCut").contains(step);
+    private final boolean departure = java.util.Set.of("depart", "auditDeparture").contains(step);
+    private final boolean boundary = departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
-    private final boolean motion = network || "motion".equals(step);
+    private final boolean handoff = "handoff".equals(step);
+    private final boolean landing = "landing".equals(step);
+    private final boolean motion = network || handoff || landing || "motion".equals(step);
     private PeerHost peers;
     private boolean passed;
     private int ticks;
@@ -43,9 +47,9 @@ public final class FieldProbe {
         bus.addListener(tickets::register);
         if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                 PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
-                        ignored -> {}, ignored -> {}, ignored -> {}));
+                        ignored -> {}, ignored -> {}, ignored -> {}, ignored -> {}));
         if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
-        if (motion) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
+        if (motion || departure) NeoForge.EVENT_BUS.addListener(FieldPilot::resize);
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
         NeoForge.EVENT_BUS.addListener(this::open);
         NeoForge.EVENT_BUS.addListener(this::start);
@@ -68,18 +72,21 @@ public final class FieldProbe {
                 .equals(dir.resolve("trial")), "wrong field run folder");
         try {
             var file = dir.resolve("fields.sqlite");
+            var navigation = NavigationLoadout.prepare(dir, step);
             var catalog = ItemCatalog.load(dir.resolve("templates"));
             if (network) {
                 boolean again = step.equals("second");
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
-                if (!again) PeerHost.accounts(store, step).seed(dir, catalog, step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS);
+                if (!again) PeerHost.accounts(store, step).seed(dir, catalog,
+                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation);
             } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);
             } else if (boundary) {
-                store = step.equals("isolate") ? AdmissionStore.createScheduled(file, catalog, 32)
+                boolean fresh = step.equals("isolate") || step.equals("cut") || step.equals("depart");
+                store = fresh ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
-                if (step.equals("isolate")) new CampaignTeams(store).seed(dir, catalog, 20);
+                if (fresh) new CampaignTeams(store).seed(dir, catalog, 20);
             } else if (campaign) {
                 store = step.equals("exchange") ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
@@ -110,7 +117,10 @@ public final class FieldProbe {
             trial = peers::test;
             return;
         }
-        trial = motion ? new MotionScenario(server, store, west, east)::test
+        trial = landing ? new LandingScenario(server, store, west, east)::test
+                : handoff ? new HandoffScenario(server, store, west, east)::test
+                : motion ? new MotionScenario(server, store, west, east)::test
+                : departure ? new DepartureScenario(server, store, west, east)::test
                 : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
                 : new FieldScenario(server, store, tickets, west, east)::test;
@@ -131,15 +141,32 @@ public final class FieldProbe {
         event.getServer().halt(false);
     }
 
+    private String trialName() {
+        if ("controls".equals(step)) return "C15";
+        if ("rejoin".equals(step)) return "C10";
+        if (network) return "C9";
+        if (landing) return "C25";
+        if (handoff) return "C23";
+        if (motion) return "C8";
+        if (departure) return "C27";
+        if (interrupted) return "C26";
+        if (boundary) return "C7";
+        return campaign ? "C6" : "A2";
+    }
+
     private void stopped(ServerStoppedEvent event) {
         try {
             if (store != null) store.close();
             if (passed) {
+                if (step.equals("home") || step.equals("auditCut")) {
+                    boolean death = step.equals("auditCut") && Files.readString(dir.resolve("cut.ready")).equals("death");
+                    CampaignAudit.boundary(dir.resolve("fields.sqlite"), death);
+                }
                 if (step.equals("reconcile") || step.equals("finalStock")) {
                     CampaignAudit.inspect(dir.resolve("fields.sqlite"), step.equals("reconcile"));
                 }
                 Files.writeString(dir.resolve(step + ".ok"), step, StandardOpenOption.CREATE_NEW);
-                LogUtils.getLogger().info("{} {} PASS after {} server ticks", "controls".equals(step) ? "C15" : "rejoin".equals(step) ? "C10" : network ? "C9" : motion ? "C8" : boundary ? "C7" : campaign ? "C6" : "A2", step, ticks);
+                LogUtils.getLogger().info("{} {} PASS after {} server ticks", trialName(), step, ticks);
             }
         } catch (Exception ex) {
             throw new IllegalStateException("M3 close failed", ex);

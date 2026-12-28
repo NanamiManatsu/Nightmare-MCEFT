@@ -20,6 +20,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.EnumMap;
 import java.util.Locale;
+import java.util.UUID;
 
 /** A walking test on existing terrain. Only the server decides which gate and how much time remains. */
 final class MapCommands {
@@ -32,6 +33,7 @@ final class MapCommands {
     private static Phase lastPhase;
     private static long cancelledUntil;
     private static MapHud hud;
+    private static UUID fieldHud;
 
     static LiteralArgumentBuilder<CommandSourceStack> commands() {
         var root = Commands.literal("map").executes(ctx -> {
@@ -162,12 +164,19 @@ final class MapCommands {
         lastPhase = null;
         cancelledUntil = 0;
         hud = null;
+        fieldHud = null;
+    }
+
+    // The movement course draws its own extraction timer. Keep map debugging available on F3.
+    static void fieldHud(UUID subscription) {
+        fieldHud = subscription;
     }
 
     static void render(GuiGraphics graphics) {
         if (hud == null || MAP.state() == null || MAP.state().ended()) return;
         var mc = Minecraft.getInstance();
         if (mc.options.hideGui || mc.screen != null || Mceft.INBOX.view() == null) return;
+        if (fieldHud != null && fieldHud.equals(MAP.subscription()) && !mc.getDebugOverlay().showDebugScreen()) return;
         hud.draw(graphics, mc.font);
     }
 

@@ -3,12 +3,8 @@ package io.github.nanamimanatsu.mceft.motion;
 import io.github.nanamimanatsu.mceft.storage.StashService.Entry;
 import io.github.nanamimanatsu.mceft.storage.StashService.View;
 
-import java.util.ArrayDeque;
-import java.util.HashMap;
-import java.util.HashSet;
+import io.github.nanamimanatsu.mceft.GearWeight;
 import java.util.List;
-import java.util.ArrayList;
-import java.util.Set;
 import java.util.UUID;
 
 public record Loadout(UUID bag, UUID battery, int charge, int grams) {
@@ -27,25 +23,7 @@ public record Loadout(UUID bag, UUID battery, int charge, int grams) {
         return matching.getFirst();
     }
 
-    /** A top-level grid item belongs to storage. Follow each equipped slot and its descendants only. */
     public static int equippedGrams(List<Entry> items) {
-        var children = new HashMap<UUID, List<Entry>>();
-        var queue = new ArrayDeque<Entry>();
-        Set<UUID> ids = new HashSet<>();
-        for (var item : items) {
-            if (!ids.add(item.id())) throw new IllegalArgumentException("Duplicate instance");
-            if (item.container() != null) {
-                children.computeIfAbsent(item.container(), ignored -> new ArrayList<>()).add(item);
-            } else if (item.slot() != null) {
-                queue.add(item);
-            }
-        }
-        int grams = 0;
-        while (!queue.isEmpty()) {
-            var next = queue.remove();
-            grams = Math.addExact(grams, Math.multiplyExact(next.quantity(), next.template().weightGrams()));
-            queue.addAll(children.getOrDefault(next.id(), List.of()));
-        }
-        return grams;
+        return GearWeight.grams(items);
     }
 }

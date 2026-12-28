@@ -46,9 +46,9 @@ final class SnapshotFile {
 
     private record Data(int format, Collection<PlayerProfile> profiles, Collection<Participation> sessions,
                         Collection<InventoryRoot> roots, Collection<ItemInstance> items,
-                        Collection<Placement> placements) {}
+                        Collection<Placement> placements, QuickSlots quickSlots) {}
 
-    record Checkpoint(InventorySnapshot snapshot, List<RaidStore.Receipt> receipts) {}
+    record Checkpoint(InventorySnapshot snapshot, List<RaidStore.Receipt> receipts, QuickSlots quickSlots) {}
 
     private final Path file;
     private final Runnable afterInventory;
@@ -76,15 +76,21 @@ final class SnapshotFile {
             var d = JSON.fromJson(lines.getFirst(), Data.class);
             if (d.format != 1) throw new IOException("Unsupported inventory format");
             return new Checkpoint(new InventorySnapshot(d.profiles, d.sessions, d.roots, d.items, d.placements),
-                    List.of(JSON.fromJson(lines.get(1), RaidStore.Receipt[].class)));
+                    List.of(JSON.fromJson(lines.get(1), RaidStore.Receipt[].class)),
+                    d.quickSlots == null ? QuickSlots.EMPTY : d.quickSlots);
         } catch (RuntimeException malformed) {
             throw new IOException("Invalid inventory checkpoint", malformed);
         }
     }
 
     void write(InventorySnapshot s, List<RaidStore.Receipt> receipts) throws IOException {
+        write(s, receipts, QuickSlots.EMPTY);
+    }
+
+    // Optional private preparation metadata. Publish references and the inventory in one checkpoint.
+    void write(InventorySnapshot s, List<RaidStore.Receipt> receipts, QuickSlots quickSlots) throws IOException {
         var data = new Data(1, s.profiles(), s.sessions().values(), s.roots().values(),
-                s.items().values(), s.placements().values());
+                s.items().values(), s.placements().values(), quickSlots.items().isEmpty() ? null : quickSlots);
         var first = JSON.toJson(data) + "\n";
         Path temp = Files.createTempFile(file.getParent(), "inventory-", ".tmp");
         try {

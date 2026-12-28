@@ -13,6 +13,8 @@ import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.neoforged.neoforge.network.connection.ConnectionType;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +30,11 @@ final class ProbePlayer extends Connection implements AutoCloseable {
     ProbePlayer(MinecraftServer server, GameProfile profile) {
         super(PacketFlow.SERVERBOUND);
         var cookie = CommonListenerCookie.createInitial(profile, false);
+        if (HostExtension.ENABLED) {
+            // This embedded channel has no configuration phase. Use NeoForge's GameTest channel setup.
+            NetworkRegistry.configureMockConnection(this);
+            cookie = new CommonListenerCookie(profile, 0, cookie.clientInformation(), false, ConnectionType.NEOFORGE);
+        }
         player = new ServerPlayer(server, server.overworld(), profile, cookie.clientInformation());
         server.getPlayerList().placeNewPlayer(this, player, cookie);
     }

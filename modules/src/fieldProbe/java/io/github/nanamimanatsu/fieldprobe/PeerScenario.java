@@ -33,6 +33,8 @@ final class PeerScenario implements PeerHost {
     private static final Logger LOG = LogUtils.getLogger();
     private final MinecraftServer server;
     private final Path directory;
+    private final JumpAudit jump;
+    private final ObserverAudit observation;
     private final AdmissionStore store;
     private final FieldStore fields;
     private final TrialGround west, east;
@@ -61,6 +63,8 @@ final class PeerScenario implements PeerHost {
         a = new Seat(1, 1);
         b = new Seat(2, apart ? 3 : 2);
         solo = phase.equals("controls");
+        jump = solo && Boolean.getBoolean("mceft.trial.jump") ? new JumpAudit() : null;
+        observation = !solo && Boolean.getBoolean("mceft.trial.observe") ? new ObserverAudit() : null;
         peers = solo ? List.of(a) : List.of(a, b);
         giver = second ? b : a;
         receiver = second ? a : b;
@@ -80,9 +84,9 @@ final class PeerScenario implements PeerHost {
         Room room;
         FieldPilot pilot;
         PlayerBoundary lease;
-        long serial;
+        long serial, publishedGear = -1;
         double homeX;
-        boolean ready, dropped, searched, exited, seen, passedRoof, slab, stopped;
+        boolean ready, dropped, searched, exited, seen, passedRoof, slab, stopped, bagOpened;
         int self, other, stale;
         boolean rejectedProbe;
         Loot.Move claim;
@@ -181,10 +185,27 @@ final class PeerScenario implements PeerHost {
                                 target.version(), carried().version(), m.version());
                     }
                 }
+                case BAG -> {
+                    // Focus loss also blocks input. It cannot count as inspecting the bag.
+                    if (solo && cue == APPROACH && stopped && x() > 5) bagOpened = true;
+                }
                 case SEEN -> {
                     if (cue == OBSERVE) seen = true;
                 }
             }
+        }
+
+        Posture observed() {
+            // Do not reveal entities not already paired by vanilla, even in the same room.
+            for (var actor : room.seats) {
+                if (actor == this || actor.exited || actor.player.serverLevel() != player.serverLevel()
+                        || actor.player.isInvisibleTo(player) || actor.body().outcome() != Outcome.ALIVE
+                        || !player.serverLevel().getChunkSource().chunkMap.getPlayersWatching(actor.player).contains(player))
+                    continue;
+                var f = actor.pilot.frame;
+                return new Posture(actor.player.getId(), (float) f.body().height(), f.ground());
+            }
+            return Posture.NONE;
         }
 
         void send() {
@@ -196,8 +217,15 @@ final class PeerScenario implements PeerHost {
             var f = pilot.frame;
             var s = room.run.scene();
             // A successful drop or pickup can change ownership after this tick's motion sample.
-            var stock = carried();
+            var state = (InRaid) await(store.view(pilot.session));
+            var stock = state.carried();
+            if (stock.version() != publishedGear) {
+                PacketDistributor.sendToPlayer(player, CarriedGear.from(state, room.run.key().raid(),
+                        pilot.listener().actor(), token));
+                publishedGear = stock.version();
+            }
             var load = FieldPilot.carry(stock);
+            var navigation = CarriedNavigation.from(state, room.pair.plan().map(), NavigationLoadout.NEEDLE, NavigationLoadout.SLOT);
             int charge = stock.entries().stream().filter(e -> e.item().id().equals(CELL))
                     .mapToInt(e -> e.item().chargePercent().orElseThrow()).findFirst().orElse(-1);
             if (this == receiver && cue == TAKE) {
@@ -209,7 +237,7 @@ final class PeerScenario implements PeerHost {
             PacketDistributor.sendToPlayer(player, new Update(token, cue, s.elapsedMs(), f.feet().x, f.feet().y,
                     f.feet().z, f.baseYaw(), player.getXRot(), (float) f.body().height(),
                     (float) f.body().lean(), (float) f.body().stamina(), load.grams(), charge, version(),
-                    s.open(), start, exit));
+                    s.open(), start, exit, observed(), navigation, Gauges.from(f)));
         }
 
         void returned() {
@@ -244,7 +272,7 @@ final class PeerScenario implements PeerHost {
             this.site = site;
             pair = people.pair(leader, second ? 2 : 1);
             run = new TrialTeams(store).enter(pair, site);
-            run = await(fields.move(pair.leader(), run.stamp(), new Point(1.12, 64, 7.5)));
+            run = await(fields.move(pair.leader(), run.stamp(), new Point(observation == null ? 1.12 : 2.4, 64, 7.5)));
             if (!apart) run = await(fields.move(pair.partner(), run.stamp(), new Point(.5, 64, 7.5)));
             site.project(run);
             footsteps = new FieldFootsteps(run.key());
@@ -263,7 +291,7 @@ final class PeerScenario implements PeerHost {
                 measured.put(pilot.session, p);
                 sources.put(pilot.listener(), pilot.feet);
             }
-            run = await(fields.drive(run.stamp(), measured));
+            run = site.drive(run, measured);
             check(run.phase() == FieldRun.Phase.RUNNING, "route timed out");
             for (var step : footsteps.route(run, await(fields.listeners(run.key())), sources)) {
                 var peer = seats.stream().filter(p -> p.pilot.listener().equals(step.recipient())).findFirst().orElseThrow();
@@ -272,6 +300,10 @@ final class PeerScenario implements PeerHost {
                 var sound = new Sound(new FieldFootsteps.Contact(step.payload()));
                 PacketDistributor.sendToPlayer(peer.player, sound);
                 if (step.sequence() == 1) PacketDistributor.sendToPlayer(peer.player, sound);
+            }
+            if (jump != null && cue == CLOSED) jump.record(run.scene().elapsedMs(), a.pilot.frame, a.self);
+            if (observation != null && cue == CLOSED) for (var peer : seats) {
+                observation.record(run.scene().elapsedMs(), peer.n, peer.pilot.frame, peer.self, peer.other);
             }
             seats.forEach(Seat::returned);
         }
@@ -359,6 +391,8 @@ final class PeerScenario implements PeerHost {
                     && !two.run.scene().open() && one.run.scene().elapsedMs() == two.run.scene().elapsedMs(),
                     "cross-field observation");
         } else check(a.self > 0 && b.self > 0 && a.self == b.other && a.other == b.self, "missing peer contacts");
+        if (jump != null) jump.finish(directory);
+        if (observation != null) observation.finish(directory, phase);
         one.close();
         if (apart) two.close();
         mark(HOME);
@@ -391,9 +425,9 @@ final class PeerScenario implements PeerHost {
                 if (both) mark(CLOSED);
             }
             case APPROACH -> {
-                if (solo && a.x() > 5 && a.stopped) mark(OBSERVE);
+                if (solo && a.bagOpened && a.stopped) mark(OBSERVE);
                 else if (apart && a.x() > 5 && a.stopped && b.stopped) mark(OBSERVE);
-                else if (!apart && giver.dropped && a.stopped && b.stopped && a.x() > 5 && b.x() > 4
+                else if (!solo && !apart && giver.dropped && a.stopped && b.stopped && a.x() > 5 && b.x() > 4
                         && a.x() - b.x() <= 1.3 && a.x() - b.x() > .61) drop();
             }
             case OBSERVE -> {

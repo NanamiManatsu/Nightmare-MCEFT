@@ -24,14 +24,51 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def previous = [prepare: null, recover: 'prepare', audit: 'recover',
                     exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
-                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null]
+                    depart: null, auditDeparture: 'depart',
+                    cut: null, resumeCut: 'cut', auditCut: 'resumeCut',
+                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null, landing: null]
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
+    def host = providers.gradleProperty('fieldHost').orElse('false').get()
+    if (!(host in ['true', 'false']) || (host == 'true' &&
+            !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut']))) {
+        throw new GradleException('Invalid host trial step')
+    }
+    if (step == 'depart') {
+        def order = providers.gradleProperty('fieldOrder').orElse('first').get()
+        if (!(order in ['first', 'second', 'separate', 'offline', 'late_logout'])) {
+            throw new GradleException('Invalid fieldOrder')
+        }
+        systemProperty 'mceft.field.order', order.toUpperCase(Locale.ROOT)
+    }
+    if (step == 'cut') {
+        def point = providers.gradleProperty('fieldCut').getOrNull()
+        if (!(point in ['active', 'settled', 'death']) || label == 'local') {
+            throw new GradleException('Use a fresh named fieldCase and -PfieldCut=active, settled or death')
+        }
+        systemProperty 'mceft.field.cut', point
+        ignoreExitValue = true
+        doLast {
+            def ready = new File(work, 'cut.ready')
+            if (executionResult.get().exitValue != 73 || !ready.isFile() || ready.text != point ||
+                    !new File(work, 'cut.witness').isFile() || !passed.createNewFile()) {
+                throw new GradleException('Expected an interrupted development child at the requested boundary')
+            }
+            passed.text = step
+            logger.lifecycle("C26 interrupted isolated child at ${point} (exit 73), resumeCut is required")
+        }
+    }
     standardInput = System.in
     systemProperty 'mceft.field.server', work.absolutePath
     doFirst {
         if (workingDir.canonicalFile != work.canonicalFile) throw new GradleException('Wrong trial folder')
+        def mods = new File(work, 'host.ids')
+        if ((host == 'true') != mods.isFile() || (host == 'true' && (mods.canonicalFile != mods.absoluteFile ||
+                !(mods.text ==~ /[a-z0-9_]+(,[a-z0-9_]+){11}/)))) {
+            throw new GradleException('Use the matching check_field_host.py case')
+        }
+        if (host == 'true') systemProperty 'mceft.field.host', mods.text
         work.mkdirs()
         def world = new File(work, 'trial')
         def alternative = [overlap: 'reenter', reenter: 'overlap'][step]

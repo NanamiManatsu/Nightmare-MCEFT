@@ -74,6 +74,27 @@ class LateralTest {
         assertFalse(tick(keys(1)).owns());
     }
 
+    @Test void oppositeRollWaitsForNeutralAndReleasesToTheOriginalPosition() {
+        tick(keys(0, PRONE));
+        tick(keys(0, LEFT));
+        waitTicks(5);
+        assertEquals(-1, body.lean());
+        assertEquals(0, tick(keys(0, STEP_RIGHT)).side());
+        assertEquals(CENTER, side.state().phase());
+        for (int i = 0; i < 16; i++) {
+            double leanBefore = body.lean();
+            if (tick(IDLE).side() != 0) assertEquals(0, leanBefore);
+        }
+        assertEquals(ROLL, side.state().phase());
+        assertEquals(.5, side.state().offset(), 1e-8);
+        assertEquals(1, side.state().rolls());
+        tick(keys(0, RETURN_RIGHT));
+        waitTicks(7);
+        assertEquals(FREE, side.state().phase());
+        assertEquals(0, side.state().offset());
+        assertEquals(0, body.lean());
+    }
+
     @Test void cancellingTheOppositeRequestDuringCenterCannotQueueARoll() {
         tick(keys(0, PRONE));
         tick(keys(0, LEFT));

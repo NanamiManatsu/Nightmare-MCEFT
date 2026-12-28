@@ -150,6 +150,23 @@ class TraversalTest {
         }
     }
 
+    @Test void armsRecoverOnTheirOwnClockAndCapIndependentlyOfTheLegs() {
+        assertEquals(80, t.state().handsCapacity());
+        assertEquals(VAULT, step(key(PRESS), true, 2, RAIL).phase());
+        double legs = b.stamina();
+        assertEquals(75, t.state().hands());
+        t.contact(false, false, false, NORMAL);
+        for (int i = 1; i <= 64; i++) {
+            step(STOP, true, 0, Crossing.EMPTY);
+            t.contact(true, false, false, NORMAL);
+            double restored = Math.max(0, i - 2) * 2.1 / 20;
+            assertEquals(Math.min(75 + restored, 80), t.state().hands(), 1e-8);
+            assertEquals(legs, b.stamina());
+        }
+        assertEquals(FREE, t.state().phase());
+        assertEquals(t.state().handsCapacity(), t.state().hands());
+    }
+
     @Test void beforeConfirmationTheSpaceIsCheckedEveryTick() {
         var platform = new CrossingTest.Scene(1, 1);
         platform.top = false;
@@ -209,6 +226,21 @@ class TraversalTest {
         assertEquals(1, step(WALK, true, 2, Crossing.EMPTY).speedFactor());
         assertEquals(1, t.state().landings());
         assertEquals(56, b.stamina());
+    }
+
+    @Test void aCeilingAfterLiftCutsOnlyTheUpwardSpeedEvenWithTheInventoryOpen() {
+        assertTrue(step(key(PRESS, release(80)), true, 2, Crossing.EMPTY).up() > 0);
+        t.contact(false, false, false, NORMAL);
+        assertTrue(step(IDLE, false, 2, Crossing.EMPTY).up() > 0);
+        t.contact(false, true, false, NORMAL);
+        assertEquals(JUMP, t.state().phase());
+        assertEquals(Gravity.displacement(0), step(STOP, false, 2, Crossing.EMPTY).up(), 1e-10);
+        t.contact(false, false, false, NORMAL);
+        assertEquals(Gravity.displacement(Gravity.next(0)), step(STOP, false, 2, Crossing.EMPTY).up(), 1e-10);
+        t.contact(true, false, false, NORMAL);
+        assertEquals(FREE, t.state().phase());
+        assertEquals(1, t.state().landings());
+        assertEquals(1, t.state().jumps());
     }
 
     @Test void headContactWithoutSeparationIsNotALanding() {

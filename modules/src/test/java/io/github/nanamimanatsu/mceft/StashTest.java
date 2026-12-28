@@ -272,13 +272,83 @@ class StashTest {
 
     @Test void unequippedContainersCollapseWithoutReservingGridSpace() {
         var empty = StashLayout.ContainerPanel.measure(0, 0, 0);
-        assertEquals(24, empty.pockets() - empty.rig() - 148);
-        assertEquals(24, empty.secure() - empty.bag() - 148);
+        assertEquals(new StashLayout.ContainerPanel(147,317,490,660,822), empty);
         assertTrue(empty.bottom() <= StashLayout.fit(1440, 810).bottom());
+        var bag = StashLayout.ContainerPanel.measure(0, 315, 0);
+        var rig = StashLayout.ContainerPanel.measure(259, 0, 0);
         var full = StashLayout.ContainerPanel.measure(259, 315, 189);
-        assertEquals(131, full.pockets() - empty.pockets());
-        assertEquals(131 + 187, full.secure() - empty.secure());
-        assertEquals(131 + 187 + 61, full.bottom() - empty.bottom());
+        assertEquals(new StashLayout.ContainerPanel(147,317,490,852,1014), bag);
+        assertEquals(new StashLayout.ContainerPanel(147,455,628,798,960), rig);
+        assertEquals(new StashLayout.ContainerPanel(147,455,628,990,1213), full);
+        assertEquals(726, StashLayout.ContainerPanel.measure(0,189,0).secure());
+    }
+
+    @Test void gearAndMapTabsFollowTheDrawnHeaderAtEveryGuiScale() {
+        for (int[] wh : new int[][]{{1280,720}, {1920,1080}, {2560,1600}, {640,360}, {480,300}, {900,360}}) {
+            var fit=StashLayout.fit(wh[0], wh[1]);
+            for (int j : new int[]{StashLayout.GEAR_TAB, StashLayout.MAP_TAB}) {
+                for (boolean lobby : new boolean[]{false,true}) {
+                    int index=StashLayout.tabIndex(j,lobby);
+                    int x=fit.screenX(StashLayout.tabX(index)+60), y=fit.screenY(27);
+                    assertEquals(j,StashLayout.tabAt(fit.x(x), fit.y(y), lobby));
+                }
+            }
+        }
+        assertEquals(-1, StashLayout.tabAt(629, 11, true));
+        assertEquals(-1, StashLayout.tabAt(629, 42, true));
+        assertEquals(-1, StashLayout.tabAt(1900, 30, true));
+    }
+
+    @Test void contextAndInspectHaveDistinctActionsAndNoClickableGaps() throws IOException {
+        var v = seed(a);
+        var id = item(v, "field_rig");
+        var rig = entry(send(v, "equip " + id).view(), id);
+        var menu = StashMenu.at(rig, 1919, 1199, 1200);
+        assertEquals(List.of("INSPECT","UNEQUIP","MODIFY","INSURE","OPEN","FIND","RELATED",
+                "REQUIRED","WISH","DISCARD"), menu.rows().stream().map(Enum::name).toList());
+        assertEquals(1918, menu.x() + StashMenu.WIDTH);
+        assertEquals(1198, menu.y() + menu.height());
+        for (int i = 0; i < menu.rows().size(); i++) {
+            assertEquals(menu.rows().get(i), menu.hit(menu.x()+15, menu.top(i)+5));
+            assertNull(menu.hit(menu.x()+15, menu.top(i)+18));
+        }
+        assertNull(menu.hit(menu.x(), menu.top(menu.rows().size()-1)-4));
+        assertFalse(menu.enabled(StashMenu.Action.MODIFY, Set.of("rig")));
+        assertTrue(menu.enabled(StashMenu.Action.OPEN, Set.of("rig")));
+        var field = StashMenu.at(rig, 100, 100, 1080, false);
+        assertFalse(field.rows().contains(StashMenu.Action.INSURE));
+        assertFalse(field.rows().contains(StashMenu.Action.FIND));
+        var window = new StashInspect(rig, true, 1080);
+        assertFalse(window.actions.contains(StashMenu.Action.INSPECT));
+        assertTrue(window.actions.contains(StashMenu.Action.OPEN));
+        for (int i = 0; i < window.actions.size(); i++) {
+            assertEquals(window.actions.get(i), window.hit(window.buttonX(i)+3, window.buttonY(i)+4));
+            assertNull(window.hit(window.buttonX(i)+window.buttonWidth(), window.buttonY(i)+4));
+        }
+    }
+
+    @Test void resizingPreviewKeepsDescriptionButtonsAndCloseHandleInsideCanvas() throws IOException {
+        var v = seed(a);
+        var box = new StashInspect(entry(v,item(v,"flask")),true,1200);
+        assertEquals(800,box.w());
+        assertEquals(560,box.x());
+        int margin=box.y()+box.h()-box.statsTop();
+        box.press(box.x()+20,box.y()+10);
+        box.drag(-900,-900,1200);
+        box.release();
+        assertEquals(2,box.x());
+        assertEquals(2,box.y());
+        box.press(box.x()+box.w(),box.y()+box.h());
+        box.drag(4000,3000,1200);
+        box.release();
+        assertEquals(1918,box.x()+box.w());
+        assertEquals(1198,box.y()+box.h());
+        box.fit(1080);
+        assertEquals(1078,box.y()+box.h());
+        assertEquals(margin,box.y()+box.h()-box.statsTop());
+        assertTrue(box.close(box.x()+box.w()-10,box.y()+10));
+        int i=box.actions.indexOf(StashMenu.Action.USE);
+        assertEquals(StashMenu.Action.USE,box.hit(box.buttonX(i)+10,box.buttonY(i)+10));
     }
 
     @Test void fitUsesBothAxesAndKeepsGridClipped() {
@@ -535,6 +605,95 @@ class StashTest {
                 + item(right, "canvas_pack") + " main 0 0 0").status());
         assertEquals(left, enter(a));
         assertEquals(right, enter(b));
+    }
+
+    private View wornFlask() throws IOException {
+        var before = seed(a);
+        var rig = item(before, "field_rig");
+        var water = item(before, "flask");
+        var packed = send(before, "move "+water+" "+rig+" left 0 0 0").view();
+        assertEquals("rejected", send(packed, "bind 4 "+water).status());
+        return send(packed, "equip "+rig).view();
+    }
+
+    @Test void quickBindingIsAnAtomicReversibleReferenceAcrossRestart() throws IOException {
+        var v = wornFlask();
+        var water = item(v, "flask");
+        var bound = send(v, "bind 4 "+water).view();
+        assertEquals(v.version()+1, bound.version());
+        assertEquals(v.items(), bound.items());
+        assertEquals(Map.of(4, water), bound.quickSlots().items());
+        assertEquals("stale", send(v, "unbind 4 "+water).status());
+        assertEquals(bound, send(bound, "bind 4 "+water).view());
+
+        var zero = send(bound, "bind 0 "+water).view();
+        assertEquals(Map.of(0,water), zero.quickSlots().items());
+        var bytes = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var reply = new StashChannel.Response(UUID.randomUUID(),new StashService.Reply("saved",zero));
+            StashChannel.Response.CODEC.encode(bytes, reply);
+            assertEquals(reply, StashChannel.Response.CODEC.decode(bytes));
+        } finally { bytes.release(); }
+        service.close();
+        service = new StashService(dir, catalog);
+        var next = enter(a);
+        assertEquals(zero.quickSlots(), next.quickSlots());
+        assertEquals(zero.version(), next.version());
+        assertEquals("closed", send(zero, "quick 0 "+water+" 50").status());
+        assertTrue(send(next, "unbind 0 "+water).view().quickSlots().items().isEmpty());
+        assertTrue(enter(a).quickSlots().items().isEmpty());
+    }
+
+    @Test void quickUseFollowsOnlyAccessibleItemsAndDoesNotReplay() throws IOException {
+        var v = wornFlask();
+        var rig = item(v, "field_rig");
+        var water = item(v, "flask");
+        var bound = send(v, "bind 9 "+water).view();
+        var otherCell = send(bound, "move "+water+" "+rig+" right 0 0 0").view();
+        assertEquals(bound.quickSlots(),otherCell.quickSlots());
+        assertEquals("right",otherCell.quickSlots().resolve(9,otherCell.items()).grid().name());
+        String cmd = "quick 9 "+water+" 21";
+        var used = send(otherCell, cmd).view();
+        assertEquals(39,entry(used,water).remaining());
+        assertEquals(100,entry(used,water).durability());
+        assertEquals("stale",send(otherCell,cmd).status());
+        assertEquals(used, enter(a));
+        var floor = send(used, "unequip "+rig).view();
+        assertTrue(floor.quickSlots().items().isEmpty());
+        assertEquals("rejected",send(floor,cmd).status());
+        var worn = send(floor, "equip "+rig).view();
+        assertTrue(worn.quickSlots().items().isEmpty());
+        var bag = item(v, "canvas_pack");
+        var again = send(worn, "bind 9 "+water).view();
+        var backpack = send(again, "equip "+bag).view();
+        var moved = send(backpack,"move "+water+" "+bag+" side 0 0 0").view();
+        assertTrue(moved.quickSlots().items().isEmpty());
+        assertEquals("rejected",send(moved,cmd).status());
+        assertEquals("rejected",send(moved,"bind 4 "+water).status());
+        var replaced = send(moved,"move "+water+" "+rig+" main 0 0 0").view();
+        var empty = send(send(replaced,"bind 4 "+water).view(),"quick 4 "+water+" 39").view();
+        assertEquals(0,entry(empty,water).remaining());
+        assertTrue(empty.quickSlots().items().isEmpty());
+        assertEquals("rejected",send(empty,"bind 4 "+water).status());
+    }
+
+    @Test void incorrectShortcutOrOwnerCannotSpendOrUnbind() throws IOException {
+        var v = wornFlask();
+        var water = item(v, "flask");
+        var other = seed(b);
+        var foreign = item(other, "flask");
+        var bound = send(v,"bind 6 "+water).view();
+        for (var cmd : List.of("bind 3 "+water,"bind 10 "+water,"bind -1 "+water,"bind 4 "+foreign,
+                "bind 4 "+item(v,"cell"), "bind x bad", "unbind 6 "+foreign, "unbind 4 "+water,
+                "quick 6 "+water+" 61", "quick 6 "+water+" 0", "quick 6 "+foreign+" 1",
+                "quick 5 "+water+" 1", "quick 6 "+water, "unbind 6")) {
+            assertEquals("rejected",send(bound,cmd).status(),cmd);
+            assertEquals(bound,enter(a));
+        }
+        assertEquals("closed",service.handle(b,false,bound.session(),bound.version(),"quick 6 "+water+" 1").status());
+        assertEquals(other,enter(b));
+        assertEquals(bound,enter(a));
+        assertTrue(send(bound,"use "+water+" 60").view().quickSlots().items().isEmpty());
     }
 
     @Test void nestedMoveStaleReplayAndRestart() throws IOException {

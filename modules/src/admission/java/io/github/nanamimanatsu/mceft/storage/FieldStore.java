@@ -217,16 +217,29 @@ public final class FieldStore {
         });
     }
 
-    /** Already collision-checked host input for this connection. The caller never chooses the body. */
-    /** One server physics tick. Only the trusted world adapter supplies positions. */
+    /** One server physics tick. A player's connection never chooses the body. */
     public CompletionStage<FieldRun> drive(Stamp stamp, Map<Session, Point> measured) {
+        return drive(stamp, measured, Map.of());
+    }
+
+    /** The trusted world adapter may also supply disconnected stand-ins, on the same simulation clock. */
+    public CompletionStage<FieldRun> drive(Stamp stamp, Map<Session, Point> measured, Map<UUID, Point> disconnected) {
         var samples = Map.copyOf(measured);
+        var proxies = Map.copyOf(disconnected);
         return change(stamp, run -> {
             var positions = new HashMap<UUID, Point>();
             for (var sample : samples.entrySet()) {
                 var player = store.player(sample.getKey());
                 var actor = admissions.current(player).orElseThrow(() -> reject(FORBIDDEN));
                 if (!actor.raid().equals(run.key().raid()) || positions.put(actor.participation(), sample.getValue()) != null)
+                    throw reject(FORBIDDEN);
+            }
+            for (var entry : proxies.entrySet()) {
+                UUID id = entry.getKey();
+                var owner = sql.find("SELECT player FROM participants WHERE raid=? AND id=?",
+                        rs -> AdmissionInventory.uuid(rs, "player"), run.key().raid(), id)
+                        .orElseThrow(() -> reject(FORBIDDEN));
+                if (store.connection(owner) != null || positions.putIfAbsent(id, entry.getValue()) != null)
                     throw reject(FORBIDDEN);
             }
             return run.drive(positions);

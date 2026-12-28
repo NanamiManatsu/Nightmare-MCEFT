@@ -27,6 +27,12 @@ final class StashAmount {
         return new StashAmount("使用","use "+item.id()+" ",item.remaining(),item.remaining(),x,y,height);
     }
 
+    static StashAmount quick(int key, Entry item, int height) {
+        if (item == null || item.remaining() <= 0) return null;
+        return new StashAmount("使用","quick "+key+" "+item.id()+" ",item.remaining(),item.remaining(),
+                (StashLayout.WIDTH-WIDTH)/2,(height-HEIGHT)/2,height);
+    }
+
     static StashAmount split(String destination,int count,int x,int y,int height) {
         if (destination==null || count<2) return null;
         return new StashAmount("拆分",destination+" ",count/2,count-1,x,y,height);

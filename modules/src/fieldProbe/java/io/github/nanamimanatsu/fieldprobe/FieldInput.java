@@ -14,7 +14,7 @@ public final class FieldInput implements AutoCloseable {
     private static FieldInput current;
     private final LocalPlayer player;
     private final MotionKeys keys;
-    private boolean bag, paused, unfocused;
+    private boolean bag, paused, unfocused, interrupted;
     private long last;
 
     FieldInput(LocalPlayer player, MotionKeys keys) {
@@ -37,10 +37,11 @@ public final class FieldInput implements AutoCloseable {
                 && mc.level != null && mc.level.dimension().location().getNamespace().equals("mceft_fields");
     }
 
-    private static FieldInput active(long handle) {
+    private static FieldInput active(long handle, boolean keyboard) {
         if (!owns()) return null;
         var mc = Minecraft.getInstance();
-        return mc.getWindow().getWindow() == handle && mc.screen == null && mc.getOverlay() == null ? current : null;
+        boolean accepts = mc.screen == null || keyboard && current.bag && mc.screen instanceof PaperScreen;
+        return mc.getWindow().getWindow() == handle && accepts && mc.getOverlay() == null ? current : null;
     }
 
     void bag(boolean value) {
@@ -56,31 +57,46 @@ public final class FieldInput implements AutoCloseable {
 
     void update() {
         var mc = Minecraft.getInstance();
-        boolean blocked = unfocused || !owns() || mc.screen != null || mc.getOverlay() != null;
+        boolean menu = mc.screen != null && !(bag && mc.screen instanceof PaperScreen);
+        boolean blocked = unfocused || !owns() || menu || mc.getOverlay() != null;
         if (paused != blocked) KeyMapping.releaseAll();
+        if (blocked && !paused) interrupted = true;
         paused = blocked;
         keys.focus(paused ? MotionKeys.Focus.OTHER : bag ? MotionKeys.Focus.BAG : MotionKeys.Focus.FIELD);
+    }
+
+    boolean paused() { return paused; }
+
+    // A window can lose and regain focus between two client ticks. Only the scripted driver
+    // consumes this latch. Real keys remain quarantined until a fresh release and press.
+    boolean takeInterruption() {
+        boolean lost = interrupted;
+        interrupted = false;
+        return lost;
     }
 
     private boolean edge(String name, int action) {
         if (action == GLFW_RELEASE && name != null) keys.release(name, time());
         if (action == GLFW_PRESS && name != null) keys.press(name, time());
+        int key = keys.takeBinding();
+        if (key >= 0 && bag && Minecraft.getInstance().screen instanceof PaperScreen paper)
+            paper.bindHovered(key);
         return true;
     }
 
     public static boolean keyboard(long window, int code, int action) {
-        var input = active(window);
+        var input = active(window, true);
         if (input == null || code == GLFW_KEY_ESCAPE || code == GLFW_KEY_F11 || code == GLFW_KEY_F2) return false;
         return input.edge(MotionDevice.key(code), action);
     }
 
     public static boolean mouse(long window, int button, int action) {
-        var input = active(window);
+        var input = active(window, false);
         return input != null && input.edge(MotionDevice.button(button), action);
     }
 
     public static boolean wheel(long window, double vertical) {
-        var input = active(window);
+        var input = active(window, false);
         if (input == null) return false;
         input.keys.scroll(vertical, input.time());
         return true;

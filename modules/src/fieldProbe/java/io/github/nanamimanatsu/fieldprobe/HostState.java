@@ -30,6 +30,9 @@ final class HostState {
     private final ServerLevel level;
     private final Vec3 point;
     private final float yaw, pitch;
+    private boolean restoringEnder;
+
+    boolean restoringEnder() { return restoringEnder; }
 
     HostState(ServerPlayer player) {
         level = player.serverLevel();
@@ -101,7 +104,13 @@ final class HostState {
         clear(p);
         p.getInventory().load(host.getList("Inventory", Tag.TAG_COMPOUND));
         p.getInventory().selected = host.getInt("SelectedItemSlot");
-        p.getEnderChestInventory().fromTag(host.getList("EnderItems", Tag.TAG_COMPOUND), p.registryAccess());
+        // fromTag uses the same setItem path as a foreign slot write. Only allow this particular load.
+        restoringEnder = true;
+        try {
+            p.getEnderChestInventory().fromTag(host.getList("EnderItems", Tag.TAG_COMPOUND), p.registryAccess());
+        } finally {
+            restoringEnder = false;
+        }
         p.setScore(host.getInt("Score"));
         p.experienceLevel = host.getInt("XpLevel");
         p.totalExperience = host.getInt("XpTotal");

@@ -44,7 +44,11 @@ public final class StashIcons {
 
     @SubscribeEvent
     public static void reload(RegisterClientReloadListenersEvent event) {
-        event.registerReloadListener((ResourceManagerReloadListener) manager -> clear());
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> {
+            clear();
+            GearArt.clear();
+            StashSymbols.clear();
+        });
     }
 
     private static int generation;
@@ -111,11 +115,20 @@ public final class StashIcons {
         }
     }
 
-    private static int light(int channel) { return Math.min(255, (channel & 255) * 3 / 2); }
+    private static int light(int channel) { return Math.min(255, (channel & 255) * 7 / 4); }
 
     static void draw(GuiGraphics g, ItemTemplate template, int x, int y, int size) {
         var icon = CACHE.getOrDefault(template.key(), Optional.empty());
         if (icon.isEmpty()) {
+            var mark = switch (template.key()) {
+                case "mceft:field_compass" -> GearDrawing.Mark.COMPASS;
+                case "mceft:depot_plan", "mceft:yard_plan" -> GearDrawing.Mark.PLAN;
+                default -> null;
+            };
+            if (mark != null) {
+                GearArt.mark(g,mark,x,y,size,size);
+                return;
+            }
             g.renderOutline(x + size / 4, y + size / 4, size / 2, size / 2, 0xff7e918d);
             return;
         }

@@ -7,6 +7,7 @@ import io.github.nanamimanatsu.mceft.motion.MotionDevice;
 import io.github.nanamimanatsu.mceft.motion.ControlFiles;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 import io.github.nanamimanatsu.mceft.motion.HeadLook;
+import io.github.nanamimanatsu.mceft.motion.Traversal;
 import net.minecraft.network.chat.Component;
 
 import java.io.IOException;
@@ -20,6 +21,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.EntityEvent;
 
@@ -39,6 +41,7 @@ public final class DepotControls {
     private final DepotSession session;
     private Screen bag;
     private double previousLean, lean, previousRoll, roll;
+    private final StepView steps = new StepView();
     private final HeadLook head = new HeadLook();
     private long cameraTime;
     private boolean focused = Depot.CHECK || MC.isWindowActive();
@@ -121,6 +124,8 @@ public final class DepotControls {
         }
     }
 
+    static java.util.List<String> slotLabels() { return active.keys.slotLabels(); }
+
     static String label() { return active == null ? "" : active.current == PERSONAL ? "P" : "B"; }
 
     private void select(ControlFiles.Selection which) {
@@ -157,12 +162,25 @@ public final class DepotControls {
         if (action == GLFW_RELEASE) keys.release(key, ms);
         if (keys.takeInventory()) {
             if (MC.screen == null) {
-                bag = DepotBridge.bag();
+                bag = DepotBridge.bag(keys.slotLabels(), -1);
                 MC.setScreen(bag);
             } else if (MC.screen == bag) {
                 bag.onClose();
             }
             syncFocus();
+            return true;
+        }
+        int binding = keys.takeBinding();
+        if (binding >= 0 && MC.screen == bag && bag instanceof io.github.nanamimanatsu.mceft.StashScreen screen)
+            return screen.bindHovered(binding);
+        int shortcut = keys.takeShortcut();
+        if (shortcut >= 0 && previousFocus == FIELD && MC.screen == null) {
+            var view = DepotBridge.view();
+            if (view != null && !DepotBridge.waiting() && view.quickSlots().resolve(shortcut,view.items()) != null) {
+                bag = DepotBridge.bag(keys.slotLabels(), shortcut);
+                MC.setScreen(bag);
+                syncFocus();
+            }
             return true;
         }
         if (keys.takeDiscard() && MC.screen == bag && bag instanceof DepotBag probe) {
@@ -247,6 +265,9 @@ public final class DepotControls {
         active.previousRoll = active.roll;
         if (frame != null) {
             var pos = frame.feet();
+            if (active.session.route == DepotRoute.GRADE)
+                active.steps.sample(pos.y, frame.ground() && !frame.body().prone()
+                        && frame.traversal().phase() == Traversal.Phase.FREE);
             active.lean = frame.body().lean();
             active.roll = frame.lateral().roll();
             active.avatar.apply(frame.body().height(), frame.body().sprint(), frame.body().prone());
@@ -267,6 +288,10 @@ public final class DepotControls {
     public static Vec3 offset(Vec3 eye, float yaw, float partialTick) {
         if (active == null) return Vec3.ZERO;
         double value = active.previousLean + (active.lean - active.previousLean) * partialTick;
-        return Avatar.shift(yaw, Avatar.limit(active.player, eye, yaw, value));
+        var side = Avatar.shift(yaw, Avatar.limit(active.player, eye, yaw, value));
+        double dy = active.steps.correction(partialTick);
+        if (dy == 0) return side;
+        var path = new AABB(eye, eye).inflate(.12).expandTowards(side.add(0, dy, 0));
+        return active.player.level().noCollision(active.player, path) ? side.add(0, dy, 0) : side;
     }
 }

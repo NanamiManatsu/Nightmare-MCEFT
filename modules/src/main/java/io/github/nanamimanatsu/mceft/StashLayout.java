@@ -6,12 +6,34 @@ record StashLayout(float scale, int left, int top, int height) {
     record ContainerPanel(int rig, int pockets, int bag, int secure, int bottom) {
         // Grid heights include internal gutters, excluding the header. Zero means unequipped.
         static ContainerPanel measure(int rigHeight, int bagHeight, int secureHeight) {
-            int rig = 84;
-            int pockets = rig + 20 + Math.max(128, rigHeight) + 24;
-            int bag = pockets + 20 + 2 * CELL + 24;
-            int secure = bag + 20 + Math.max(128, bagHeight) + 24;
+            int rig = 147;
+            int pockets = rig + 20 + (rigHeight <= SLOT ? 150 : rigHeight + 29);
+            int bag = pockets + 173;
+            int secure = bag + 20 + (bagHeight <= SLOT ? 150 : bagHeight + 27);
             return new ContainerPanel(rig, pockets, bag, secure, secure + 20 + Math.max(128, secureHeight) + 14);
         }
+    }
+
+    static final int SLOT_X = 656, SLOT = 128, GRID_X = 791, TOP = 48;
+    static int gridLeft(String slot) { return slot.equals("rig") ? GRID_X : GRID_X-3; }
+    static final int GEAR_TAB = 1, MAP_TAB = 5;
+    static int tabX(int index) { return 12 + 122 * index; }
+
+    private static final int[] FIELD_TABS = {GEAR_TAB, 2, 4, MAP_TAB, 6};
+    static int tabCount(boolean lobby) { return lobby ? 9 : FIELD_TABS.length; }
+    static int tab(int index, boolean lobby) { return lobby ? index : FIELD_TABS[index]; }
+    static int tabIndex(int page,boolean lobby) {
+        for (int i=0;i<tabCount(lobby);i++) if (tab(i,lobby)==page) return i;
+        return -1;
+    }
+
+    static int tabAt(int x, int y, boolean lobby) {
+        int count=tabCount(lobby);
+        if (x < 12 || y < 12 || y >= 42) return -1;
+        for (int j = 0; j < count; j++) {
+            if (x >= tabX(j) && x < tabX(j) + 116 + y - 12) return tab(j,lobby);
+        }
+        return -1;
     }
 
     enum Action { SELECT, INSPECT, OPEN }
