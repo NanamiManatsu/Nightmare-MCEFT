@@ -8,6 +8,7 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -45,6 +46,12 @@ public final class FieldProbe {
 
     public FieldProbe(IEventBus bus) {
         bus.addListener(tickets::register);
+        if (network) {
+            var maintenance = new MaintenanceCommands(() -> store, () -> peers);
+            NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> maintenance.register(event.getDispatcher()));
+            bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+                    MaintenanceNotice.register(event, ignored -> {}));
+        }
         if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                 PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
                         ignored -> {}, ignored -> {}, ignored -> {}, ignored -> {}));
@@ -77,6 +84,7 @@ public final class FieldProbe {
             if (network) {
                 boolean again = step.equals("second");
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
+                if (step.equals("controls")) MaintenanceExercise.configure(store);
                 if (!again) PeerHost.accounts(store, step).seed(dir, catalog,
                         step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation);
             } else if (motion) {

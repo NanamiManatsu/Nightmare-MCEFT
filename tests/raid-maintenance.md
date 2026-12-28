@@ -29,4 +29,41 @@
 
 [维护服务](../modules/src/admission/java/io/github/nanamimanatsu/mceft/storage/MaintenanceStore.java)的通知、恢复接入、批量伤害均限可信主机调用。通知作用于这份试验库的全部场次。主机先核实当前场地和玩家会话，再提交同刻有效事件。过期会话或错场请求需要剔除，不能用客户端时间推进战局。维护结束在所有目标完成后才能恢复新接入。未清空的 SCAV 整理保存在档案内，不要求玩家在停机前处理。
 
-未覆盖正式运维指令、真实玩家提示、声音和网络延迟、正式部署、完整任务结算与身体状态。实际场景接入单独验证。普通模组不包含该试验服务。
+未覆盖正式运维、真实外网延迟、人工听感、正式部署、完整任务结算与身体状态。普通模组不包含该试验服务。
+
+## 局内维护提示和管理员操作
+
+2026-12-29 · [#197](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/197) · [客户端与服务端副本](pack-check.md) · [重接路线](raid-field-rejoin.md)
+
+仅回环、白名单限制的试验专服注册下列命令。控制台或权限等级 4 的操作员可用，等级 3 及以下不可用。聊天执行时保留开头的斜杠，控制台可省略。所有操作都局限于本次试验库，命令本身不会停机。
+
+| 操作 | 行为 |
+| --- | --- |
+| `/mceftmaintenance status` | 查询当前是否有公告。生效时显示维护编号和目标战局总数 |
+| `/mceftmaintenance announce` | 有运行中的试验战局时创建维护编号并立即执行。已生效时拒绝另一份公告 |
+| `/mceftmaintenance announce <UUID>` | 指定维护编号。用原编号重试会读回首次结果，不能延时 |
+| `/mceftmaintenance reopen <UUID>` | 所有目标战局封账后才能解除。编号错误、战局未结束时保留原公告，重复解除不会重复发奖 |
+
+同一订阅只下发一次本场的公告时刻与截止时刻。客户端核对连接、订阅、战局和当前维度后，按服务端战局毫秒向上取整到秒。角色重接按新订阅和原截止时刻恢复。离开后清空，返回大厅或旁观其他场次不会显示。右上角维护提示与下方真实撤离进度可同时显示，主动撤离仍按原规则计算结果。
+
+在仓库根目录准备同分辨率的干净基线，将下列 `base720` 换成该基线代号。每次使用新的试验代号。仅重连与场外隔离对照需要两个客户端。
+
+```powershell
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE keep30 --baseline base720 --navigation depot --maintenance short
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE cap600 --baseline base720 --navigation depot --maintenance long
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE live30 --baseline base720 --maintenance cutoff
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE return30 --baseline base720 --pair rejoin --maintenance short
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE none30 --baseline base720
+```
+
+单客户端的短局和长局保留真实撤离读条，剩余角色由试验主机直接推进到截止。另设一条在线留场路线，角色停在出口外，逐刻走完 30 秒。由脚本读取两端的通知计数、首尾渲染值、重连值、撤离回执和场地回收结果。普通退出不能留下维护记录。
+
+本轮自动结果如下。时间均取对应场次的服务端时钟，画面采样受帧率影响。
+
+| 路线 | 核对结果 |
+| --- | --- |
+| 30 秒与 630 秒，1280×720 / 1920×1080 | 首次渲染分别显示 30 秒和 600 秒。原编号重试保持截止，另一编号、提前解除和低权限操作均未生效。实走出口与留场幸存者各有独立结果 |
+| 在线留场 | 在出口外等到最后 50 毫秒的画面。在线和留场角色都在 30 秒时按生还结算，返回后提示清空 |
+| 两人轮换与重接 | 第一位客户端先后收到两次通知，分别对应初次订阅和重接，恢复画面剩余 23.10 秒。第二位只收到本场首次通知。两位均有过场外见证，实际撤离分别在 13.90 秒和 12.55 秒完成，后者在断线期间完成。两局均解除维护并完成回收 |
+
+服务端使用 [Brigadier 命令](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/MaintenanceCommands.java)，客户端使用[受当前连接约束的公告](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/MaintenanceNotice.java)。复跑需重建试验两端并重新启动，普通 JAR 不新增命令或通信。尚未在真实服务器安排停机，也未代替维护者确认提示的可读性。

@@ -59,6 +59,7 @@ public final class PeerClient {
     private Bind binding;
     private Update view;
     private PilotHud hud;
+    private final boolean waitOutside = Boolean.getBoolean("mceft.trial.waitOutside");
     private FieldFootsteps.Receiver ear;
     private Cue cue;
     private UUID lobbyToken;
@@ -92,7 +93,7 @@ public final class PeerClient {
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
                 this::bind, this::receive, this::sound, gear -> book.receive(binding, gear)));
         NeoForge.EVENT_BUS.addListener(book::render);
-        hud = new PilotHud(() -> view);
+        hud = new PilotHud(bus, () -> binding, () -> view);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
@@ -218,6 +219,8 @@ public final class PeerClient {
                     throw new IllegalStateException("Missing client evidence");
                 if (navigation != null) navigation.verifyMeters();
                 if (controls != null) Files.writeString(dir.resolve("layers.tsv"), hud.evidence(), StandardOpenOption.CREATE_NEW);
+                if (controls != null) Files.writeString(dir.resolve("maintenance.tsv"), hud.maintenanceEvidence(),
+                        StandardOpenOption.CREATE_NEW);
                 Files.writeString(dir.resolve("peer.ok"), phase, StandardOpenOption.CREATE_NEW);
                 LOG.info("C9 peer PASS seat={} self={} other={} duplicates={} lowEye={} peerVisible={}",
                         n, self, peer, duplicates, lowEye, sawPeer);
@@ -323,7 +326,8 @@ public final class PeerClient {
         double eye = camera.getPosition().y - view.y();
         if (cue == CROSS && view.height() < .1 && eye > 1 && eye < 1.32) lowEye = true;
         if (cue == ENTER && (!camera.isInitialized() || camera.getEntity() != p || eye < 1.35 || eye > 1.9)) return false;
-        if (cue == CROSS && view.exitMs() >= 1000 && controls != null) picture(mc, RETURN);
+        if (cue == CROSS && controls != null && (waitOutside ? view.ms() >= 28_000 : view.exitMs() >= 1000))
+            picture(mc, RETURN);
         if ((cue == ENTER && age >= 10) || cue == REVEAL && age >= 8 || cue == OBSERVE && age >= 6
                 || cue == CROSS && view.x() >= 6 && view.height() < .1) picture(mc, cue);
         if (pack != null && controls == null && cue == ENTER && age >= 6) pack.peerKeys(mc);
@@ -448,7 +452,7 @@ public final class PeerClient {
                 if (age > 2 && (navigation == null && view.grams() != (empty ? 0 : 930)
                         || view.charge() != (empty ? -1 : 72)))
                     throw new IllegalStateException("Incorrect load on client");
-                if (x >= (n == 1 ? 13.5 : 12.3)) {
+                if (x >= (waitOutside ? 10.25 : n == 1 ? 13.5 : 12.3)) {
                     walk(false);
                     held = true;
                 } else if (view.start() && (view.height() <= .1 || rose)) walk(true);
