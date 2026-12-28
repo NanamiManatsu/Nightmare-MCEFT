@@ -11,6 +11,12 @@ import java.util.function.Predicate;
 
 /** One authoritative body. The solo client and the field server supply only an input sample and the current load. */
 public final class MotionDriver {
+    /** Optional server-side test terrain. Return true only if the horizontal step was consumed. */
+    @FunctionalInterface
+    public interface GroundStep {
+        boolean move(Entity actor, Vec3 horizontal);
+    }
+
     public record Frame(int tick, Vec3 feet, boolean ground, double distance, double horizontalSpeed,
                  double eye, double collider,
                  boolean inWall, float baseYaw, float bodyYaw, boolean turnBlocked, Carry carry, MotionInput input, MotionBody.State body, Traversal.State traversal,
@@ -78,7 +84,7 @@ public final class MotionDriver {
             proxy.setDeltaMovement(impulse);
             var action = physics.advance(proxy, MotionInput.STOP, body, load, Vec3.ZERO, heading, occupied);
             body.advance(load, MotionInput.STOP, ignored -> false);
-            var delta = physics.move(proxy, action, Vec3.ZERO, v -> v);
+            var delta = physics.move(proxy, action, Vec3.ZERO, v -> v, null);
             impulse = proxy.getDeltaMovement();
             proxy.setDeltaMovement(Vec3.ZERO);
             body.finish(load, delta.horizontalDistance(), 0, action.crossing() || action.phase() == Traversal.Phase.JUMP);
@@ -129,6 +135,10 @@ public final class MotionDriver {
     }
 
     public Frame advance(MotionMailbox.Sample sample, Carry carry, Predicate<AABB> occupied) {
+        return advance(sample, carry, occupied, null);
+    }
+
+    public Frame advance(MotionMailbox.Sample sample, Carry carry, Predicate<AABB> occupied, GroundStep terrain) {
         if (detached) throw new IllegalStateException("Inactive controller");
         load = carry;
         float aim = body.prone() ? avatar.turn(player.getYRot(), sample.yaw()) : sample.yaw();
@@ -155,7 +165,10 @@ public final class MotionDriver {
 
         var local = side.owns() ? toSide.scale(side.side()).add(toFront.scale(side.forward()))
                 : new Vec3(-move.right(), 0, move.forward()).yRot((float) -Math.toRadians(bodyYaw)).scale(action.speedFactor());
-        var delta = physics.move(player, action, local, v -> move.prone() ? avatar.crawl(v, aim) : v);
+        boolean walking = floor && !move.prone() && !side.owns() && !sample.keys().blocked()
+                && action.phase() == Traversal.Phase.FREE && local.horizontalDistanceSqr() > 0;
+        var delta = physics.move(player, action, local, v -> move.prone() ? avatar.crawl(v, aim) : v,
+                walking ? terrain : null);
         previous = delta;
         lateral.contact(side, side.side() == 0 ? 0 : delta.dot(toSide),
                 player.horizontalCollision, MotionGround.grounded(player));

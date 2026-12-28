@@ -25,6 +25,7 @@ public final class DepotServer {
     private final DepotSession run;
     private final ServerPlayer player;
     private final MotionDriver motor;
+    private final DepotSlope slope;
     private final ItemStack originalStack;
     private final int originalSlot;
 
@@ -80,7 +81,9 @@ public final class DepotServer {
         this.run = run;
         this.player = player;
         var level = player.serverLevel();
-        new DepotGround(level).prepare(run.name, run.route);
+        var ground = new DepotGround(level);
+        slope = ground.prepare(run.name, run.route);
+        if (Depot.CHECK && run.route == DepotRoute.GRADE) ground.checkSlope(player, slope);
         var inventory = player.getInventory();
         originalSlot = inventory.selected;
         originalStack = inventory.getItem(originalSlot);
@@ -96,7 +99,7 @@ public final class DepotServer {
     }
 
     private void move() {
-        run.frame = motor.advance(run.input.take(), run.route.carry(equippedGrams));
+        run.frame = motor.advance(run.input.take(), run.route.carry(equippedGrams), ignored -> false, slope);
         run.trace.server(run.frame);
     }
 

@@ -134,7 +134,7 @@ public final class Traversal {
 
     private void takeOff(MotionBody body, Carry carry, Health health) {
         phase = Phase.JUMP;
-        lift = Jump.velocity(speed, carry);
+        lift = Jump.velocity(speed, carry) / Gravity.TICKS_PER_SECOND;
         body.pay(carry, carry.jumpCost(health.injuredLegs > 0));
         jumps++;
     }
@@ -148,8 +148,8 @@ public final class Traversal {
     private Step committed() {
         if (phase == Phase.JUMP) {
             // Integrate a 50 ms interval in blocks. Horizontal momentum stays in the world frame.
-            double dy = (lift - .5 * 9.81 / 20) / 20;
-            lift -= 9.81 / 20;
+            double dy = Gravity.displacement(lift);
+            lift = Gravity.next(lift);
             return new Step(MotionInput.STOP, phase, 0, 0, dy);
         }
         if (phase == Phase.CLIMB || phase == Phase.VAULT) {

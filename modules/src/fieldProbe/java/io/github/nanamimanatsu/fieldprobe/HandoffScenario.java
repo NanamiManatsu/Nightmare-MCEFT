@@ -119,9 +119,20 @@ final class HandoffScenario {
             case 44 -> tap(3);
             case 75, 76, 77, 78 -> new MotionInput(1, 0, false, List.of());
             case 79 -> tap(4);
-            case 113 -> tap(5);
+            case 123 -> tap(5);
             default -> IDLE;
         };
+    }
+
+    // Start a passive drop at rest in both fields. No jump input, launch state or terrain edit.
+    private void drop() {
+        for (var seat : List.of(cut, control)) {
+            var player = seat.client.player;
+            check(seat.pilot.frame.ground() && seat.point().y() == 64, "drop must start on flat ground");
+            player.setPos(player.getX(), 65, player.getZ());
+            player.setOnGround(false);
+            player.setDeltaMovement(0, 0, 0);
+        }
     }
 
     private void compare() {
@@ -179,32 +190,44 @@ final class HandoffScenario {
             start();
         }
         tick++;
-        // Let ticket removals run on the server loop before requesting a normal save and shutdown.
-        // clean() verifies the terrain *before* unloading. Do not require released chunks to remain loaded.
-        if (tick > 123) return tick >= 163 && !west.loaded() && !east.loaded();
+        // Entity unload alone can precede the last chunk save. Drain both disposable dimensions
+        // in the normal server loop before its shutdown path starts processing unload callbacks.
+        if (tick > 133) return tick >= 173 && !west.loaded() && !east.loaded()
+                && !west.level.getChunkSource().chunkMap.hasWork() && !east.level.getChunkSource().chunkMap.hasWork();
+        if (tick == 108) drop();
         var input = input();
         cut.advance(input);
         control.advance(input);
         compare();
+        if (tick >= 108 && tick <= 117) {
+            double time = (tick - 107) / 20.;
+            double y = Math.max(64, 65 - .5 * 9.81 * time * time);
+            var f = control.pilot.frame;
+            check(Math.abs(cut.point().y() - y) < 1e-7 && f.ground() == (tick == 117)
+                    && f.traversal().landings() == 3 && f.traversal().jumps() == 3,
+                    "C23 passive drop tick=" + tick + " actual=" + cut.point().y() + " expected=" + y);
+        }
         switch (tick) {
-            case 10, 81, 121 -> stopAt(Traversal.Phase.JUMP, 0);
-            case 14, 39, 64, 106 -> cut.join(people.login(cut.n));
+            case 10, 81, 131 -> stopAt(Traversal.Phase.JUMP, 0);
+            case 14, 39, 64, 106, 114 -> cut.join(people.login(cut.n));
             case 34 -> stopAt(Traversal.Phase.WINDUP, 0);
             case 61 -> stopAt(Traversal.Phase.FREE, 8);
-            case 15, 40, 65, 107 -> {
+            case 110 -> stopAt(Traversal.Phase.FREE, 0);
+            case 15, 40, 65, 107, 115 -> {
                 var frame = cut.pilot.frame;
                 var state = frame.traversal();
                 check(frame.input().blocked() && switch (tick) {
                     case 15 -> !frame.ground() && state.jumps() == 1;
                     case 40 -> frame.ground() && state.jumps() == 1 && state.interrupted() == 1;
                     case 65 -> state.slowTicks() == 4 && state.landings() == 2;
+                    case 115 -> !frame.ground() && state.phase() == Traversal.Phase.FREE;
                     default -> state.jumps() == 3 && state.landings() == 3
                             && frame.feet().x > 2.65 && frame.feet().x < 2.71;
                 }, "C23 wrong resumed state " + state + " " + frame.feet());
                 LogUtils.getLogger().info("C23 resumed tick={} pos={} stamina={} jumps={} landings={} slow={}",
                         tick, frame.feet(), frame.body().stamina(), state.jumps(), state.landings(), state.slowTicks());
             }
-            case 123 -> {
+            case 133 -> {
                 death();
                 finish();
             }

@@ -34,21 +34,22 @@ final class MotionPhysics {
         }
     }
 
-    Vec3 move(Entity actor, Traversal.Step action, Vec3 local, UnaryOperator<Vec3> adjust) {
+    Vec3 move(Entity actor, Traversal.Step action, Vec3 local, UnaryOperator<Vec3> adjust, MotionDriver.GroundStep terrain) {
         var start = actor.position();
         var bounds = actor.getBoundingBox();
         var impulse = actor.getDeltaMovement();
         boolean jumping = action.phase() == Traversal.Phase.JUMP;
-        var step = local.add(impulse.x, impulse.y - .08, impulse.z);
+        var step = local.add(impulse.x, Gravity.displacement(impulse.y), impulse.z);
         if (jumping) step = momentum.add(impulse.x, action.up(), impulse.z);
         if (action.crossing()) step = route.heading.scale(action.forward()).add(0, action.up(), 0);
         step = adjust.apply(step);
         var requested = step;
         if (action.crossing() && action.up() < 0) step = step.add(0, -1e-7, 0);
-        actor.move(MoverType.SELF, step);
+        if (terrain == null || impulse.lengthSqr() > 1e-10 || !terrain.move(actor, local))
+            actor.move(MoverType.SELF, step);
         if (jumping && actor.horizontalCollision) momentum = Vec3.ZERO;
         actor.setDeltaMovement(actor.horizontalCollision ? 0 : impulse.x * .7,
-                actor.verticalCollision || jumping || action.crossing() ? 0 : step.y * .98,
+                actor.verticalCollision || jumping || action.crossing() ? 0 : Gravity.next(impulse.y),
                 actor.horizontalCollision ? 0 : impulse.z * .7);
         var delta = actor.position().subtract(start);
         // Moving a stand-in can restore its native height. Probe support with the actual character box.

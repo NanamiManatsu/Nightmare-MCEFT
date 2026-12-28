@@ -12,6 +12,9 @@ import static io.github.nanamimanatsu.mceft.environment.MapLayout.Kind.*;
 /** Coordinates follow modules/map-editor.md. The terrain is built only inside the disposable world. */
 public enum DepotRoute {
     FLAT("平地", 0, 0),
+    GRADE("标记土坡", 0, 0),
+    RAW("未标记土坡", 0, 0),
+    STAIRS("半格坡与矮墙", 0, 0),
     CRAWL("卧姿通道", 0, 0),
     AIR("越障", 0, 0),
     SIDE("侧向与滑步", 0, 0),
@@ -36,7 +39,8 @@ public enum DepotRoute {
     }
 
     boolean pack() { return this == PACK || targetKg != 0; }
-    boolean hall() { return this != FLAT && this != CRAWL && this != AIR && this != SIDE && this != WEST && targetKg == 0; }
+    boolean hall() { return this == EMPTY || this == ITEM || this == PACK; }
+    boolean slope() { return this == GRADE || this == RAW || this == STAIRS; }
     double start() { return this == WEST ? 13.5 : .5; }
     int holdMs() { return this == WEST ? 4000 : 10000; }
 

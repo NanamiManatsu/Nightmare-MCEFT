@@ -47,6 +47,11 @@ final class DepotHud {
         GAUGES.draw(g, state.height(), state.prone(), state.sprint(), state.walkSpeed() / frame.carry().walkBase(),
                 state.stamina(), state.capacity(), frame.traversal().hands(), frame.traversal().handsCapacity(),
                 visit != null && visit.phase() == Phase.COUNTDOWN ? visit.remaining() : -1);
+        if (Depot.CHECK && !run.demonstration.isEmpty()) {
+            int x = (g.guiWidth() - mc.font.width(run.demonstration)) / 2;
+            g.fill(x - 6, 34, g.guiWidth() - x + 6, 52, 0xd00c1215);
+            text(g, x, 39, WHITE, run.demonstration);
+        }
         if (!mc.getDebugOverlay().showDebugScreen()) return;
         int stanceHeight = (int) Math.ceil(151 * Math.min(g.guiWidth() / 1920., g.guiHeight() / 1080.));
         y = Math.max(6, g.guiHeight() - stanceHeight - 109);

@@ -42,6 +42,7 @@ tasks.matching { it.name == 'runMotionClient' }.configureEach {
     systemProperty 'mceft.depot', work.absolutePath
     systemProperty 'mceft.motion.controls', controls.absolutePath
     systemProperty 'mceft.depot.check', Boolean.toString(scripted)
+    systemProperty 'mceft.depot.frames', Boolean.toString(scripted && providers.gradleProperty('motionFrames').getOrElse('false').toBoolean())
     systemProperty 'mceft.devAudio', file('../dev-assets/audio/active').absolutePath
     def result = new File(work, 'route.ok')
     doFirst {

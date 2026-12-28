@@ -2,6 +2,8 @@
 
 [任务 #120](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/120) · [按键方案](motion-input.md) · [预研 37](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/def6bbec28d60ff04efb3b236c7fd826ae84e8b6/docs/research/37-turning-posture.md) · [预研 39](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/def6bbec28d60ff04efb3b236c7fd826ae84e8b6/docs/research/39-action-order.md) · [复测项目](https://github.com/NanamiManatsu/Nightmare-MCEFT/blob/def6bbec28d60ff04efb3b236c7fd826ae84e8b6/tests/action-interactions.md)
 
+[卧姿分段演示](slope-motion.md#卧姿与侧滚)把点 Q、再点 Q 回正和左 Alt 加 E 分开。下表仍包含直接从反向倾斜转入侧滚的检查。
+
 ## 手动复测
 
 在 `modules/` 下使用 JDK 21 执行 `.\gradlew.bat runMotionClient`，F7 切到「侧向与滑步」，F6 进入。F8 结束。个人测试用 P。普通侧倾用 Q/E 点按，再按回正。恢复默认 B 后普通侧倾改为按住。两套的侧步均按住左 Alt 配 Q/E。左 Alt 配 A/D 仍用来细调侧倾。

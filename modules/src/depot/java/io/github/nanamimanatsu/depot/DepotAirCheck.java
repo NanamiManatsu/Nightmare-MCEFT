@@ -20,6 +20,14 @@ final class DepotAirCheck {
 
     private void next(Stage value) {
         stage = value;
+        run.demonstration = switch (value) {
+            case PREPARE, REST, BAG -> "空格    原地跳跃";
+            case APPROACH, RUN -> "W + 空格    助跑跳跃";
+            case FENCE -> "按住空格    翻越";
+            case PLATFORM -> "按住空格    攀爬";
+            case TOP -> "W    走下平台";
+            default -> "";
+        };
         since = run.frame.tick();
         run.trace.record(run.trace.now(), "course", stage.name());
     }

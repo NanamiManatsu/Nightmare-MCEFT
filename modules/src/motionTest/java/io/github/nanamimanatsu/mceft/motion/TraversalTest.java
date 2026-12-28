@@ -228,6 +228,21 @@ class TraversalTest {
         assertEquals(56, b.stamina());
     }
 
+    @Test void aCeilingAfterLiftCutsOnlyTheUpwardSpeedEvenWithTheInventoryOpen() {
+        assertTrue(step(key(PRESS, release(80)), true, 2, Crossing.EMPTY).up() > 0);
+        t.contact(false, false, false, NORMAL);
+        assertTrue(step(IDLE, false, 2, Crossing.EMPTY).up() > 0);
+        t.contact(false, true, false, NORMAL);
+        assertEquals(JUMP, t.state().phase());
+        assertEquals(Gravity.displacement(0), step(STOP, false, 2, Crossing.EMPTY).up(), 1e-10);
+        t.contact(false, false, false, NORMAL);
+        assertEquals(Gravity.displacement(Gravity.next(0)), step(STOP, false, 2, Crossing.EMPTY).up(), 1e-10);
+        t.contact(true, false, false, NORMAL);
+        assertEquals(FREE, t.state().phase());
+        assertEquals(1, t.state().landings());
+        assertEquals(1, t.state().jumps());
+    }
+
     @Test void headContactWithoutSeparationIsNotALanding() {
         step(key(PRESS, release(10)), true, 1, Crossing.EMPTY);
         t.contact(true, true, false, NORMAL);
