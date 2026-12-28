@@ -17,6 +17,7 @@ final class DepotSession {
     volatile boolean ready, active, cancelled, released;
     volatile MotionDriver.Frame frame;
     volatile String error;
+    String demonstration = "";
 
     DepotSession(UUID owner, DepotRoute route, int attempt, Loadout expected) {
         this.owner = owner;

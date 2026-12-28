@@ -13,13 +13,15 @@ public final class MotionBody {
     public record State(double height, double lean, double stamina, double capacity, double walkSpeed,
                         boolean sprint, boolean obstructed, boolean stopped,
                         double targetHeight, double targetLean, double selectedPace, boolean prone, Prone.Denied denied) {
-        public int icon() {
-            int best = 0;
-            for (int i = 1; i < ICONS.length; i++) {
-                if (Math.abs(ICONS[i] - height) < Math.abs(ICONS[best] - height)) best = i;
-            }
-            return best;
+        public int icon() { return MotionBody.icon(height); }
+    }
+
+    public static int icon(double height) {
+        int best = 0;
+        for (int i = 1; i < ICONS.length; i++) {
+            if (Math.abs(ICONS[i] - height) < Math.abs(ICONS[best] - height)) best = i;
         }
+        return best;
     }
 
     private final Stride stride = new Stride();

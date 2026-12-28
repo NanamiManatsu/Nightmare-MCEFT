@@ -76,7 +76,10 @@ final class StashType {
             g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS,RenderingHints.VALUE_FRACTIONALMETRICS_ON);
             for (int j=0;j<points.length;j++) {
                 g.setFont(fonts[j]);
-                g.drawString(Character.toString(points[j]),3+offsets[j],Math.round(px*1.36f));
+                String glyph = Character.toString(points[j]);
+                g.drawString(glyph,3+offsets[j],Math.round(px*1.36f));
+                if (px >= 13 && Character.UnicodeScript.of(points[j]) == Character.UnicodeScript.HAN)
+                    g.drawString(glyph,3.38f+offsets[j],Math.round(px*1.36f));
             }
         } finally {
             g.dispose();

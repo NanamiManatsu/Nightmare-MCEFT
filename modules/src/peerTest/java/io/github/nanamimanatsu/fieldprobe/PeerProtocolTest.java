@@ -27,12 +27,82 @@ class PeerProtocolTest {
         } finally { bytes.release(); }
     }
 
+    @Test void bodyRestCannotExceedItsOwnCapacityOrBorrowTheHandLimit() {
+        var gauges = new Gauges(75, 60, 80, .5f, false, false);
+        for (float value : new float[]{Float.NaN, Float.POSITIVE_INFINITY, -1, 76}) {
+            assertThrows(IllegalArgumentException.class, () -> new Update(TOKEN, Cue.ENTER, 0,
+                    0, 64, 0, 0, 0, 1, 0, value, 0, -1, 1, false, false,
+                    -1, Posture.NONE, CarriedNavigation.EMPTY, gauges));
+        }
+    }
+
     @Test void onlyOwnViewWithHiddenChargeAndExit() {
         roundTrip(Update.CODEC, new Update(TOKEN, Cue.REVEAL, 3050, 5.6, 64, 7.5, -90, -5, 1,
-                -.5f, 81, 0, -1, 1, true, false, -1));
+                -.5f, 81, 0, -1, 1, true, false, -1, Posture.NONE, CarriedNavigation.EMPTY, new Gauges(126.5f, 72.5f, 80, .5f, false, false)));
         roundTrip(Update.CODEC, new Update(TOKEN, Cue.CROSS, 13650, 12.5, 64, 7.5, -90, 0,
-                0, 0, 75, 930, 72, 1, true, true, 1230));
+                0, 0, 75, 930, 72, 1, true, true, 1230, new Posture(357, .375f, false), new CarriedNavigation(CarriedNavigation.Chart.DEPOT, 4),
+                new Gauges(115, 0, 80, 1, false, true)));
         roundTrip(Update.CODEC, Update.lobby(TOKEN, Cue.HOME));
+    }
+
+    @Test void observerUsesOnlyCurrentTrackingContext() {
+        var bind = new Bind(OTHER, TOKEN, OTHER, OTHER, "mceft_fields:west");
+        var expired = new Bind(OTHER, OTHER, OTHER, OTHER, bind.dimension());
+        var update = new Update(TOKEN, Cue.CLOSED, 500, 1, 64, 7.5, -90, 0, 1,
+                0, 60, 930, 72, 1, false, false, -1, new Posture(12, .5f, false), CarriedNavigation.EMPTY, new Gauges(115, 90, 90, 0, false, false));
+        assertTrue(update.current(bind, 500));
+        assertFalse(update.current(bind, 550));
+        assertFalse(update.current(null, 0));
+        assertFalse(update.current(expired, 0));
+        assertTrue(update.visibleTo(bind, bind.dimension(), 24));
+        assertFalse(update.visibleTo(expired, bind.dimension(), 24));
+        assertFalse(update.visibleTo(bind, "mceft_fields:east", 24));
+        assertFalse(update.visibleTo(bind, bind.dimension(), 12));
+        assertFalse(Update.lobby(TOKEN, Cue.HOME).visibleTo(bind, bind.dimension(), 24));
+    }
+
+    @Test void onlyTwoSeatFieldUpdatesCanDescribeAnotherBody() {
+        for (var cue : new Cue[] { Cue.LOBBY, Cue.HOME, Cue.DONE, Cue.RETURN, Cue.HOST, Cue.BACK, Cue.RESUME }) {
+            assertThrows(IllegalArgumentException.class, () -> new Update(TOKEN, cue, 50, 0, 64, 0,
+                    0, 0, 1, 0, 60, 0, -1, 1, true, false, -1, new Posture(1, 1, true), CarriedNavigation.EMPTY, new Gauges(126.5f, 72.5f, 80, .5f, false, false)));
+        }
+    }
+
+    @Test void postureExtensionIsBoundedAndContainsNoOtherPlayerData() {
+        var bytes = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            Posture.NONE.write(bytes);
+            assertEquals(1, bytes.readableBytes());
+            assertEquals(Posture.NONE, Posture.read(bytes));
+            var low = new Posture(9, 0, true);
+            low.write(bytes);
+            assertEquals(6, bytes.readableBytes());
+            assertEquals(low, Posture.read(bytes));
+            for (float bad : new float[]{ -.1f, 1.01f, Float.NaN, Float.POSITIVE_INFINITY }) {
+                bytes.clear();
+                bytes.writeVarInt(12).writeFloat(bad).writeBoolean(false);
+                assertThrows(IllegalArgumentException.class, () -> Posture.read(bytes));
+            }
+            assertThrows(IllegalArgumentException.class, () -> new Posture(-1, 0, false));
+            assertThrows(IllegalArgumentException.class, () -> new Posture(0, 0, true));
+            bytes.clear();
+            bytes.writeVarInt(12).writeFloat(1);
+            assertThrows(IndexOutOfBoundsException.class, () -> Posture.read(bytes));
+        } finally { bytes.release(); }
+    }
+
+    @Test void malformedNavigationMustNotGrantAccess() {
+        for (int offset : new int[]{1, 2}) {
+            var bytes = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                Update.CODEC.encode(bytes, Update.lobby(TOKEN, Cue.HOME));
+                // The chart and signed slot precede four floats and two booleans.
+                int end = bytes.writerIndex() - 4 * Float.BYTES - 2;
+                bytes.setByte(end - offset, offset == 1 ? 1 : 127);
+                if (offset == 1) assertThrows(IllegalArgumentException.class, () -> Update.CODEC.decode(bytes));
+                else assertThrows(IndexOutOfBoundsException.class, () -> Update.CODEC.decode(bytes));
+            } finally { bytes.release(); }
+        }
     }
 
     @Test void newActorAndFreshConnectionAreIndependent() {

@@ -2,7 +2,7 @@
 
 2026-12-26 · 6.4、6.5 · 验证顺序已确认，实机待验 · [清单 #59](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/59) · [跟踪 #101](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/101) · [已有验证](../../tests/README.md)
 
-第 0 步已用独立 Java 进程和合成档案做过[建局与中断验证](../../tests/raid-admission.md)。[A2 隔离开发服](../../tests/raid-fields.md)已核对同坐标两局、两次重启、重登首包及旧批次拦截。[B 单人路线](../../tests/solo-movement.md)使用一个独立开发客户端和内置服务端。[双客户端回环](../../tests/raid-field-peers.md)已验证同包两局与[实际断线重接](../../tests/raid-field-rejoin.md)。[主项目整合包副本](../../tests/pack-check.md)已测整备和 R 键。[同服两人交替整备](../../tests/pack-duo.md)覆盖原版快捷栏、按键恢复和独立私仓。[单人场地副本](../../tests/pack-field-controls.md)已验证局内按键交接。[外部导航回归](../../tests/pack-navigation.md)覆盖 Xaero 采集、显示、复访与离场恢复。[双人整合包场地](../../tests/pack-peers.md)已测连续两局、姓名和同坐标分场。[交替入场](../../tests/pack-rejoin.md)已核对未参局玩家、接回角色和离线撤离。真人联机与听感仍待实测。日常用单客户端。只有双人争用、观察者、另一局和未参局隔离才需要第二个客户端。
+第 0 步已用独立 Java 进程和合成档案做过[建局与中断验证](../../tests/raid-admission.md)。[A2 隔离开发服](../../tests/raid-fields.md)已核对同坐标两局、两次重启、重登首包及旧批次拦截。[B 单人路线](../../tests/solo-movement.md)使用一个独立开发客户端和内置服务端。[双客户端回环](../../tests/raid-field-peers.md)已验证同包两局与[实际断线重接](../../tests/raid-field-rejoin.md)。[主项目整合包副本](../../tests/pack-check.md)已测整备和 R 键。[同服两人交替整备](../../tests/pack-duo.md)覆盖原版快捷栏、按键恢复和独立私仓。[单人场地副本](../../tests/pack-field-controls.md)已验证局内按键交接。[外部导航回归](../../tests/pack-navigation.md)覆盖 Xaero 采集、显示、复访与离场恢复。[双人整合包场地](../../tests/pack-peers.md)已测连续两局、姓名和同坐标分场。[交替入场](../../tests/pack-rejoin.md)已核对未参局玩家、接回角色和离线撤离。[纸图与指南针](../../tests/pack-paper.md)已单人复核随身根、静态图面与朝向。[主项目提示](../../tests/pack-host-ui.md)已复核身份、空闲审判回调、面板和进出场恢复。[编辑器输入](../../tests/pack-editors.md)已复测独立蓝图库回调、组合键、纸图点击和资源重载。[联机起跳](../../tests/pack-jump.md)已在单人回环核对准备、腾空及落地时开包的处理和消耗。[离线留场](../../tests/raid-field-handoff.md)已用专用服逐刻比较断线前后位置和落地限制。[双人观察](../../tests/pack-observers.md)已比较服务端与另一端的起跳、接地、蹲高及分场不可见。[同刻落点](../../tests/raid-field-landings.md)复核攀爬遇人时的中断与重新接管。普通跳跃相遇规则待定，真人联机与听感仍待实测。日常用单客户端。只有双人争用、观察者、另一局和未参局隔离才需要第二个客户端。
 
 ## 6.4　正式包和输入
 
@@ -11,7 +11,7 @@
 | 现场依据 | 后续在隔离副本验证 |
 | --- | --- |
 | Connector 2.0.0-beta.17 有内嵌 JAR，Forgified Fabric API 0.116.15 含多个依赖。Axiom 6.1.5 有 Fabric 描述 | 先跑无 MCEFT 基线，再加入同版双方构建，记录实际加载 ID、版本、两端依赖与握手。不可照搬客户端 JAR 列表到服务端 |
-| majomagic 2.0.0 的 ClientEvents 注册魔法键 R、接受键 U。ClientTicker 在客户端 tick 后消费两项按键。当前[整备页面](../../modules/src/main/java/io/github/nanamimanatsu/mceft/StashScreen.java#L213-L237)拖动时 R 旋转 | 查玩家实际绑定，分别测主项目、菜单、局内无菜单、改键录入和退出后第一帧。检查既有动作、积压点击、重绑后冲突，以及切换窗口时按住的键。已验证拖动时只旋转一次，三个外部 R 映射均未收到点击，其余场景仍待验 |
+| majomagic 2.0.0 的 ClientEvents 注册魔法键 R、接受键 U。ClientTicker 在客户端 tick 后消费两项按键。当前[整备页面](../../modules/src/main/java/io/github/nanamimanatsu/mceft/StashScreen.java#L213-L237)拖动时 R 旋转 | 查玩家实际绑定，分别测主项目、菜单、局内无菜单、改键录入和退出后第一帧。检查既有动作、积压点击、重绑后冲突，以及切换窗口时按住的键。已验证拖动时只旋转一次，三个外部 R 映射均未收到点击。入场和两次开包期间按 R 和 U 未新增外部点击。改键和实际玩法状态仍待验 |
 | Xaero 世界地图 1.41.2、小地图 26.1.0、Hidden Names 1.0.6、Forgematica 0.4.3、Past Dimension 1.0.2 | 检查换维度、旧航点和地图缓存、实体标识、蓝图叠加、传送与回城。尤其复用同一维度后不能泄露上局的玩家或物资。验证下述地图与姓名规则，退出后检查原有配置 |
 | YSM 2.6.5、独立 Armory 待联调 | 先无可选模型，再启用 YSM，最后接批准的 Armory 版本。对照空手、普通道具与武器，镜头、手臂、手持物和落脚声都只表现一次。退出恢复主项目模型 |
 
@@ -51,6 +51,8 @@
 另开一组对照。甲的 PMC 死亡，原地留有符合丢弃与回保条件的投保背包。甲以 SCAV 正常匹配，只有匹配回仍可加入的原局时才继续该分支，不能指定原局。分别测乙已带走背包、背包仍在尸体两种情况。后者由甲重新搜索和带出。PMC 和 SCAV 应有两份独立终态，不能继承上次搜索进度。两种情况均无回保副本。再用无人带出的一组验证应返一件。SCAV 向满仓转入时中断重登，临时仓未清不能切页。清空后分别验证剩余品出售、取消销毁和确认销毁，之前移走的实物不得参加处理。
 
 ### 第一次入世
+
+[已落盘的专服中断](../../tests/raid-field-restart.md)覆盖在线角色仍在出口、已成功撤离、已死亡三种恢复。仅在原场地、受控标记、其余角色和地形一致时恢复缺席的存活身体。[双人同刻撤离](../../tests/raid-field-departure.md)已覆盖交还顺序、断线和错峰，核对场地回收。[模组物品和传送](../../tests/pack-field-host.md)已核对标准存取、第三方维度和中断后的物品归属。保留未落盘、跨网和模组私有能力验收。
 
 甲在场地一经历在线保存、掉线并在离线期间终结，场地一清理后分给乙。隔离副本分别从正常档、旧档、缺失原维度三种状态重连甲。按[登录时序](../research/34-runtime-boundaries.md#一个容易漏掉的时序问题)记录服务端首次选择的维度、首次发给甲的场地数据，以及乙看到的入场实体与声响。甲只能到授权返回点或隔离等候区，不能短暂出现在乙的场次。另测甲仍有有效参局时只接管一次，旧实体不再受击。
 

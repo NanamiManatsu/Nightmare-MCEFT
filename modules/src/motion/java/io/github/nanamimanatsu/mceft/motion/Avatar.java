@@ -19,7 +19,11 @@ public final class Avatar {
 
     public Avatar(Player player) { this.player = player; }
 
-    static EntityDimensions dimensions(double height) {
+    static EntityDimensions dimensions(MotionBody body) {
+        return body.prone() ? LOW : dimensions(body.height());
+    }
+
+    public static EntityDimensions dimensions(double height) {
         float h = (float) (1.35 + .45 * height);
         return EntityDimensions.scalable(.6f, h).withEyeHeight(h - .18f);
     }

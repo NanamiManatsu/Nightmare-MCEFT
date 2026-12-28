@@ -27,6 +27,8 @@ final class ControlExercise {
     private final MotionKeys keys;
     private final boolean previous;
     private final boolean peers;
+    private final HostUiExercise hostUi;
+    final EditorExercise editors;
     private final String phase;
     private int beforeNames;
     private FieldInput input;
@@ -78,6 +80,8 @@ final class ControlExercise {
         var home = Path.of("").toAbsolutePath();
         this.phase = phase;
         peers = !phase.equals("controls");
+        hostUi = peers ? null : new HostUiExercise();
+        editors = !peers && Boolean.getBoolean("mceft.trial.editors") ? new EditorExercise(dir) : null;
         require(personal && dir.equals(peers ? home.resolve(phase) : home) && Files.isRegularFile(home.resolveSibling("field")),
                 "Use the isolated launcher with the personal test profile");
         this.dir = dir;
@@ -94,14 +98,14 @@ final class ControlExercise {
                 .map(k -> k.getName() + "\t" + k.getKey().getName()).sorted().toList());
     }
 
-    private static String queues(Minecraft mc) {
+    static String queues(Minecraft mc) {
         return String.join("\t", Arrays.stream(mc.options.keyMappings).map(k -> {
             var raw = (FieldKeyRead) k;
             return k.getName() + "=" + raw.field$held() + "/" + raw.field$pending();
         }).sorted().toList());
     }
 
-    private static void key(int code, int action) {
+    static void key(int code, int action) {
         var mc = Minecraft.getInstance();
         mc.keyboardHandler.keyPress(mc.getWindow().getWindow(), code, 0, action, 0);
     }
@@ -113,12 +117,12 @@ final class ControlExercise {
         key(code, GLFW_RELEASE);
     }
 
-    private static void button(int button, int action, int mods) {
+    static void button(int button, int action, int mods) {
         var mc = Minecraft.getInstance();
         ((FieldMouseFeed) mc.mouseHandler).field$buttonEvent(mc.getWindow().getWindow(), button, action, mods);
     }
 
-    private static void scroll(double amount) {
+    static void scroll(double amount) {
         var mc = Minecraft.getInstance();
         ((FieldMouseFeed) mc.mouseHandler).field$scrollEvent(mc.getWindow().getWindow(), 0, amount);
     }
@@ -135,12 +139,15 @@ final class ControlExercise {
 
     private boolean hostCursor(Minecraft mc) {
         // Minecraft deliberately skips grabMouse() for a background window. Never force OS focus.
-        if (peers) LogUtils.getLogger().info("C17 host cursor step={} foreground={} grabbed={}",
+        LogUtils.getLogger().info("C17 host cursor step={} foreground={} grabbed={}",
                 hostStep, mc.isWindowActive(), mc.mouseHandler.isMouseGrabbed());
         return mc.mouseHandler.isMouseGrabbed() || peers && !mc.isWindowActive();
     }
 
     boolean host(Minecraft mc, boolean after) throws IOException {
+        // A background screen can close without recapturing the pointer. Do not feed single-client
+        // hotkeys until the window is active. An observer in the paired replay can stay in the background.
+        if (!peers && !mc.isWindowActive()) return false;
         if (delay-- > 0) return false;
         require(!FieldNavigation.inField(), "navigation still blocked in host world");
         if (hostStep == 0) {
@@ -152,7 +159,9 @@ final class ControlExercise {
                 write("mods.tsv", String.join("\n", ModList.get().getMods().stream()
                         .map(m -> m.getModId() + "\t" + m.getVersion()).sorted().toList()));
             }
-            require(saved.equals(settings(mc)) && hostCursor(mc), "host input not restored");
+            require(saved.equals(settings(mc)), "host bindings changed on return");
+            require(hostCursor(mc), "host cursor not restored");
+            if (editors != null) editors.outside(after);
             picture(mc, after ? "returned" : "outside");
             int selected = mc.player.getInventory().selected;
             scroll(1);
@@ -169,6 +178,11 @@ final class ControlExercise {
             tap(GLFW_KEY_E);
         } else if (hostStep == 2) {
             require(mc.screen instanceof InventoryScreen, "host inventory blocked");
+            if (editors != null) {
+                button(GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, 0);
+                button(GLFW_MOUSE_BUTTON_MIDDLE, GLFW_RELEASE, 0);
+                require(mc.screen instanceof InventoryScreen, "input displaced host inventory");
+            }
             picture(mc, after ? "HOME" : "LOBBY");
             mc.player.closeContainer();
         } else if (maps && hostStep == 3) {
@@ -192,7 +206,14 @@ final class ControlExercise {
             mc.screen.onClose();
         } else {
             navigation(after);
-            require(mc.screen == null && hostCursor(mc) && saved.equals(settings(mc)), "mouse or keys changed");
+            if (editors != null) editors.finish(after);
+            if (hostUi != null) {
+                hostUi.host(mc, after);
+                if (after) write("host-ui.tsv", hostUi.verify());
+            }
+            require(mc.screen == null, "unclosed host screen " + mc.screen);
+            require(hostCursor(mc), "host cursor not recaptured");
+            require(saved.equals(settings(mc)), "host bindings changed after input");
             if (!after) beforeNames = FieldNames.host();
             else {
                 require(peers ? tested > 0 : checkedBag && tested > 5, "incomplete controls");
@@ -227,6 +248,8 @@ final class ControlExercise {
     }
 
     void update() { input.update(); }
+    boolean paused() { return input.paused(); }
+    boolean interrupted() { return input.takeInterruption(); }
     void bag(boolean open) { input.bag(open); }
     long time() { return input.time(); }
 
@@ -263,6 +286,8 @@ final class ControlExercise {
         if (!mc.isWindowActive()) return false;
         require(FieldNavigation.inField(), "unrestricted field");
         if (++tested == 1) {
+            hostUi.field(mc);
+            if (editors != null) editors.exercise(mc, this, false);
             int slot = mc.player.getInventory().selected;
             var host = queues(mc);
             for (int code : new int[] {GLFW_KEY_R, GLFW_KEY_U, GLFW_KEY_M, GLFW_KEY_B, GLFW_KEY_KP_ADD, GLFW_KEY_E,
@@ -299,6 +324,16 @@ final class ControlExercise {
             LogUtils.getLogger().info("C15 field queues unchanged, personal lean, wheel, middle mouse and focus passed");
         }
         return tested >= 12;
+    }
+
+    void checkPaper(Minecraft mc) {
+        require(mc.screen instanceof PaperScreen, "missing bag screen");
+        hostUi.field(mc);
+        if (editors != null) editors.exercise(mc, this, true);
+        var before = queues(mc);
+        tap(GLFW_KEY_R);
+        tap(GLFW_KEY_U);
+        require(before.equals(queues(mc)) && mc.screen instanceof PaperScreen, "host input from paper screen");
     }
 
     void inspectBag(Minecraft mc, double x) {

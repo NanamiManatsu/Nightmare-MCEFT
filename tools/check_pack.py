@@ -18,6 +18,8 @@ import zipfile
 MODULES = Path(__file__).resolve().parents[1] / "modules"
 BUILD = MODULES / "build"
 EXPECTED = "97025ec939d2b495e2907af308ed80240f7af97287eea65f751416c70b766d04"
+HOST_UI_IDS = {"majomagic", "curtaincall", "majotrial"}
+SERVER_CONFIGS = ("hiddennames-server.toml", "farmersdelight-common.toml", "rusticdelight-common.toml")
 SERVER_IDS = {
     "farmersdelight", "rusticdelight", "mcwfurnitures", "architectury", "badpackets",
     "majomagic", "curtaincall", "majotrial", "pastdimension", "hiddennames", "cadeditor", "yes_steve_model",
@@ -76,7 +78,7 @@ def copy(source, target):
     shutil.copyfile(source, target)
 
 
-def stage(instance, case, paired, size, inventory, *, field=False, without_maps=False):
+def stage(instance, case, paired, size, inventory, *, field=False, without_maps=False, without_host_ui=False):
     require(re.fullmatch(r"[a-z0-9]{1,32}", case) and case != "unset", "Invalid case")
     root = BUILD / "pack-trials" / ("case-" + case)
     require(root.resolve() == root and not root.exists(), "Use a fresh isolated case")
@@ -90,11 +92,12 @@ def stage(instance, case, paired, size, inventory, *, field=False, without_maps=
     client, server = root / "client", root / "server"
     root.mkdir(parents=True)
     found = set()
-    require(not without_maps or field, "Map-free control requires an isolated field")
+    require(field or not (without_maps or without_host_ui), "Optional-mod controls require an isolated field")
+    skipped = HOST_UI_IDS if without_host_ui else set()
     included = []
     for file in mods:
         ids = identify(file)
-        if without_maps and ids & {"xaeroworldmap", "xaerominimap"}:
+        if ids & skipped or without_maps and ids & {"xaeroworldmap", "xaerominimap"}:
             continue
         included.append(file)
         copy(file, client / "mods" / file.name)
@@ -103,14 +106,14 @@ def stage(instance, case, paired, size, inventory, *, field=False, without_maps=
             require(not (selected & found), "Duplicate server mod")
             found.update(selected)
             copy(file, server / "mods" / file.name)
-    require(found == SERVER_IDS, "Missing server mod")
-    require(len(included) == (17 if without_maps else 19)
+    require(found == SERVER_IDS - skipped, "Missing server mod")
+    require(len(included) == (17 if without_maps else 19) - len(skipped)
             and fingerprint((client / "mods").glob("*.jar")) == fingerprint(included), "Copy mismatch")
     copy(packs[0], client / "resourcepacks" / packs[0].name)
     for config in ("connector.json", "hiddennames-client.toml", "cadeditor-client.json",
                    "farmersdelight-client.toml", "farmersdelight-common.toml", "rusticdelight-common.toml"):
         copy(instance / "config" / config, client / "config" / config)
-    for config in ("hiddennames-server.toml", "farmersdelight-common.toml", "rusticdelight-common.toml"):
+    for config in SERVER_CONFIGS:
         copy(instance / "config" / config, server / "config" / config)
     (client / "config" / "fml.toml").write_text("earlyWindowControl = false\n", encoding="utf-8")
     resource = ["vanilla", "fabric", "mod_resources", "file/" + packs[0].name]
@@ -320,7 +323,8 @@ def verify_screen(root, size, inventory):
     if inventory or equipped:
         require((root / "client/inventory.tsv").is_file(), "Missing action trace")
         captures = ("full", "intoCase", "packed", "source", "green", "invalid", "nestedSlot") if equipped else (
-            "context", "detail", "pack", "split", "hold", "nested", "use", "reload")
+            "context", "detail", "resized", "containerMenu", "containerDetail", "pack", "split", "hold", "nested", "use", "reload",
+            "emptyGear", "onlyRig", "allGear", "onlyBag", "quickFour", "quickDrag", "quickUsed")
         for name in captures:
             verify_image(root / "client", name, width, height)
 
@@ -384,7 +388,7 @@ if __name__ == "__main__":
     parser.add_argument("instance", type=Path, help="Local version directory")
     parser.add_argument("case")
     parser.add_argument("--baseline", help="Add the ordinary JAR on both sides and compare with this clean case")
-    parser.add_argument("--size", choices=["1280x800", "1280x720", "1920x1080"], default="1280x800")
+    parser.add_argument("--size", choices=["1280x800", "1280x720", "1920x1080", "2560x1600"], default="1280x800")
     parser.add_argument("--inventory", action="store_true", help="Run the extended stash exercise")
     parser.add_argument("--equipped", action="store_true", help="Start fully equipped with all stash cells used")
     parser.add_argument("--duo", action="store_true", help="Two guests switch roles in the same isolated host")

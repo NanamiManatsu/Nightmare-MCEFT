@@ -119,7 +119,7 @@ def verifyModJar = tasks.register('verifyModJar') {
                         entry.name.contains('/mceft/motion/') || entry.name.contains('/mceft/DepotBridge') ||
                         entry.name.contains('/mceft/MotionGround') ||
                         entry.name.contains('/fieldprobe/') || entry.name.contains('/mceft/FieldWire') ||
-                        entry.name.contains('/mceft/FieldFootsteps') ||
+                        entry.name.contains('/mceft/FieldFootsteps') || entry.name.contains('/mceft/FieldLabels') ||
                         entry.name ==~ /.*\/mceft\/storage\/(Admission|PreparationCopy|Loot|Settlement|Scav|Handoff|Insurance|Maintenance|CampaignClock|TrialAccounts|Field(Run|Template|Store|Ledger)).*\.class/ ||
                         entry.name ==~ /mceft\/(admission|field|loot|pmc|scav|handoff(-log)?|insurance|maintenance)-v[0-9]+\.sql/
             }) throw new GradleException('Development trial data must not be packaged in the mod')

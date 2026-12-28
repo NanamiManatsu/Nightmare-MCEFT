@@ -153,7 +153,7 @@ final class MotionScenario {
         stage = Stage.CLOSED;
     }
 
-    private FieldRun drive(FieldRun run, FieldFootsteps audio, Seat... seats) {
+    private FieldRun drive(TrialGround site, FieldRun run, FieldFootsteps audio, Seat... seats) {
         var measured = new LinkedHashMap<Session, Point>();
         var sources = new LinkedHashMap<Listener, FieldFootsteps.Feet>();
         for (var seat : seats) {
@@ -165,7 +165,7 @@ final class MotionScenario {
             check(!pilot.frame.inWall() && Math.abs(p.z() - START.z()) < .01, "wall or drift " + p);
             seat.passedSlab |= p.y() == 64.5;
         }
-        var next = await(fields.drive(run.stamp(), measured));
+        var next = site.drive(run, measured);
         check(next.scene().elapsedMs() == ticks * 50L, "multiple clocks");
         var listeners = await(fields.listeners(run.key()));
         var deliveries = audio.route(next, listeners, sources);
@@ -247,8 +247,8 @@ final class MotionScenario {
                 b.input(a.x() >= 10.85 ? cross(b, 12.3) : STOP);
             }
         }
-        left = drive(left, local, a, b);
-        right = drive(right, remote, c);
+        left = drive(west, left, local, a, b);
+        right = drive(east, right, remote, c);
         check(!right.scene().open() && c.x() < 3.01 && c.other == 0, "eastern door or audio changed");
     }
 

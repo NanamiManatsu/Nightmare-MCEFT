@@ -21,20 +21,23 @@ public final class FieldPilot {
     private static final Map<ServerPlayer, FieldPilot> pilots = new IdentityHashMap<>();
     private final AdmissionStore store;
     private final ServerPlayer player;
+    private final TrialGround site;
     private final MotionDriver driver;
     private MotionMailbox inputs;
+    private PeerPresses presses;
     private long last;
     private Listener listener;
     final Session session;
     final FieldFootsteps.Feet feet;
     MotionDriver.Frame frame;
 
-    record Rest(FieldRun.Key key, long sinceMs, MotionDriver.Rest body) {}
+    record Rest(FieldRun.Key key, long atMs, MotionDriver.Rest body) {}
 
     FieldPilot(AdmissionStore store, ServerPlayer player, Session session, FieldRun run, TrialGround site) {
         check(PlayerBoundary.inside(player) && !pilots.containsKey(player), "invalid pilot");
         this.store = store;
         this.player = player;
+        this.site = site;
         this.session = session;
         player.setYRot(-90);
         player.setXRot(0);
@@ -45,14 +48,14 @@ public final class FieldPilot {
         if (saved == null) {
             driver = new MotionDriver(player, carry(), 60);
         } else {
-            long elapsed = run.scene().elapsedMs() - saved.sinceMs();
-            check(saved.key().equals(run.key()) && elapsed >= 0, "stale motion state");
-            driver = saved.body().resume(player, carry(), Math.toIntExact(elapsed / 50));
+            check(saved.key().equals(run.key()) && saved.atMs() == run.scene().elapsedMs(), "stale motion state");
+            driver = saved.body().resume(player);
             inputs = new MotionMailbox(player.getYRot());
             inputs.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
         }
         feet = new FieldFootsteps.Feet(player);
         pilots.put(player, this);
+        if (saved != null) driver.restorePose();
     }
 
     Listener listener() { return listener; }
@@ -61,8 +64,14 @@ public final class FieldPilot {
         var presence = await(store.fields().presence(session)).orElseThrow();
         check(presence.controls() && presence.stamp().equals(run.stamp())
                 && PlayerBoundary.controller(run.key(), presence.self().participation()) == player, "pilot changed");
+        boolean replacing = listener != null;
         listener = await(store.fields().subscribe(session, run.key()));
         inputs = new MotionMailbox(player.getYRot());
+        presses = new PeerPresses();
+        if (replacing) {
+            driver.resetInput();
+            inputs.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
+        }
         last = 0;
         return listener;
     }
@@ -118,7 +127,8 @@ public final class FieldPilot {
         check(pilots.get(player) == this && listener.key().equals(run.key())
                 && PlayerBoundary.controller(run.key(), listener.actor()) == player
                 && await(store.fields().accepts(run.stamp(), listener)), "stale pilot");
-        frame = driver.advance(inputs.take(), carry());
+        frame = driver.advance(presses.sample(inputs.take(), run.scene().elapsedMs()), carry(),
+                site.occupiedByOthers(run, listener.actor()));
         feet.update(frame);
         var pos = frame.feet();
         return new FieldRun.Point(pos.x, pos.y, pos.z);

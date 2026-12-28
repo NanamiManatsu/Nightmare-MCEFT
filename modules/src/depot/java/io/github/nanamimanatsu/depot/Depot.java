@@ -51,6 +51,7 @@ public final class Depot {
         bus.addListener(Depot::resize);
         bus.addListener((ServerStoppedEvent e) -> DepotServer.stop());
         bus.addListener(EventPriority.HIGHEST, Depot::tick);
+        bus.addListener(DepotHud::hideHost);
         bus.addListener(DepotHud::draw);
         bus.addListener(DepotCheck::capture);
         bus.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
@@ -109,6 +110,8 @@ public final class Depot {
 
     private static void release() {
         if (session != null) session.cancelled = true;
+        DepotBridge.fieldHud(null);
+        DepotHud.clear();
         DepotControls.stop();
         session = null;
         subscription = null;
@@ -173,6 +176,7 @@ public final class Depot {
             }
             if (!session.active) {
                 DepotControls.start(session);
+                DepotBridge.fieldHud(subscription);
                 if (CHECK) check = new DepotCheck(session);
                 LOG.info("Depot begin {} · {} g", route, session.expected.grams());
             }

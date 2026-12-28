@@ -52,7 +52,7 @@ final class StashRead {
         return root((int) field(grid, "x"), (int) field(grid, "y"));
     }
 
-    static Point bagCell(int x) { return new Point(791 + 63 * x + 31, 481); }
+    static Point bagCell(int x) { return new Point(788 + 63 * x + 31, 545); }
 
     Point floating(int col) {
         Object front = layers().getLast();

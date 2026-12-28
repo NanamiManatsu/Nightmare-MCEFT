@@ -44,7 +44,8 @@ public final class FieldNavigation {
     static void opening(ScreenEvent.Opening event) {
         if (event.getNewScreen() == null || !inField()) return;
         var name = event.getNewScreen().getClass().getName();
-        if (name.startsWith("xaero.map.") || name.startsWith("xaero.common.") || name.startsWith("xaero.hud."))
+        if (FieldHud.deny(event.getNewScreen())
+                || name.startsWith("xaero.map.") || name.startsWith("xaero.common.") || name.startsWith("xaero.hud."))
             event.setCanceled(true);
     }
 }

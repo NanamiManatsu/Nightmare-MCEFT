@@ -15,14 +15,56 @@ import static io.github.nanamimanatsu.fieldprobe.TrialTeams.id;
 final class CampaignAudit {
     private CampaignAudit() {}
 
+    private static void integrity(Connection db) throws SQLException {
+        try (var s = db.createStatement(); var rs = s.executeQuery("PRAGMA integrity_check")) {
+            check(rs.next() && "ok".equals(rs.getString(1)) && !rs.next(), "SQLite integrity");
+        }
+        try (var s = db.createStatement(); var rs = s.executeQuery("PRAGMA foreign_key_check")) {
+            check(!rs.next(), "foreign key audit");
+        }
+    }
+
+    static void boundary(Path file, boolean death) throws SQLException {
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + file.toUri() + "?mode=ro")) {
+            integrity(db);
+            expect(db, 2, "SELECT count(*) FROM field_runs WHERE retired=1");
+            expect(db, 4, "SELECT count(*) FROM pmc_results");
+            expect(db, 0, "SELECT count(*) FROM participants WHERE active=1");
+            expect(db, 1, "SELECT count(*) FROM insurance_orders");
+            expect(db, 1, "SELECT count(*) FROM insurance_orders WHERE player=? AND paid=5", id(1));
+            expect(db, 1, """
+                    SELECT count(*) FROM pmc_results r JOIN participants p ON r.actor=p.id
+                    WHERE p.player=? AND r.grade=? AND r.completed=?
+                    """, id(1), death ? "DEAD" : "RUN_THROUGH", death ? 5_000 : 10_000);
+            expect(db, 2, "SELECT count(*) FROM items WHERE template IN ('mceft:canvas_pack', 'mceft:cell')");
+            expect(db, 1, "SELECT count(*) FROM items WHERE id=? AND charge=72 AND template='mceft:cell'", CELL.value());
+            expect(db, death ? 1 : 0, "SELECT count(*) FROM return_batches");
+            if (death) {
+                // The cell alone was insured. Archiving the body separates it from the uninsured pack.
+                expect(db, 1, """
+                        SELECT count(*) FROM field_archive a JOIN return_batches r ON a.batch=r.batch AND a.raid=r.raid
+                        JOIN items i ON i.id=a.item WHERE i.parent IS NULL AND a.item=? AND a.claimed IS NULL
+                        AND r.player=? AND r.trader='PRAPOR' AND r.delivered IS NULL
+                        """, CELL.value(), id(1));
+                expect(db, 1, "SELECT count(*) FROM field_archive WHERE item=? AND batch IS NULL", BAG.value());
+                expect(db, 1, "SELECT count(*) FROM field_archive WHERE batch IS NOT NULL");
+            } else {
+                expect(db, 1, """
+                        SELECT count(*) FROM items c JOIN items b ON c.parent=b.id AND c.root IS NULL
+                        JOIN profiles p ON b.root=p.equipment WHERE c.id=? AND b.id=? AND p.player=?
+                        """, CELL.value(), BAG.value(), id(1));
+            }
+            expect(db, 2, """
+                    SELECT count(*) FROM pmc_items i JOIN participants p ON i.actor=p.id
+                    WHERE p.player=? AND i.item IN (?,?) AND i.fate=?
+                    """, id(1), BAG.value(), CELL.value(), death ? "ON_BODY" : "CARRIED_OUT");
+            LogUtils.getLogger().info("Boundary SQLite: 4 PMC results, 0 active, one charge of 5, pack/cell 1/1, death={}", death);
+        }
+    }
+
     static void inspect(Path file, boolean rescue) throws SQLException {
         try (var db = DriverManager.getConnection("jdbc:sqlite:" + file.toUri() + "?mode=ro")) {
-            try (var s = db.createStatement(); var rs = s.executeQuery("PRAGMA integrity_check")) {
-                check(rs.next() && "ok".equals(rs.getString(1)) && !rs.next(), "SQLite integrity");
-            }
-            try (var s = db.createStatement(); var rs = s.executeQuery("PRAGMA foreign_key_check")) {
-                check(!rs.next(), "foreign key audit");
-            }
+            integrity(db);
             expect(db, 3, "SELECT count(*) FROM field_runs WHERE retired=1");
             expect(db, 6, "SELECT count(*) FROM pmc_results");
             expect(db, 0, "SELECT count(*) FROM participants WHERE active=1");

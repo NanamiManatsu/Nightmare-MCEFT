@@ -4,12 +4,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
 
-from check_pack import (BUILD, EXPECTED, MODULES, client_args, copy, digest, fingerprint, require,
+from check_pack import (BUILD, EXPECTED, HOST_UI_IDS, MODULES, client_args, copy, digest, fingerprint, require,
                         guest_id, prepare_partner, run_clients, stage, table, verify_image)
+
+
+RECORDINGS = MODULES.parent / "dev-assets" / "audio" / "active"
 
 
 def profiles():
@@ -188,12 +192,66 @@ def audit_peers(root, phase, players):
                 "Missing original item, wrong extraction or duplicate settlement")
 
 
-def play(instance, java, root, case, phase, controls, task, guests, manifest):
+def verify_paper(root, player, loadout, size):
+    from contextlib import closing
+    import sqlite3
+
+    client = root / "client"
+    screens = ["paperKit", "bearing", "paperStart", "paperHall", "paperBag", "paperMenu", "paperDetail"]
+    if loadout == "depot":
+        screens.append("paperZoom")
+    if loadout != "bare":
+        screens.extend(["quickBind", "quickActive", "quickClear"])
+        require(table(client / "quick.tsv") == ["4\t6\t-1\t4"], "Incomplete quick slot assignment")
+    else:
+        require(not (client / "quick.tsv").exists(), "Shortcut without a carried compass")
+    for name in screens:
+        verify_image(client, name, *map(int, size.split("x")))
+    expected = {"bare": "NONE\t-1\t930", "wrong": "OTHER\t4\t1081", "depot": "DEPOT\t4\t1081"}[loadout]
+    require(table(client / "paper.tsv") == [expected + "\t90"], "Wrong navigation access, weight or heading")
+    db = root / "server/fields.sqlite"
+    require(db.resolve(strict=True) == db, "Unexpected paper database")
+    prefix = "00000000-0000-006b-0000-0000000000"
+    bag, cell = prefix + "0c", prefix + "0d"
+    kit = [(prefix + suffix, "mceft:" + key, carried) for suffix, key, carried in [
+        ("3d", "field_compass", loadout != "bare"), ("3e", "depot_plan", loadout == "depot"),
+        ("3f", "yard_plan", loadout == "wrong")]]
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        def rows(sql, *args):
+            return list(conn.execute(sql, args))
+
+        require(rows("PRAGMA quick_check") == [("ok",)] and not rows("PRAGMA foreign_key_check"), "Invalid store")
+        profile = rows("SELECT stash,equipment FROM profiles WHERE player=?", player)
+        require(len(profile) == 1, "Wrong participant for paper inventory")
+        stash, equipment = profile[0]
+        expected_kit = []
+        for index, (piece, key, carry) in enumerate(kit):
+            position = (None, bag, "side", 0, min(index, 1)) if carry else (stash, None, "main", index % 2, index // 2)
+            expected_kit.append((piece, key, 1, 1, 0, *position, "NORMAL"))
+        require(rows("""SELECT id,template,revision,quantity,version,root,parent,place,x,y,rotation FROM items
+                        WHERE template IN ('mceft:field_compass','mceft:depot_plan','mceft:yard_plan')
+                        ORDER BY id""") == expected_kit, "Wrong navigation item, version or placement")
+        require(rows("""SELECT id,template,root,parent,place,x,y,rotation,quantity,version,charge FROM items
+                        WHERE template IN ('mceft:canvas_pack','mceft:cell') ORDER BY id""")
+                == [(bag, "mceft:canvas_pack", equipment, None, "bag", None, None, None, 1, 2, None),
+                    (cell, "mceft:cell", None, bag, "main", 0, 0, "NORMAL", 1, 1, 72)], "Lost original pack")
+        receipts = [bag, cell] + [piece for piece, _, carry in kit if carry]
+        require(rows("""SELECT p.player,r.grade,m.item,m.fate FROM participants p JOIN pmc_results r ON r.actor=p.id
+                        JOIN pmc_items m ON m.actor=p.id ORDER BY m.item""")
+                == [(player, "RUN_THROUGH", item, "CARRIED_OUT") for item in receipts]
+                and rows("SELECT count(*),sum(active) FROM participants") == [(2, 0)]
+                and rows("SELECT site,retired FROM field_runs") == [("mceft_fields:west", 1)],
+                "Navigation item settled twice, missing or carried out from stash")
+
+
+def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings, jump, observe):
     """The second match reuses the first match's local clients, identities, map state and server data."""
     prefix = "" if phase == "controls" else phase + "-"
     server_log = root / (prefix + "server.log")
     with server_log.open("xb") as out:
-        host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true"],
+        host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true",
+                                 "-PtrialNavigation=" + (navigation or "off").upper(), "-PtrialJump=" + str(jump).lower(),
+                                 "-PtrialObserve=" + str(observe).lower()],
                                 cwd=MODULES, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 180
@@ -212,6 +270,16 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest):
                 args[1:1] = ["-Dmceft.peer.client=" + str(output), "-Dmceft.peer.seat=" + str(seat),
                              "-Dmceft.field.step=" + phase, "-Dmceft.motion.controls=" + str(controls),
                              "-Dmceft.peer.pack=true", "-Dmceft.peer.port=" + str(port)]
+                if navigation:
+                    args.insert(1, "-Dmceft.trial.paper=true")
+                if observe:
+                    args.insert(1, "-Dmceft.trial.observe=true")
+                if jump:
+                    args.insert(1, "-Dmceft.trial.jump=true")
+                if editors:
+                    args.insert(1, "-Dmceft.trial.editors=true")
+                if recordings:
+                    args.insert(1, "-Dmceft.devAudio=" + str(RECORDINGS))
                 launches.append((client, args, root / (prefix + client.name + ".log"), output / "peer.ok"))
             run_clients(launches, 255)
             require(host.wait(timeout=90) == 0 and table(root / "server" / (phase + ".ok")) == [phase],
@@ -222,7 +290,68 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest):
                 host.wait(timeout=180)
 
 
-def verify_guest(client, phase, reference, size, without_maps, previous):
+def verify_editors(root, size, recordings):
+    client = root / "client"
+    verify_image(client, "paperReload", *map(int, size.split("x")))
+    snapshots = [row.split("\t") for row in table(client / "editors.tsv")]
+    before, field, reload, after = snapshots
+    require(before[0] == "BEFORE" and after[0] == "AFTER" and len(before) == len(after) == 4
+            and min(map(int, before[1:] + after[1:])) > 0, "Host editors not active on both sides")
+    require(field == ["FIELD", "1", "3"] and len(reload) == 2 and reload[0] == "RELOAD" and int(reload[1]) > 0,
+            "Missing field, paper or reload checks")
+
+    # The two libraries have independent bindings in addition to the 102 registered by the base pack.
+    rows = table(client / "blueprint.tsv")
+    settings = {}
+    for row in rows:
+        mod, key, active, default, policy = row.split("\t")
+        require(active == default and (mod, key) not in settings and "context" in json.loads(policy),
+                "Changed or duplicated blueprint shortcut")
+        settings[mod, key] = active
+    require(len(rows) == 82 and sum(bool(k) for k in settings.values()) == 32
+            and settings["Litematica", "openGuiMainMenu"] == "M"
+            and settings["Litematica", "openGuiSettings"] == "M,C"
+            and settings["Litematica", "toggleAllRendering"] == "M,R"
+            and settings["MaLiLib", "openGuiConfigs"] == "A,C", "Unexpected blueprint registry")
+    mapped = {name: key for name, key in (row.split("\t") for row in table(client / "keys.tsv"))
+              if name.startswith(("axiom.", "cadeditor.")) and key != "key.keyboard.unknown"}
+    expected = {"axiom.keybind.builder_tool_slot": "0", "axiom.keybind.context": "left.alt",
+                "axiom.keybind.toggle_editor_ui": "right.shift", "axiom.keybind.toggle_replace_mode_cap": "r",
+                "cadeditor.key.editor": "i", "cadeditor.key.vault": "j", "cadeditor.key.nbt_editor": "n",
+                "cadeditor.key.snbt_editor": "r"}
+    require(mapped == {k: "key.keyboard." + v for k, v in expected.items()}, "Recheck editor bindings")
+
+    # Filter by the actual ENTER / CLOSED checkpoints: Axiom can do its own earlier translation reload.
+    # Match only ASCII log identifiers and counts because the client log can be either UTF-8 or GBK.
+    log = (root / "client.log").read_bytes()
+    start = log.index(b"C9 client 1 ENTER time=")
+    end = log.index(b"C9 client 1 CLOSED time=", start)
+    expected = [498, 106, 120, 14] if recordings else [0, 0, 120, 0]
+    for part in (log[:start], log[start:end]):
+        records = [line.split(b"]: MCEFT ", 1)[1] for line in part.splitlines()
+                   if b".AudioPreviewCommands/]: MCEFT " in line]
+        require(b"Reloading ResourceManager:" in part and records
+                and all([int(n) for n in re.findall(rb"\d+", entry)] == expected for entry in records),
+                "Unexpected sound library before or during reload")
+
+
+def verify_host_ui(output, without_host_ui, paper):
+    rows = table(output / "host-ui.tsv")
+    if without_host_ui:
+        require(rows == ["ABSENT"], "Unexpected magic or trial hooks")
+        return
+    require(len(rows) == 2, "Missing host overlay records")
+    for expected, row in zip(("MAGIC", "TRIAL"), rows):
+        name, *values = row.split("\t")
+        before, blocked, resumed, labels, leaked, restored, panels = map(int, values)
+        require(name == expected and min(before, blocked, resumed) > 0 and leaked == 0,
+                f"Wrong host/field overlay boundary {row}")
+        require(panels == (3 if paper else 1), f"Missing panel exercise {row}")
+        if name == "MAGIC":
+            require(labels > 0 and restored > 0, "Identity label not visible on both sides")
+
+
+def verify_guest(client, phase, reference, size, without_maps, previous, without_host_ui=False, paper=False):
     output = client if phase == "controls" else client / phase
     require(table(output / "peer.ok") == [phase], "Missing phase completion")
     mode = "bag" if phase == "controls" else "peers"
@@ -232,11 +361,22 @@ def verify_guest(client, phase, reference, size, without_maps, previous):
     if without_maps:
         keys = [x for x in keys if not x.startswith("gui.xaero_")]
         expected = [x for x in expected if not x.startswith(("xaerolib\t", "xaerominimap\t", "xaeroworldmap\t"))]
+    if without_host_ui:
+        keys = [x for x in keys if not x.startswith("key.majomagic.")]
+        expected = [x for x in expected if x.split("\t")[0] not in HOST_UI_IDS]
+    if phase == "controls":
+        verify_host_ui(output, without_host_ui, paper)
     require(table(output / "keys.tsv") == keys, "Host bindings changed")
     require(table(output / "mods.tsv") == sorted(expected + ["mceft\t0.1.0-SNAPSHOT", "mceft_fields\t0.1.0"]),
             "Unexpected client mod set")
     width, height = map(int, size.split("x"))
     frames = ["LOBBY", "HOME", "outside", "returned"]
+    if phase == "controls":
+        frames.append("RETURN")
+        layers = set(table(output / "layers.tsv"))
+        require({"minecraft:crosshair", "minecraft:hotbar", "minecraft:player_health", "minecraft:food_level",
+                 "yes_steve_model:ysm_extra_player", "yes_steve_model:ysm_loading_state"} <= layers,
+                f"Host layers did not leave and return {layers}")
     if phase == "rejoin":
         frames.extend(("RUN", "SWAP", "BACK", "HOST", "witness", "witnessMap"))
         if client.name == "client":
@@ -260,7 +400,15 @@ def verify_guest(client, phase, reference, size, without_maps, previous):
         require((blocked == 0) == (phase in ("apart", "rejoin")), f"Unexpected name events {row}")
 
 
-def run(instance, case, size, baseline, without_maps, revisit, pair):
+def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False,
+        editors=False, recordings=False, jump=False, observe=False):
+    require(not recordings or editors and (RECORDINGS / "sounds.tsv").is_file(),
+            "Reloading local recordings needs --editors and the prepared sound library")
+    require(not observe or pair in ("rounds", "apart"), "Observation needs two seats in rounds or apart")
+    require(not jump or navigation, "Jump checks require a navigation exercise")
+    require(not editors or navigation, "Editor input checks require a navigation exercise")
+    require(not without_host_ui or not pair, "Host UI controls use a single guest")
+    require(not navigation or not pair, "Navigation exercises use a single guest")
     require(not pair or not without_maps, "Use the full map pair for peer tests")
     require(os.name == "nt", "This distribution targets Windows x64")
     instance = instance.resolve(strict=True)
@@ -274,7 +422,8 @@ def run(instance, case, size, baseline, without_maps, revisit, pair):
     controls = profiles()
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
-    root, manifest, player = stage(instance, case, False, size, False, field=True, without_maps=without_maps)
+    root, manifest, player = stage(instance, case, False, size, False, field=True, without_maps=without_maps,
+                                   without_host_ui=without_host_ui)
     client = root / "client"
     previous = revisit_maps(client, revisit)
     if previous:
@@ -286,11 +435,21 @@ def run(instance, case, size, baseline, without_maps, revisit, pair):
         phases = ["first", "second"] if pair == "rounds" else [pair]
     print("Prepared field", case, flush=True)
     for phase in phases:
-        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest)
+        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors, recordings, jump, observe)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
-            verify_guest(guest, phase, reference, size, without_maps, previous)
+            verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation))
+        if navigation:
+            verify_paper(root, str(guest_id(player)), navigation, size)
+        if jump:
+            from verify_field_jump import verify_jump
+            verify_jump(root)
+        if editors:
+            verify_editors(root, size, recordings)
+        if observe:
+            from verify_observer import verify_observer
+            verify_observer(root, phase, size)
         if pair:
             audit_peers(root, phase, [str(guest_id(name)) for name in guests.values()])
         print(case, phase, "verified", flush=True)
@@ -301,9 +460,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("instance", type=Path)
     parser.add_argument("case")
-    parser.add_argument("--size", choices=["1280x720", "1920x1080"], default="1280x720")
+    parser.add_argument("--size", choices=["1280x720", "1920x1080", "2560x1600"], default="1280x720")
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--pair", choices=["rounds", "apart", "rejoin"], help="contest, split fields or live reconnect")
+    parser.add_argument("--navigation", choices=["bare", "wrong", "depot"], help="solo carried chart and compass")
+    parser.add_argument("--observe", action="store_true", help="compare server and witness poses offline")
+    parser.add_argument("--jump", action="store_true", help="check Space and Tab through the authoritative field")
+    parser.add_argument("--recordings", action="store_true", help="load the prepared local recording bank, still muted")
+    parser.add_argument("--editors", action="store_true", help="check editor inputs and resource reload on the bag page")
+    parser.add_argument("--without-host-ui", action="store_true", help="omit magic, core and trial in this copy")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")
     options.add_argument("--without-maps", action="store_true", help="omit both Xaero jars from this copy only")

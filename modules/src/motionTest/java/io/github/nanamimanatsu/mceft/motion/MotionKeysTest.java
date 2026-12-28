@@ -10,6 +10,49 @@ import static org.junit.jupiter.api.Assertions.*;
 class MotionKeysTest {
     private final MotionKeys keys = new MotionKeys(TrialProfiles.TEST, signal -> {});
 
+    @Test void utilitySlotFiresOnReleaseOutsideMenus() {
+        var defaults = new MotionKeys(ControlProfile.defaults(), s -> {});
+        long clock = 1;
+        for (int slot : new int[]{4, 5, 6, 7, 8, 9, 0}) {
+            var name = "Alpha" + slot;
+            defaults.press(name, clock++);
+            assertEquals(-1, defaults.takeShortcut());
+            defaults.release(name, clock++);
+            assertEquals(slot, defaults.takeShortcut());
+            assertEquals(-1, defaults.takeShortcut());
+        }
+        defaults.press("Alpha4", clock++);
+        defaults.focus(MotionKeys.Focus.BAG);
+        defaults.release("Alpha4", clock++);
+        defaults.press("Alpha4", clock++);
+        defaults.release("Alpha4", clock++);
+        defaults.focus(MotionKeys.Focus.FIELD);
+        assertEquals(-1, defaults.takeShortcut());
+    }
+
+    @Test void menuAssignmentAndFieldUseCannotShareAKeyEdge() {
+        var defaults = new MotionKeys(ControlProfile.defaults(), s -> {});
+        assertEquals(List.of("G","U","1","2","3","4","5","6","7","8","9","0"), defaults.slotLabels());
+        defaults.press("Alpha5", 1);
+        defaults.focus(MotionKeys.Focus.BAG);
+        defaults.release("Alpha5", 2);
+        assertEquals(-1,defaults.takeBinding());
+        assertEquals(-1,defaults.takeShortcut());
+        defaults.press("Alpha0", 3);
+        defaults.release("Alpha0", 4);
+        assertEquals(0,defaults.takeBinding());
+        assertEquals(-1,defaults.takeBinding());
+        assertEquals(-1,defaults.takeShortcut());
+        defaults.press("Alpha7", 5);
+        defaults.focus(MotionKeys.Focus.FIELD);
+        defaults.release("Alpha7", 6);
+        assertEquals(-1,defaults.takeShortcut());
+        defaults.press("Alpha8", 7);
+        defaults.release("Alpha8", 8);
+        assertEquals(8,defaults.takeShortcut());
+        assertEquals(-1,defaults.takeBinding());
+    }
+
     @Test void onlyASingleReleaseToggles() {
         keys.press("C", 0);
         keys.press("C", 0);

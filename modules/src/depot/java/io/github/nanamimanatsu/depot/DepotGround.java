@@ -4,6 +4,9 @@ import io.github.nanamimanatsu.mceft.environment.MapLibrary;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.DoorBlock;
@@ -26,7 +29,7 @@ final class DepotGround {
 
     DepotGround(ServerLevel level) { this.level = level; }
 
-    void prepare(String name, DepotRoute route) throws IOException {
+    DepotSlope prepare(String name, DepotRoute route) throws IOException {
         boolean hall = route.hall();
         var root = level.getServer().getWorldPath(LevelResource.ROOT);
         var maps = new MapLibrary(root.resolve("mceft/maps"));
@@ -76,7 +79,8 @@ final class DepotGround {
                 put(x, 0, 1, STONE_BRICKS);
             }
         }
-        if (!hall) return;
+        if (route.slope()) return hill(route);
+        if (!hall) return null;
 
         for (int x = 3; x <= 10; x++) {
             for (int z = -2; z <= 2; z++) {
@@ -104,6 +108,55 @@ final class DepotGround {
             put(3, 1, z, door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
             put(3, 2, z, DARK_OAK_PLANKS);
         }
+        return null;
+    }
+
+    private DepotSlope hill(DepotRoute route) {
+        var slope = new DepotSlope();
+        for (int z = -1; z <= 1; z++) {
+            if (route == DepotRoute.STAIRS) {
+                for (int x = 2; x <= 6; x++) {
+                    int halves = 3 - Math.abs(x - 4);
+                    if (halves >= 2) put(x, 0, z, DIRT);
+                    if (halves % 2 == 1) put(x, halves / 2, z, SMOOTH_STONE_SLAB);
+                }
+                for (int x = 7; x <= 12; x++) slope.mark(level, x, Y, z);
+                // This obstacle is on a marked, level stretch, not part of its walkable surface.
+                put(9, 0, z, DIRT);
+                put(10, 0, z, DIRT);
+            } else {
+                for (int x = 0; x <= 14; x++) {
+                    int height = Math.max(0, Math.min(x, 13 - x) / 2);
+                    for (int h = 0; h < height; h++) put(x, h, z, DIRT);
+                    if (route == DepotRoute.GRADE) slope.mark(level, x, Y + height, z);
+                }
+            }
+        }
+        return route == DepotRoute.RAW ? null : slope;
+    }
+
+    void checkSlope(ServerPlayer player, DepotSlope slope) {
+        var box = new AABB(1.35, Y, .2, 1.95, Y + 1.8, .8);
+        var step = new Vec3(.1, 0, 0);
+        if (slope.change(player, box, step) != 1
+                || slope.change(player, box.move(.1, 1, 0), step.scale(-1)) != -1
+                || slope.change(player, box.move(0, 0, .5), step.add(0, 0, .1)) != 1
+                || slope.change(player, box.move(0, 0, 1.3), step) != 0
+                || slope.change(player, box.move(0, .5, 0), step) != 0)
+            throw new IllegalStateException("Slope boundary, height or direction");
+        try {
+            put(1, 2, 0, STONE);
+            if (slope.change(player, box, step) != 0) throw new IllegalStateException("Low ceiling");
+            put(1, 2, 0, AIR);
+            for (var block : new Block[]{STONE, AIR}) {
+                put(2, 0, 0, block);
+                if (slope.change(player, box, step) != 0) throw new IllegalStateException("Changed support " + block);
+            }
+        } finally {
+            put(1, 2, 0, AIR);
+            put(2, 0, 0, DIRT);
+        }
+        Depot.LOG.info("Depot verified reverse, diagonal, edge, height, ceiling, replaced and missing support");
     }
 
     private void put(int x, int y, int z, Block block) {

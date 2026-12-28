@@ -39,6 +39,7 @@ public final class RaidStore implements AutoCloseable {
     private final SnapshotFile file;
     private InventorySnapshot snapshot;
     private List<Receipt> receipts;
+    private QuickSlots quickSlots;
 
     public static RaidStore create(Path directory, InventorySnapshot initial) throws IOException {
         Files.createDirectory(directory);
@@ -59,6 +60,7 @@ public final class RaidStore implements AutoCloseable {
             var saved = file.read();
             snapshot = saved.snapshot();
             receipts = saved.receipts();
+            quickSlots = saved.quickSlots();
         } catch (IOException | RuntimeException failure) {
             channel.close();
             throw failure;
@@ -70,15 +72,18 @@ public final class RaidStore implements AutoCloseable {
         return snapshot;
     }
 
+    synchronized QuickSlots quickSlots() { return quickSlots; }
+
     // Only the preparation service owns a standalone, single-profile store.
-    synchronized void saveStash(InventorySnapshot previous, InventorySnapshot next) throws IOException {
+    synchronized void saveStash(InventorySnapshot previous, InventorySnapshot next, QuickSlots bindings) throws IOException {
         if (snapshot() != previous || !previous.sessions().isEmpty() || previous.profiles().size() != 1
                 || previous.roots().size() != 1 || !next.profiles().equals(previous.profiles())
                 || !next.sessions().isEmpty() || !next.roots().keySet().equals(previous.roots().keySet())) {
             throw new IllegalStateException("Not the current standalone stash");
         }
-        file.write(next, receipts);
+        file.write(next, receipts, bindings);
         snapshot = next;
+        quickSlots = bindings;
     }
 
     public synchronized Optional<Result> settlement(UUID session) {
@@ -129,6 +134,7 @@ public final class RaidStore implements AutoCloseable {
         var updated = new ArrayList<>(receipts);
         updated.add(new Receipt(request, result));
         file.write(next, updated);
+        quickSlots = QuickSlots.EMPTY;
         snapshot = next;
         receipts = updated;
         return result;

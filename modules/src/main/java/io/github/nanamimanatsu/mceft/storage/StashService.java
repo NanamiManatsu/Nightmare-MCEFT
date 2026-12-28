@@ -27,24 +27,34 @@ public final class StashService implements AutoCloseable {
 
     public record Entry(UUID id, ItemTemplate template, int quantity, int charge, UUID container, Grid grid, String slot,
                         int remaining, int durability) {}
-    public record View(UUID session, long version, Layout layout, List<Entry> items) {
-        public View { items = List.copyOf(items); }
+    public record View(UUID session, long version, Layout layout, List<Entry> items, QuickSlots quickSlots) {
+        public View {
+            items = List.copyOf(items);
+            Objects.requireNonNull(quickSlots);
+        }
+        public View(UUID session, long version, Layout layout, List<Entry> items) {
+            this(session, version, layout, items, QuickSlots.EMPTY);
+        }
     }
     public record Reply(String status, View view) {}
     private record Session(UUID token, RaidStore store, PlayerProfile profile) {
         View view() {
             var s = store.snapshot();
             var root = s.root(profile.stashId());
-            var entries = s.items().values().stream().sorted(Comparator.comparing(i -> i.id().value())).map(i -> {
-                var p = s.placementOf(i.id());
-                return new Entry(i.id().value(), i.template(), i.quantity(), i.chargePercent().orElse(-1),
-                        p.parent() instanceof ItemId parent ? parent.value() : null,
-                        p.position() instanceof Grid grid ? grid : null,
-                        p.position() instanceof Placement.Slot slot ? slot.name() : null,
-                        i.remaining(), i.durability());
-            }).toList();
-            return new View(token, root.version(), root.layout(), entries);
+            var entries = entries(s);
+            return new View(token, root.version(), root.layout(), entries, store.quickSlots().retain(entries));
         }
+    }
+
+    private static List<Entry> entries(InventorySnapshot s) {
+        return s.items().values().stream().sorted(Comparator.comparing(i -> i.id().value())).map(i -> {
+            var p = s.placementOf(i.id());
+            return new Entry(i.id().value(), i.template(), i.quantity(), i.chargePercent().orElse(-1),
+                    p.parent() instanceof ItemId parent ? parent.value() : null,
+                    p.position() instanceof Grid grid ? grid : null,
+                    p.position() instanceof Placement.Slot slot ? slot.name() : null,
+                    i.remaining(), i.durability());
+        }).toList();
     }
 
     public StashService(Path directory, ItemCatalog catalog) {
@@ -99,8 +109,28 @@ public final class StashService implements AutoCloseable {
         var profile = session.profile;
         if (version != before.root(profile.stashId()).version()) return new Reply("stale", session.view());
         var inventory = new Inventory(withEquipmentSlots(before, profile.stashId()));
+        var bindings = session.store.quickSlots();
         try {
-            if (operator && "sample".equals(command) && version == 0 && before.items().isEmpty()) {
+            if (command.startsWith("bind ") || command.startsWith("unbind ")) {
+                var current = session.view();
+                var updated = binding(current, command);
+                if (updated.equals(current.quickSlots())) return new Reply("current", current);
+                var root = before.root(profile.stashId());
+                var changed = new InventoryRoot(root.id(), root.scope(), root.layout(), Math.incrementExact(version));
+                var next = new InventorySnapshot(before.profiles(), before.sessions().values(), List.of(changed),
+                        before.items().values(), before.placements().values());
+                session.store.saveStash(before, next, updated);
+                return new Reply("saved", session.view());
+            }
+            if (command.startsWith("quick ")) {
+                var args = command.split(" ", -1);
+                if (args.length != 4) throw new IllegalArgumentException("Malformed quick use");
+                var current = session.view();
+                var entry = current.quickSlots().resolve(Integer.parseInt(args[1]), current.items());
+                if (!QuickSlots.accessible(entry, current.items()) || !entry.id().toString().equals(args[2]))
+                    throw new IllegalArgumentException("Wrong bound item");
+                inventory.spend(profile.profileId(), new ItemId(entry.id()), Integer.parseInt(args[3]), 0, version);
+            } else if (operator && "sample".equals(command) && version == 0 && before.items().isEmpty()) {
                 sample(inventory, profile.stashId());
             } else {
                 edit(inventory, profile, version, command);
@@ -109,8 +139,21 @@ public final class StashService implements AutoCloseable {
         } catch (IllegalArgumentException | ConcurrentModificationException rejected) {
             return new Reply("rejected", session.view());
         }
-        session.store.saveStash(before, inventory.snapshot());
+        var next = inventory.snapshot();
+        if (!bindings.items().isEmpty()) bindings = bindings.retain(entries(next));
+        session.store.saveStash(before, next, bindings);
         return new Reply("saved", session.view());
+    }
+
+    private static QuickSlots binding(View view, String command) {
+        String[] args = command.split(" ", -1);
+        if (args.length != 3) throw new IllegalArgumentException("Malformed binding");
+        int key = Integer.parseInt(args[1]);
+        UUID id = UUID.fromString(args[2]);
+        if ("unbind".equals(args[0])) return view.quickSlots().remove(key, id);
+        var e = view.items().stream().filter(i -> i.id().equals(id)).findFirst().orElse(null);
+        if (!QuickSlots.accessible(e, view.items())) throw new IllegalArgumentException("Unavailable item");
+        return view.quickSlots().put(key, id);
     }
 
     // Upgrade legacy grid-only layouts in the private edit. Only a successful save publishes the change.

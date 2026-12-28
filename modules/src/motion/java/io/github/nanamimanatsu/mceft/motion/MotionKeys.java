@@ -15,7 +15,8 @@ public final class MotionKeys {
             "NextWalkPose", "PreviousWalkPose", "Next", "Previous", "LeanLockLeft", "LeanLockRight",
             "StepLeft", "StepRight", "ScopeZoomIn", "ScopeZoomOut", "NextMagazine", "PreviousMagazine",
             "ReloadWeapon", "QuickReloadWeapon", "ChangeAimScope", "LeftStance", "CheckChamber",
-            "Knife", "QuickKnife", "DropBackpack", "Jump", "Vaulting", "Prone", "Nidnod");
+            "Knife", "QuickKnife", "DropBackpack", "Jump", "Vaulting", "Prone", "Nidnod",
+            "Slot4", "Slot5", "Slot6", "Slot7", "Slot8", "Slot9", "Slot0");
     private final ControlRouter router;
     private final Consumer<ControlRouter.Signal> trace;
     private final List<Edge> edges = new ArrayList<>();
@@ -24,18 +25,34 @@ public final class MotionKeys {
     private ControlProfile profile;
     private double fraction;
     private int leanTap;
+    private int shortcut = -1, binding = -1;
+    private List<String> slotLabels;
     private boolean inventory, discard;
 
     public MotionKeys(ControlProfile profile, Consumer<ControlRouter.Signal> trace) {
         this.trace = trace;
         this.profile = profile;
+        slotLabels = slotLabels(profile);
         router = new ControlRouter(profile, this::enabled, this::signal);
     }
+
+    private static List<String> slotLabels(ControlProfile profile) {
+        return List.of("ThrowGrenade","Knife","SecondaryWeapon","PrimaryWeaponFirst","PrimaryWeaponSecond",
+                "Slot4","Slot5","Slot6","Slot7","Slot8","Slot9","Slot0").stream().map(name -> {
+            var button = profile.buttons().get(name);
+            if (button == null || button.options().isEmpty()) return "—";
+            String key = button.options().getFirst().label().replace("Alpha","");
+            if (key.matches("Mouse[0-9]")) return "Mb" + (key.charAt(5)-'0'+1);
+            return key.replace("LeftControl","Ctrl").replace("LeftShift","Shift").replace("LeftAlt","Alt");
+        }).toList();
+    }
+
+    public List<String> slotLabels() { return slotLabels; }
 
     private boolean enabled(String name) {
         return switch (focus) {
             case FIELD -> FIELD.contains(name);
-            case BAG -> name.equals("Inventory") || name.equals("ThrowItem");
+            case BAG -> name.equals("Inventory") || name.equals("ThrowItem") || FIELD.contains(name) && name.startsWith("Slot");
             case OTHER -> false;
         };
     }
@@ -43,10 +60,12 @@ public final class MotionKeys {
     public void select(ControlProfile next) {
         router.select(next, this::enabled);
         profile = next;
+        slotLabels = slotLabels(next);
         edges.clear();
         space.clear();
         fraction = leanTap = 0;
         inventory = discard = false;
+        shortcut = binding = -1;
     }
 
     public void focus(Focus next) {
@@ -123,6 +142,12 @@ public final class MotionKeys {
             return;
         }
         switch (event.name()) {
+            case "Slot4", "Slot5", "Slot6", "Slot7", "Slot8", "Slot9", "Slot0" -> {
+                if (phase == END) return;
+                int slot = event.name().charAt(4) - '0';
+                if (focus == Focus.BAG) binding = slot;
+                else if (focus == Focus.FIELD) shortcut = slot;
+            }
             case "Inventory" -> inventory = phase != END;
             case "ThrowItem" -> discard = phase != END;
             case "LeanLockLeft" -> add(id, phase == FIRE ? LEFT : phase == START ? HOLD_LEFT : RELEASE_LEFT);
@@ -152,6 +177,8 @@ public final class MotionKeys {
 
     public HeadLook.Angles mouse(double x, double y) { return HeadLook.mouse(profile, looking(), x, y); }
 
+    public int takeBinding() { int hit = binding; binding = -1; return hit; }
+    public int takeShortcut() { int hit = shortcut; shortcut = -1; return hit; }
     public boolean takeInventory() { boolean hit = inventory; inventory = false; return hit; }
     public boolean takeDiscard() { boolean hit = discard; discard = false; return hit; }
 

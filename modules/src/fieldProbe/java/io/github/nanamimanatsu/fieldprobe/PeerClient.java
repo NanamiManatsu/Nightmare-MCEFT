@@ -9,7 +9,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -50,10 +49,16 @@ public final class PeerClient {
     private final MotionKeys keys;
     private final ControlExercise controls;
     private final ControlExercise pack;
+    private final FieldNotebook book = new FieldNotebook();
+    private final NavigationExercise navigation;
+    private final JumpExercise jump;
+    private final PeerObservation observation;
     private final boolean personal;
+    private final ObservedBody observed = new ObservedBody();
     private Avatar avatar;
     private Bind binding;
     private Update view;
+    private PilotHud hud;
     private FieldFootsteps.Receiver ear;
     private Cue cue;
     private UUID lobbyToken;
@@ -69,6 +74,10 @@ public final class PeerClient {
         personal = selection == ControlFiles.Selection.PERSONAL;
         keys = new MotionKeys(profiles.select(selection), ignored -> {});
         controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal, phase) : null;
+        navigation = controls != null && Boolean.getBoolean("mceft.trial.paper")
+                ? new NavigationExercise(dir, controls, keys, book) : null;
+        jump = navigation != null && Boolean.getBoolean("mceft.trial.jump") ? new JumpExercise(dir, controls) : null;
+        observation = Boolean.getBoolean("mceft.trial.observe") ? new PeerObservation(dir, n) : null;
         // Each client runs its own movement script. A background window must not borrow OS focus
         // for that script. Exercise actual user input independently on both distribution clients.
         pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack")
@@ -81,16 +90,23 @@ public final class PeerClient {
         if (pack != null && controls == null) NeoForge.EVENT_BUS.addListener(this::facePeer);
         LOG.info("C9 client {} {} profile={}", phase, n, selection);
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
-                this::bind, this::receive, this::sound));
+                this::bind, this::receive, this::sound, gear -> book.receive(binding, gear)));
+        NeoForge.EVENT_BUS.addListener(book::render);
+        hud = new PilotHud(() -> view);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
+            observed.resize(event);
         });
     }
 
     private void facePeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
         // Only aim the replay camera. The server checks the original host pose and inventory.
         if (cue == LOBBY || cue == HOME || cue == ENTER) aimAtPeer(event);
+        if (cue == CLOSED && observation != null && observation.active() && !apart) {
+            aimAtPeer(event);
+            event.setPitch(18);
+        }
     }
 
     static void aimAtPeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
@@ -118,7 +134,7 @@ public final class PeerClient {
     private void receive(Update update) {
         if (update.cue() == LOBBY) lobbyToken = update.token();
         if (update.cue().ordinal() >= ENTER.ordinal() && update.cue().ordinal() < RETURN.ordinal()) {
-            if (binding == null || !binding.token().equals(update.token()) || update.ms() < ms) return;
+            if (!update.current(binding, ms)) return;
             ms = update.ms();
         }
         view = update;
@@ -139,6 +155,11 @@ public final class PeerClient {
     }
 
     private void release() {
+        hud.clear();
+        observed.clear();
+        binding = null;
+        if (navigation != null) navigation.release();
+        else book.clear();
         if (pack != null) pack.release();
         if (avatar != null) {
             avatar.release();
@@ -193,8 +214,10 @@ public final class PeerClient {
             if (cue == DONE) {
                 boolean sounds = apart && n == 2 ? duplicates + self + peer == 0
                         : duplicates == 1 && self > 0 && (apart || controls != null ? peer == 0 : peer > 0);
-                if (avatar != null || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
+                if (avatar != null || observed.active() || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
                     throw new IllegalStateException("Missing client evidence");
+                if (navigation != null) navigation.verifyMeters();
+                if (controls != null) Files.writeString(dir.resolve("layers.tsv"), hud.evidence(), StandardOpenOption.CREATE_NEW);
                 Files.writeString(dir.resolve("peer.ok"), phase, StandardOpenOption.CREATE_NEW);
                 LOG.info("C9 peer PASS seat={} self={} other={} duplicates={} lowEye={} peerVisible={}",
                         n, self, peer, duplicates, lowEye, sawPeer);
@@ -203,9 +226,13 @@ public final class PeerClient {
             } else if (cue == RETURN) {
                 release();
             } else if (cue == LOBBY || cue == HOME) {
-                if (cue == HOME) release();
+                if (cue == HOME) {
+                    if (age == 1) LOG.info("C9 home view yaw={} pitch={}", mc.player.getYRot(), mc.player.getXRot());
+                    release();
+                }
                 // The same cue may remain visible while the acknowledgement is in flight.
                 if (!proved && lobby(mc)) {
+                    LOG.info("C9 confirmed {} yaw={} pitch={}", cue, mc.player.getYRot(), mc.player.getXRot());
                     proved = true;
                     send(Op.READY, MotionInput.STOP);
                 }
@@ -243,7 +270,11 @@ public final class PeerClient {
 
     private boolean position(Minecraft mc) throws IOException {
         var p = mc.player;
-        if (!p.level().dimension().location().toString().equals(binding.dimension())) return false;
+        if (binding == null || !p.level().dimension().location().toString().equals(binding.dimension())) {
+            observed.clear();
+            return false;
+        }
+        observed.apply(mc, binding, view);
         if (avatar == null || FieldPilot.local != p) {
             FieldPilot.local = p;
             avatar = new Avatar(p);
@@ -256,7 +287,29 @@ public final class PeerClient {
         p.setXRot(view.pitch());
         p.setDeltaMovement(Vec3.ZERO);
         avatar.apply(view.height(), false, false);
-        if (mc.screen != null || !mc.level.hasChunkAt(DOOR) || !p.getInventory().isEmpty()) return false;
+        book.update(view.navigation(), view.yaw(), keys);
+        if (controls != null) {
+            if (controls.paused()) {
+                if (age % 80 == 0) LOG.info("C15 replay paused in {} focus={} screen={} overlay={}",
+                        cue, mc.isWindowActive(), mc.screen, mc.getOverlay());
+                send(Op.SAMPLE, MotionInput.STOP);
+                return false;
+            }
+            boolean interrupted = controls.interrupted();
+            if (!interrupted && navigation != null && cue == APPROACH && forward) {
+                navigation.interrupt(mc, view.x());
+                interrupted = controls.interrupted();
+            }
+            if (interrupted && forward) {
+                // Discard only the replay's stale W latch. The next step issues a new press if needed.
+                walk(false);
+                LOG.info("C15 replay released interrupted W at {} x={}", cue, view.x());
+                send(Op.SAMPLE, MotionInput.STOP);
+                return false;
+            }
+        }
+        if (mc.screen != null && !(mc.screen instanceof PaperScreen)) return false;
+        if (!mc.level.hasChunkAt(DOOR) || !p.getInventory().isEmpty()) return false;
         var actual = mc.level.getBlockState(DOOR);
         if (!actual.is(Blocks.OAK_DOOR) || actual.getValue(DoorBlock.OPEN) != view.door()) return false;
         var expected = apart || controls != null ? 1 : 2;
@@ -270,6 +323,7 @@ public final class PeerClient {
         double eye = camera.getPosition().y - view.y();
         if (cue == CROSS && view.height() < .1 && eye > 1 && eye < 1.32) lowEye = true;
         if (cue == ENTER && (!camera.isInitialized() || camera.getEntity() != p || eye < 1.35 || eye > 1.9)) return false;
+        if (cue == CROSS && view.exitMs() >= 1000 && controls != null) picture(mc, RETURN);
         if ((cue == ENTER && age >= 10) || cue == REVEAL && age >= 8 || cue == OBSERVE && age >= 6
                 || cue == CROSS && view.x() >= 6 && view.height() < .1) picture(mc, cue);
         if (pack != null && controls == null && cue == ENTER && age >= 6) pack.peerKeys(mc);
@@ -312,6 +366,7 @@ public final class PeerClient {
         walk(false);
         tap("Tab");
         if (!keys.takeInventory()) throw new IllegalStateException("Missing inventory binding");
+        if (!active) book.close(Minecraft.getInstance());
         bag = active;
         if (controls != null) controls.bag(active);
         else keys.focus(active ? MotionKeys.Focus.BAG : MotionKeys.Focus.FIELD);
@@ -327,15 +382,24 @@ public final class PeerClient {
         dropped = true;
     }
 
-    private void input(Minecraft mc) {
+    private void input(Minecraft mc) throws IOException {
         Op op = Op.SAMPLE;
         double x = view.x();
         switch (cue) {
             case ENTER -> {
-                if (age >= 12 && pictures.contains(ENTER) && (controls == null || controls.checkKeys(mc))) op = Op.READY;
+                if (age >= 12 && pictures.contains(ENTER)
+                        && (navigation != null ? navigation.enter(mc, view.grams()) : controls == null || controls.checkKeys(mc)))
+                    op = Op.READY;
             }
             case CLOSED -> {
-                if (n == 1) {
+                if (observation != null && observation.active()) {
+                    observation.advance(mc, view, this::tap);
+                } else if (jump != null && jump.active()) {
+                    jump.advance(mc, view, active -> {
+                        open(active);
+                        if (active) book.open(mc);
+                    });
+                } else if (n == 1) {
                     walk(true);
                     if (x > 2.69 && age >= 23) op = Op.OPEN;
                 }
@@ -347,6 +411,7 @@ public final class PeerClient {
                         .anyMatch(p -> p != mc.player && Math.abs(p.getX() - x) <= 1.24);
                 if (stop) {
                     open(true);
+                    if (controls != null) op = Op.BAG;
                     if (controls == null && owner && !apart && !dropped) {
                         discard();
                         op = Op.DROP;
@@ -354,8 +419,12 @@ public final class PeerClient {
                 } else walk(view.start());
             }
             case OBSERVE -> {
-                if (controls != null && age >= 4) controls.inspectBag(mc, x);
-                if (age >= (controls == null ? 10 : 14) && pictures.contains(OBSERVE)) op = Op.SEEN;
+                if (controls != null && age >= 4) {
+                    controls.inspectBag(mc, x);
+                    if (age == 4 && navigation == null) book.open(mc);
+                }
+                if (age >= (controls == null ? 10 : 14) && pictures.contains(OBSERVE)
+                        && (navigation == null || navigation.observe(mc, view.grams()))) op = Op.SEEN;
             }
             case REVEAL -> {
                 if (!bag || view.charge() != -1 && age > 1) throw new IllegalStateException("Unsearched charge");
@@ -375,7 +444,9 @@ public final class PeerClient {
                     rose = true;
                 }
                 boolean empty = owner && controls == null;
-                if (age > 2 && (view.grams() != (empty ? 0 : 930) || view.charge() != (empty ? -1 : 72)))
+                if (navigation != null) navigation.checkCarry(view.grams());
+                if (age > 2 && (navigation == null && view.grams() != (empty ? 0 : 930)
+                        || view.charge() != (empty ? -1 : 72)))
                     throw new IllegalStateException("Incorrect load on client");
                 if (x >= (n == 1 ? 13.5 : 12.3)) {
                     walk(false);
@@ -383,13 +454,11 @@ public final class PeerClient {
                 } else if (view.start() && (view.height() <= .1 || rose)) walk(true);
             }
         }
-        String status = bag ? "背包" : "行动";
-        mc.gui.setOverlayMessage(Component.literal("M3    " + status + "    " + view.grams() + " g    "
-                + Math.round(view.stamina()) + "    " + (view.charge() < 0 ? "" : view.charge() + "%")
-                + (view.exitMs() < 0 ? "" : "    撤离  " + (10_000 - view.exitMs()) / 1000.0 + " s")), false);
         var input = keys.sample(time());
+        if (cue == CLOSED && jump != null && jump.active()) jump.record(mc, view, input);
         if (bag && !input.blocked()) throw new IllegalStateException("Bag did not stop walking");
-        send(op, held || apart && n == 2 ? MotionInput.STOP : input);
+        boolean wait = apart && n == 2 && (cue != CLOSED || observation == null);
+        send(op, held || wait ? MotionInput.STOP : input);
     }
 
     private void send(Op op, MotionInput input) {

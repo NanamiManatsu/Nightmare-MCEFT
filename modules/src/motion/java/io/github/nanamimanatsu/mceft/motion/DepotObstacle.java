@@ -1,22 +1,34 @@
 package io.github.nanamimanatsu.mceft.motion;
 
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.function.Predicate;
 
 /** A server snapshot fixes the approach vector, while support and clearance are always queried live. */
 final class DepotObstacle implements Crossing.Space {
     private record Interval(double enter, double exit, double height) {}
     private static final double EPS = .00001;
-    private final ServerPlayer player;
+    private Entity player;
     final Vec3 heading;
     private final Vec3 feet;
     private final AABB bounds;
 
-    DepotObstacle(ServerPlayer player, float yaw) {
+    private Predicate<AABB> occupied;
+
+    void bind(Entity actor, Predicate<AABB> occupied) {
+        player = actor;
+        this.occupied = occupied;
+    }
+
+    private boolean vacant(AABB box) {
+        return player.level().noCollision(player, box) && !occupied.test(box);
+    }
+
+    DepotObstacle(Entity player, float yaw) {
         this.player = player;
         heading = new Vec3(0, 0, 1).yRot((float) -Math.toRadians(yaw));
         feet = player.position();
@@ -65,7 +77,7 @@ final class DepotObstacle implements Crossing.Space {
 
     @Override public boolean clear(Crossing.Point from, Crossing.Point to) {
         Vec3 start = offset(from);
-        return player.level().noCollision(player, bounds.move(start).expandTowards(offset(to).subtract(start)));
+        return vacant(bounds.move(start).expandTowards(offset(to).subtract(start)));
     }
 
     @Override public boolean supported(Crossing.Point end) {
@@ -73,6 +85,6 @@ final class DepotObstacle implements Crossing.Space {
         AABB pad = new AABB(centre.x - .03, centre.y - .01, centre.z - .03,
                 centre.x + .03, centre.y + EPS, centre.z + .03);
         return player.level().getBlockCollisions(player, pad).iterator().hasNext()
-                && player.level().noCollision(player, bounds.move(offset(end)));
+                && vacant(bounds.move(offset(end)));
     }
 }

@@ -1,0 +1,40 @@
+# M3 C22 · 联机起跳与开包
+
+2026-12-27 · [#166](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/166) · [动作验收表](action-interactions.md) · [跳跃参数依据](../docs/research/38-traversal.md)
+
+## 输入与判定
+
+个人方案的空格经游戏键盘入口进入 [Intent](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/PeerProtocol.java)。隔离场地试验协议升至 4，需同时重建并重启回环两端。每包普通边沿和空格合计最多 8 条。空格只传正整数按次编号、按下 / 松开 / 取消，松开附毫秒数。大于 600 毫秒统一传 601。拒收内部动作 JUMP、负时长、越界编码或把屏幕阻断与动作混在一起的包。
+
+[服务端](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/PeerPresses.java)先核对角色、场次、连接与包序，再以每刻一份输入推进。松开必须匹配尚未结束的按次，采用客户端记录和场地实际持有时间的较大者。两者任一超过 600 毫秒都不能短按起跳。客户端同刻发来的按下与松开可以成对，但不能指定落点、消耗或结果。只知道服务器观察到的按键时间，不能证明玩家物理按住了多久。
+
+按键失联、开包和失焦沿用停步规则。订阅更换后旧按次失效，新连接可从 1 重新编号。已离地的动作继续，未离地的准备取消。这里的更换订阅与离线留场单独测试。
+
+## 复跑
+
+Windows、JDK 21、Minecraft 1.21.1、NeoForge 21.1.265。用[既有整合包对照](pack-paper.md)中相同尺寸的基线和一份旧地图样本，替换下列本地案例名。脚本只读原实例。每次使用单个发行客户端、本机独立试验服和个人方案。首尾核对主项目物品、绑定和地图记录。录音库按 [C21](pack-editors.md) 准备，副本静音。
+
+```powershell
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE jump22a --baseline small16 --navigation depot --jump --editors --recordings --revisit fresh16
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE jump22b --size 1920x1080 --baseline large16 --navigation bare --jump
+py -B -X utf8 tools/check_field_pack.py $env:MCEFT_PACK_INSTANCE jump22c --baseline small16 --navigation wrong --jump --editors --recordings --revisit fresh16
+```
+
+[逐刻核对](../tools/verify_field_jump.py)使用副本的 `client/jump.tsv` 和 `server/jump.tsv`。客户端按收到的位置与体力记账。服务端每 50 毫秒记录一次实际移动、输入、碰撞、阶段、体力及接触次数。输入到达前默认停步，开包次数从收到首个按下算起。先跑起跳，再恢复走路、开门、失焦重按、开包读图、穿过矮顶、撤离和返回。
+
+## 本次结果
+
+| 场景 | 实际结果 |
+| --- | --- |
+| 按住 800 毫秒后松开 | 服务端判为长按，无起跳准备，无扣费 |
+| 短按后约 100 毫秒开包 | 准备中断一次，未离地，无扣费，关包不重放 |
+| 短按后首个离地回包开包 | 包内继续上升和下降，回到原位置，关包后继续下一次操作 |
+| 短按后首个着地回包开包 | 从收到落地结果时的 8 刻限制递减至 0，不重置、不补跳 |
+
+力量 0、耐力 10，负重低于首档门槛。两次有效短按分别准备 300 毫秒、扣 13.16 点身体体力。水平位置保持不变，脚底从 64 升至 64.3684375 再回到 64。原地竖直初速度 2.7 格/秒，重力 9.81 格/秒²。Minecraft 1.21.1 的 Entity.move 忽略长度平方不超过 10⁻⁷ 的位移，顶点一刻的 0.0001125 格落在该范围。两次落地都小于[当前 0.65 格接触门槛](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/step/StepCadence.java)，该段没有脚步或落地事件。听感和这条门槛的取舍留给声音复核。
+
+携带正确图、未带导航物品、带错图三轮的入场质量依次为 1081、930、1081 克，分别在 22.75、22.75、22.90 秒撤离。每轮收到本人接触 9 次，其他玩家 0 次，重复包拒绝 1 次。各轮另在临时副本构造 20 种错误记录，包含缺刻、错误按次、落点、资源、开包、重复接触和未恢复，均被检出。
+
+[输入边界用例](../modules/src/peerTest/java/io/github/nanamimanatsu/fieldprobe/PeerPressesTest.java)分别用两端时长验证 590、600、610 毫秒。前两组通过准备门槛，后一组拒绝。另测同刻按放、重复、乱序、取消、同刻开关包、输入断档、替换订阅、队列溢出和非法编码。
+
+仅覆盖回环和程序输入。真实丢包、手动按键、助跑与障碍、两人争落点、断线期间的物理状态、远端旁观和听感仍按 J1、J3、I1、N1 分项验收。未修改正式玩法、角色数值、声音库或整合包配置。
