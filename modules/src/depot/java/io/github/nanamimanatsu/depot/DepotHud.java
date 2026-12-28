@@ -2,6 +2,7 @@ package io.github.nanamimanatsu.depot;
 
 import io.github.nanamimanatsu.mceft.DepotBridge;
 import io.github.nanamimanatsu.mceft.TrailHud;
+import io.github.nanamimanatsu.mceft.QuickBar;
 import io.github.nanamimanatsu.mceft.environment.MapCourse.Phase;
 import io.github.nanamimanatsu.mceft.motion.MotionBody;
 import net.minecraft.client.Minecraft;
@@ -15,13 +16,14 @@ final class DepotHud {
     private static final int WHITE = 0xffeaf1ed, MUTED = 0xffafbfbe, GREEN = 0xffa4df88, GOLD = 0xffffca70;
 
     private static final TrailHud GAUGES = new TrailHud();
+    private static final QuickBar QUICK = new QuickBar();
 
     static void hideHost(RenderGuiLayerEvent.Pre event) {
         var mc = Minecraft.getInstance();
         TrailHud.hide(event, mc.isLocalServer() && DepotControls.owns(mc.player));
     }
 
-    static void clear() { GAUGES.clear(); }
+    static void clear() { GAUGES.clear(); QUICK.clear(); }
 
     static void draw(RenderGuiEvent.Post event) {
         var mc = Minecraft.getInstance();
@@ -40,6 +42,8 @@ final class DepotHud {
         MotionBody.State state = frame.body();
         if (!DepotControls.owns(mc.player)) return;
         var visit = DepotBridge.visit();
+        var inventory = DepotBridge.view();
+        if (inventory != null) QUICK.draw(g,DepotControls.slotLabels(),inventory,inventory.quickSlots(),-1);
         GAUGES.draw(g, state.height(), state.prone(), state.sprint(), state.walkSpeed() / frame.carry().walkBase(),
                 state.stamina(), state.capacity(), frame.traversal().hands(), frame.traversal().handsCapacity(),
                 visit != null && visit.phase() == Phase.COUNTDOWN ? visit.remaining() : -1);

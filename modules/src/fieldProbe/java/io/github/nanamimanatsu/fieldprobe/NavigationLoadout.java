@@ -19,6 +19,7 @@ import static io.github.nanamimanatsu.fieldprobe.TrialTeams.id;
 enum NavigationLoadout {
     OFF, BARE, WRONG, DEPOT;
 
+    static final int SLOT = 4;
     static final Parent.ItemId NEEDLE = new Parent.ItemId(id(61));
 
     static NavigationLoadout prepare(Path dir, String step) throws IOException {

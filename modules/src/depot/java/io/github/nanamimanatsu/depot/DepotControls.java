@@ -121,6 +121,8 @@ public final class DepotControls {
         }
     }
 
+    static java.util.List<String> slotLabels() { return active.keys.slotLabels(); }
+
     static String label() { return active == null ? "" : active.current == PERSONAL ? "P" : "B"; }
 
     private void select(ControlFiles.Selection which) {
@@ -157,12 +159,25 @@ public final class DepotControls {
         if (action == GLFW_RELEASE) keys.release(key, ms);
         if (keys.takeInventory()) {
             if (MC.screen == null) {
-                bag = DepotBridge.bag();
+                bag = DepotBridge.bag(keys.slotLabels(), -1);
                 MC.setScreen(bag);
             } else if (MC.screen == bag) {
                 bag.onClose();
             }
             syncFocus();
+            return true;
+        }
+        int binding = keys.takeBinding();
+        if (binding >= 0 && MC.screen == bag && bag instanceof io.github.nanamimanatsu.mceft.StashScreen screen)
+            return screen.bindHovered(binding);
+        int shortcut = keys.takeShortcut();
+        if (shortcut >= 0 && previousFocus == FIELD && MC.screen == null) {
+            var view = DepotBridge.view();
+            if (view != null && !DepotBridge.waiting() && view.quickSlots().resolve(shortcut,view.items()) != null) {
+                bag = DepotBridge.bag(keys.slotLabels(), shortcut);
+                MC.setScreen(bag);
+                syncFocus();
+            }
             return true;
         }
         if (keys.takeDiscard() && MC.screen == bag && bag instanceof DepotBag probe) {

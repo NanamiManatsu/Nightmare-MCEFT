@@ -1,6 +1,8 @@
 package io.github.nanamimanatsu.fieldprobe;
 
 import io.github.nanamimanatsu.mceft.FieldLabels;
+import io.github.nanamimanatsu.mceft.QuickBar;
+import java.util.List;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
 import io.github.nanamimanatsu.mceft.storage.StashService.View;
 import net.minecraft.client.Minecraft;
@@ -13,22 +15,27 @@ final class FieldNotebook {
     private final CarriedNavigation.Selection page = new CarriedNavigation.Selection();
     private final FieldLabels labels = new FieldLabels();
     private int direction;
-    private View view;
+    private final FieldShortcuts shortcuts = new FieldShortcuts();
+    private final QuickBar quick = new QuickBar();
+    private List<String> captions = QuickBar.DEFAULT;
 
     void receive(PeerProtocol.Bind binding, CarriedGear update) {
-        if (update.accepts(binding, view)) view = update.view();
+        shortcuts.receive(binding,update);
     }
 
     void update(CarriedNavigation access, float yaw, MotionKeys keys) {
-        page.update(access);
-        page.shortcut(keys.takeShortcut());
+        captions = keys.slotLabels();
+        page.update(shortcuts.update(access));
+        int key = keys.takeShortcut();
+        if (key >= 0 && Minecraft.getInstance().screen == null && FieldInput.owns())
+            page.shortcut(key);
         direction = CarriedNavigation.bearing(yaw);
     }
 
     void open(Minecraft mc) {
-        if (view == null || !FieldNavigation.inField()) throw new IllegalStateException("Missing carried equipment");
+        if (view() == null || !FieldNavigation.inField()) throw new IllegalStateException("Missing carried equipment");
         page.bag(true);
-        if (!(mc.screen instanceof PaperScreen)) mc.setScreen(new PaperScreen(page, () -> view));
+        if (!(mc.screen instanceof PaperScreen)) mc.setScreen(new PaperScreen(page, shortcuts, captions));
     }
 
     void close(Minecraft mc) {
@@ -38,19 +45,22 @@ final class FieldNotebook {
 
     void clear() {
         close(Minecraft.getInstance());
-        view = null;
+        shortcuts.clear();
+        quick.clear();
         page.update(CarriedNavigation.EMPTY);
         labels.clear();
     }
 
-    View view() { return view; }
+    View view() { return shortcuts.view(); }
     CarriedNavigation.Selection page() { return page; }
     int direction() { return direction; }
 
     void render(RenderGuiEvent.Post event) {
         var mc = Minecraft.getInstance();
-        if (!page.compass() || mc.screen != null || !FieldInput.owns() || mc.options.hideGui) return;
+        if (mc.screen != null || !FieldInput.owns() || mc.options.hideGui) return;
         var g = event.getGuiGraphics();
+        quick.draw(g,captions,view(),shortcuts.slots(),page.compass() ? page.access().compassSlot() : -1);
+        if (!page.compass()) return;
         var pose = g.pose();
         pose.pushPose();
         try {

@@ -3,6 +3,7 @@ package io.github.nanamimanatsu.mceft;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.nanamimanatsu.mceft.domain.Placement;
 import io.github.nanamimanatsu.mceft.storage.StashService;
+import io.github.nanamimanatsu.mceft.storage.QuickSlots;
 import io.github.nanamimanatsu.mceft.StashWindows.GridPreview;
 import io.github.nanamimanatsu.mceft.storage.StashService.Entry;
 import io.github.nanamimanatsu.mceft.storage.StashService.View;
@@ -29,6 +30,11 @@ public class StashScreen extends Screen {
     // A carried view is a separate, read-only feed. It never uses the lobby inbox or its session.
     private final Supplier<View> carried;
     private final boolean course;
+    private List<String> keyNames = QuickBar.DEFAULT;
+    private int directUse = -1;
+    private int pressedSlot = -1, hoverKey = -1;
+    private String quickHint = "";
+    private long quickUntil;
     private int grams;
     private final Map<String, Entry> equipped = new HashMap<>();
     private ContainerPanel panel = ContainerPanel.measure(0, 0, 0);
@@ -78,7 +84,57 @@ public class StashScreen extends Screen {
     protected void chart(GuiGraphics g,int mx,int my,int height) {}
     protected boolean chartClick(int x,int y) { return false; }
     protected boolean chartScroll(int x,int y,double delta) { return false; }
-    protected int compassKey() { return -1; }
+    protected final void keyNames(List<String> keys) { keyNames = List.copyOf(keys); }
+    protected QuickSlots bindings() { return last.quickSlots(); }
+    protected boolean canBind(Entry item) {
+        return carried == null && QuickSlots.accessible(item,last.items());
+    }
+
+    protected void setShortcut(int key, Entry item, boolean remove) {
+        if (carried != null) return;
+        String action = (remove ? "unbind " : "bind ") + key + " " + item.id();
+        PacketDistributor.sendToServer(Mceft.INBOX.begin(action));
+    }
+
+    private int shortcutAt(int x, int y) {
+        if (showMap() || windows.at(x,y) != null) return -1;
+        return QuickBar.slotAt(x,y,layout.height());
+    }
+
+    private void changeShortcut(int key, Entry item, boolean toggle) {
+        firstClick = null;
+        if (!QuickSlots.assignable(key) || !canBind(item)) {
+            quickHint = !QuickSlots.assignable(key) ? "该位置由武器或投掷物使用"
+                    : carried != null ? "此物品不可绑定" : "可绑定已装备胸挂内有余量的水壶";
+            quickUntil = net.minecraft.Util.getMillis() + 1800;
+            return;
+        }
+        quickUntil = 0;
+        boolean same = bindings().key(item.id()) == key;
+        if (toggle || !same) setShortcut(key,item,same);
+    }
+
+    /** A fresh key edge in the equipment page assigns an item, never uses it. */
+    public final boolean bindHovered(int key) {
+        if (!QuickSlots.assignable(key) || last == null || last != feed() || selected != null
+                || draft != null || menu != null || held != null || quickClick != null || showMap()
+                || windows.moving() || carried == null && Mceft.INBOX.waiting()) return false;
+        if (hovered == null) return false;
+        changeShortcut(key,hovered,true);
+        return true;
+    }
+
+    private void activateShortcut(int key) {
+        var item = bindings().resolve(key,last.items());
+        if (item != null && canBind(item) && carried == null)
+            draft = StashAmount.quick(key,item,layout.height());
+    }
+
+    /** Only the isolated course may open the amount dialog over the field. */
+    final void directUse(int key) {
+        if (!course || !QuickSlots.assignable(key)) throw new IllegalArgumentException("Not a course shortcut");
+        directUse = key;
+    }
     protected String mapHint() { return ""; }
     protected final int screenX(int x) { return layout.screenX(x); }
     protected final int screenY(int y) { return layout.screenY(y); }
@@ -97,6 +153,10 @@ public class StashScreen extends Screen {
         cancelDrag();
         layout = StashLayout.fit(width, height);
         chrome = new GearChrome(layout,font,labels);
+        if (directUse >= 0 && last == null && feed() != null) {
+            sync(feed());
+            activateShortcut(directUse);
+        }
         if (inspection!=null) inspection.fit(layout.height());
         equipmentScroll = Math.min(equipmentScroll, maxEquipmentScroll());
         if (last != null) {
@@ -108,6 +168,7 @@ public class StashScreen extends Screen {
     @Override public boolean isPauseScreen() { return false; }
 
     @Override public void onClose() {
+        if (directUse >= 0) { super.onClose(); return; }
         if (draft != null) { draft=null; return; }
         if (held != null || quickClick!=null) { cancelDrag(); return; }
         if (menu != null) { menu = null; return; }
@@ -198,6 +259,7 @@ public class StashScreen extends Screen {
     private void cancelDrag() {
         insertions.clear();
         held = null;
+        pressedSlot = hoverKey = -1;
         readPress = null;
         quickClick = null;
         dragging = false;
@@ -209,6 +271,7 @@ public class StashScreen extends Screen {
         dragging = true;
         firstClick = null;
         insertions.clear();
+        if (carried != null) return;
         for (var entry : last.items()) {
             if (entry.template().layout().grids().isEmpty()) continue;
             String command = held.insertInto(entry,last.items());
@@ -219,6 +282,12 @@ public class StashScreen extends Screen {
     private String insertionAt(int x,int y) {
         var entry = at(x,y);
         return entry==null ? null : insertions.get(entry.id());
+    }
+
+    private boolean validTarget(int x,int y) {
+        int key = shortcutAt(x,y);
+        if (key >= 0) return QuickSlots.assignable(key) && canBind(held.item());
+        return carried == null && dropCommand(x,y) != null;
     }
 
     private String dropCommand(int x,int y) {
@@ -255,7 +324,7 @@ public class StashScreen extends Screen {
         if (Math.abs(dragX-pressX)>=5 || Math.abs(dragY-pressY)>=5) {
             if (!dragging) prepareDrag();
         }
-        if (dragging) validDrop=dropCommand(dragX,dragY)!=null;
+        if (dragging) validDrop=validTarget(dragX,dragY);
         return true;
     }
 
@@ -272,6 +341,10 @@ public class StashScreen extends Screen {
             }
             return true;
         }
+        if (lobby() && mods == 0 && QuickSlots.assignable(key - GLFW_KEY_0)) {
+            hoverKey = key;
+            return true;
+        }
         if (held!=null && (key==GLFW_KEY_LEFT_CONTROL || key==GLFW_KEY_RIGHT_CONTROL)) {
             split=held.item().template().maxStack()>1;
             return true;
@@ -280,7 +353,7 @@ public class StashScreen extends Screen {
             if (held.item().template().rotatable()) {
                 held = held.rotate();
                 prepareDrag();
-                validDrop=dropCommand(dragX,dragY)!=null;
+                validDrop=validTarget(dragX,dragY);
             }
             return true;
         }
@@ -288,6 +361,11 @@ public class StashScreen extends Screen {
     }
 
     @Override public boolean keyReleased(int key,int scan,int mods) {
+        if (key == hoverKey && hoverKey >= 0) {
+            hoverKey = -1;
+            if (mods == 0) bindHovered(key - GLFW_KEY_0);
+            return true;
+        }
         if (held!=null && (key==GLFW_KEY_LEFT_CONTROL || key==GLFW_KEY_RIGHT_CONTROL)) {
             split=false;
             return true;
@@ -308,8 +386,25 @@ public class StashScreen extends Screen {
             if (button==0) windows.release();
             return true;
         }
+        if (pressedSlot >= 0) {
+            int key = pressedSlot;
+            pressedSlot = -1;
+            if (button == 0 && key == shortcutAt(layout.x(mx),layout.y(my)) && last == feed()
+                    && carried == null && !Mceft.INBOX.waiting()) activateShortcut(key);
+            return true;
+        }
+        if (button == 0 && dragging && held != null) {
+            int key = shortcutAt(layout.x(mx),layout.y(my));
+            if (key >= 0 || carried != null) {
+                if (key >= 0 && last == feed() && (carried != null || !Mceft.INBOX.waiting()))
+                    changeShortcut(key,held.item(),false);
+                cancelDrag();
+                return true;
+            }
+        }
         if (carried != null) {
             var hit=readPress;
+            held=null;
             readPress=null;
             if (button==0 && hit!=null && last==feed() && hit==at(layout.x(mx), layout.y(my))) selectOrOpen(hit);
             return true;
@@ -417,6 +512,14 @@ public class StashScreen extends Screen {
             if (showMap()) return chartClick(x,y);
         }
         if (showMap()) return true;
+        int key = shortcutAt(x,y);
+        if (key >= 0) {
+            firstClick = null;
+            var bound = bindings().resolve(key,last.items());
+            if (button == 1 && bound != null) changeShortcut(key,bound,true);
+            else if (button == 0 && bound != null) pressedSlot = key;
+            return true;
+        }
         var hit = at(x, y);
         if (button==1) {
             firstClick = null;
@@ -426,7 +529,15 @@ public class StashScreen extends Screen {
         if (carried != null) {
             // Match the release semantics of the stash without ever creating a move or quick-transfer.
             if (hit == null) firstClick = null;
-            else readPress = hit;
+            else {
+                readPress = hit;
+                if (canBind(hit)) {
+                    var s = surface(x,y);
+                    held = new GridDrag(hit,s.col(x)-hit.grid().x(),s.row(y)-hit.grid().y(),hit.grid().rotation());
+                    dragX=pressX=x;
+                    dragY=pressY=y;
+                }
+            }
             return true;
         }
         if (hit!=null && alt) {
@@ -536,7 +647,17 @@ public class StashScreen extends Screen {
         labels.draw(g,font,label,x,y,fontPx(g,size),color,true,false);
     }
 
-    private String name(Entry i) {
+    private String bindingHint(Entry item) {
+        if (!canBind(item)) return "";
+        int key = bindings().key(item.id());
+        if (key >= 0) return "  ·  再按 " + QuickBar.caption(keyNames,key) + " 解绑";
+        for (int n = 4; n <= 10; n++) {
+            if (!bindings().items().containsKey(n % 10)) return "  ·  按 " + QuickBar.caption(keyNames,n % 10) + " 绑定";
+        }
+        return "  ·  拖至快捷栏换绑";
+    }
+
+    static String name(Entry i) {
         return switch (i.template().key()) {
             case "mceft:depot_plan" -> "转运仓平面图";
             case "mceft:yard_plan" -> "货场平面图";
@@ -575,6 +696,16 @@ public class StashScreen extends Screen {
     @Override public void render(GuiGraphics g, int mx, int my, float partial) {
         var view = feed();
         if (view == null) { super.onClose(); return; }
+        if (directUse >= 0) {
+            if (draft == null || view != last || Mceft.INBOX.waiting()) { super.onClose(); return; }
+            var pose = g.pose();
+            pose.pushPose();
+            pose.translate(layout.left(),layout.top(),0);
+            pose.scale(layout.scale(),layout.scale(),1);
+            drawAmount(g,layout.x(mx),layout.y(my));
+            pose.popPose();
+            return;
+        }
         boolean reload = iconGeneration != StashIcons.generation();
         if (reload) {
             labels.clear();
@@ -605,24 +736,28 @@ public class StashScreen extends Screen {
         g.fillGradient(621,49,1216,bottom,0x14122630,0x52030607);
         g.fill(617,49,621,bottom,0x62111e26);
         frame(g,11,48,carried == null ? 1897 : 1213,bottom-48);
-        if (dragging) validDrop = dropCommand(dragX,dragY)!=null;
+        if (dragging) validDrop = validTarget(dragX,dragY);
         hovered = draft == null && menu == null && selected == null && !dragging && !windows.moving() ? at(x,y) : null;
         chrome.equipment(g,lobby(),grams);
         containers(g);
         if (carried == null) stash(g);
         chrome.navigation(g,back,x,y,lobby(),false,hasChart());
-        Entry compass=compassKey()<0?null:last.items().stream()
-                .filter(i -> i.template().key().equals("mceft:field_compass")).findFirst().orElse(null);
-        chrome.quickBar(g,compassKey(),compass);
+        int row = QuickBar.top(layout.height());
+        chrome.header(g,QuickBar.LEFT,row-26,128,"快捷栏",false);
+        int over = shortcutAt(x,y);
+        QuickBar.row(g,labels,keyNames,last,bindings(),QuickBar.LEFT,row,false,pressedSlot,over,
+                dragging ? validDrop ? 1 : -1 : 0);
         if (lobby()) chrome.footer(g);
         var target=dragging ? windows.at(dragX,dragY) : null;
-        if (dragging && target==null) previewCells(g,dragX,dragY,false);
+        if (carried == null && dragging && target==null && over < 0) previewCells(g,dragX,dragY,false);
         for (var window : windows.layers()) {
             containerWindow(g,window);
-            if (window==target) previewCells(g,dragX,dragY,true);
+            if (carried == null && window==target) previewCells(g,dragX,dragY,true);
         }
         if (dragging) preview(g,dragX,dragY);
-        if (!dragging && net.minecraft.Util.getMillis()<noSpaceUntil) {
+        if (!dragging && net.minecraft.Util.getMillis() < quickUntil) {
+            text(g,quickHint,650,55,1.7f,0xffffbd85);
+        } else if (!dragging && net.minecraft.Util.getMillis()<noSpaceUntil) {
             text(g,"没有可用空间，请检查装备容器或仓库",650,55,1.7f,0xffffbd85);
         } else if (carried == null && !dragging && (Mceft.INBOX.status().equals("rejected") || Mceft.INBOX.status().equals("stale"))) {
             text(g,"操作未完成，请检查槽位或仓库空间",650,55,1.7f,0xffffbd85);
@@ -641,8 +776,10 @@ public class StashScreen extends Screen {
             g.fill(x+16,48,x+w+16,78,0xf9000000);
             outline(g,x+16,48,w,30,EDGE);
             labels.draw(g,font,hint,x+27,55,px,DIM,false,false);
-        } else if (hovered != null) {
-            String label = name(hovered);
+        } else if (!dragging && selected == null && (hovered != null || bindings().resolve(over,last.items()) != null)) {
+            var item = hovered != null ? hovered : bindings().resolve(over,last.items());
+            String label = name(item) + (hovered != null ? bindingHint(item) :
+                    carried == null ? "  ·  左键使用  ·  右键解绑" : "  ·  右键解绑");
             int px = fontPx(g,1.75f);
             label = labels.fit(font,label,px,(int)(428*pixels(g)));
             int w = Math.round(labels.width(font,label,px)/pixels(g))+22;
@@ -755,10 +892,10 @@ public class StashScreen extends Screen {
         lines(g,x,y,w,h,color,1,1);
     }
 
-    private void lines(GuiGraphics g,int x,int y,int w,int h,int color,int cols,int rows) {
+    static void lines(GuiGraphics g,int x,int y,int w,int h,int color,int cols,int rows) {
         var pose = g.pose();
         var m = pose.last().pose();
-        float scale = (float)minecraft.getWindow().getGuiScale();
+        float scale = (float)net.minecraft.client.Minecraft.getInstance().getWindow().getGuiScale();
         int left = Math.round((m.m30()+x*m.m00())*scale);
         int top = Math.round((m.m31()+y*m.m11())*scale);
         int right = Math.round((m.m30()+(x+w)*m.m00())*scale);
@@ -892,9 +1029,14 @@ public class StashScreen extends Screen {
         int bottom = Math.round((m.m31()+(y+h)*m.m11())*gui)-3;
         int width = right-Math.round((m.m30()+x*m.m00())*gui)-3;
         int px = fontPx(g,1.5f);
+        int key = bindings().key(item.id());
+        String hotkey = key < 0 ? "" : labels.fit(font,QuickBar.caption(keyNames,key),px,Math.max(0,width-5));
+        int badge = hotkey.isEmpty() ? 0 : labels.width(font,hotkey,px)+5;
+        int labelWidth = width - (badge == 0 ? 0 : badge+2);
         String label = name(item);
-        if (labels.width(font,label,px) > width) {
+        if (labels.width(font,label,px) > labelWidth) {
             label = switch (item.template().key()) {
+                case "mceft:field_compass" -> "罗盘";
                 case "mceft:cell" -> "电池";
                 case "mceft:depot_plan", "mceft:yard_plan" -> "地图";
                 case "mceft:flask" -> "水壶";
@@ -907,7 +1049,11 @@ public class StashScreen extends Screen {
         pose.pushPose();
         pose.last().pose().identity().translation(0,0,m.m32()).scale(1/gui,1/gui,1);
         if (bottom-top >= 2*px+2) {
-            labels.draw(g,font,labels.fit(font,label,px,width),right,top,px,WHITE,true,true);
+            if (badge > 0) {
+                GearArt.mark(g,Mark.TAG_KEY,right-width,top,badge,px+3);
+                labels.draw(g,font,hotkey,right-width+2,top+1,px,0xff16202a,false,false);
+            }
+            if (labelWidth > 0) labels.draw(g,font,labels.fit(font,label,px,labelWidth),right,top,px,WHITE,true,true);
         }
         String amount = amount(item);
         if (!amount.isEmpty()) {

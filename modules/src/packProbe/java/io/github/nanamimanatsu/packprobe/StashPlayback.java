@@ -441,6 +441,7 @@ final class StashPlayback {
         picture("emptyGear");
         change("equip rig alone", () -> ctrl(ui.item(rig), GLFW_KEY_LEFT_ALT));
         picture("onlyRig");
+        quickSlots();
         change("equip bag and rig", () -> ctrl(ui.item(BAG), GLFW_KEY_LEFT_ALT));
         change("equip safe case", () -> ctrl(ui.item(SAFE), GLFW_KEY_LEFT_ALT));
         step("check loadout", () -> {
@@ -453,6 +454,71 @@ final class StashPlayback {
         change("return rig", () -> returnItem(new Point(678,187),root(5,0)));
         picture("onlyBag");
         change("return backpack", () -> returnItem(new Point(678,530),root(8,0)));
+    }
+
+    private void expectBinding(int number) {
+        Object actual = field(field(ui.state("last"),"quickSlots"),"items");
+        var expected = number < 0 ? java.util.Map.of() : java.util.Map.of(number,ui.id(WATER));
+        check(expected.equals(actual),"Quick slots " + actual + " expected " + expected);
+        check(mc.player.getInventory().selected == 3,"Assignment escaped into host hotbar");
+    }
+
+    private Point slot(int key) {
+        int height = (int)field(ui.state("layout"),"height");
+        return new Point(558+(key == 0 ? 11 : key+1)*70+32,height-89);
+    }
+
+    private void quickSlots() {
+        var first = new Point(822,198);
+        var second = new Point(885,198);
+        step("hover private stash", () -> mouse.move(ui.item(WATER)));
+        step("refuse private water", () -> ClientCheck.press(mc, GLFW_KEY_4));
+        change("flask into worn rig", () -> {
+            expectBinding(-1);
+            returnItem(ui.item(WATER),first);
+        });
+        step("aim at flask", () -> {
+            check(ui.hasParent(WATER,"field_rig"),"Flask missed worn rig");
+            mouse.move(first);
+        });
+        change("assign 4 by hover", () -> ClientCheck.press(mc,GLFW_KEY_4));
+        picture("quickFour");
+        step("drag binding", () -> {
+            expectBinding(4);
+            mouse.drag(first,slot(0),0);
+            check((boolean)ui.state("validDrop"),"Slot 0 not accepting flask");
+        });
+        picture("quickDrag");
+        change("release on 0", () -> mouse.release(0));
+        step("open assigned water", () -> {
+            expectBinding(0);
+            check(ui.hasParent(WATER,"field_rig"),"Binding moved the item");
+            mouse.click(slot(0),0,0);
+            check("40".equals(field(ui.state("draft"),"digits")),"Expected current resource");
+            escape();
+            check(ui.number(WATER,"remaining")==40,"Cancel spent water");
+            mouse.click(slot(0),0,0);
+        });
+        change("use 7 by assignment", () -> {
+            mc.screen.charTyped('7',0);
+            ClientCheck.press(mc,GLFW_KEY_ENTER);
+        });
+        step("confirm 33 left", () -> {
+            expectBinding(0);
+            check(ui.number(WATER,"remaining")==33 && ui.number(WATER,"durability")==100,"Wrong resource");
+            mouse.move(new Point(1150,120));
+        });
+        picture("quickUsed");
+        change("unbind by right click", () -> mouse.click(slot(0),1,0));
+        step("prepare rebind", () -> { expectBinding(-1); mouse.move(first); });
+        change("rebind 5", () -> ClientCheck.press(mc,GLFW_KEY_5));
+        change("same rig new cell", () -> { expectBinding(5); returnItem(first,second); });
+        change("back to stash", () -> { expectBinding(5); returnItem(second,root(0,0)); });
+        step("discard inaccessible binding", () -> {
+            expectBinding(-1);
+            mouse.click(slot(5),0,0);
+            check(ui.state("draft")==null,"Empty shortcut opened use");
+        });
     }
 
     private void returnItem(Point grip, Point destination) {

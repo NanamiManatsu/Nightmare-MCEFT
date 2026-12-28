@@ -96,6 +96,69 @@ class CarriedGearTest {
                 new CarriedGear(new StashService.View(TOKEN, 9, STASH, List.of())));
     }
 
+    private static CarriedGear compass(ItemId id, long version) {
+        var needle = new ItemInstance(id,new ItemTemplate("mceft:field_compass",1,
+                new Size(1,1),100,1,false,Layout.EMPTY),1,OptionalInt.empty(),0);
+        var stock = new Stock(ROOT,version,STASH,List.of(EQUIPMENT,grid(needle,PACK.id(),0),CHILD));
+        return CarriedGear.from(new InRaid(RECEIPT, stock),RAID,ACTOR,TOKEN);
+    }
+
+    @Test void localShortcutRequiresTheCorrectCarriedInstanceAndCurrentPermission() {
+        var bind = new PeerProtocol.Bind(ACTOR,TOKEN,ACTOR,RAID,"mceft_fields:west");
+        var allowed = new CarriedNavigation(CarriedNavigation.Chart.DEPOT,4);
+        var keys = new FieldShortcuts();
+        var other = compass(new ItemId(UUID.randomUUID()),8);
+        keys.receive(bind,other);
+        assertEquals(-1,keys.update(allowed).compassSlot());
+        assertFalse(keys.accepts(other.view().items().get(1)));
+        var correct = compass(NavigationLoadout.NEEDLE,9);
+        keys.receive(bind,correct);
+        assertEquals(allowed,keys.update(allowed));
+        var item = keys.slots().resolve(4,keys.view().items());
+        assertNotNull(item);
+        assertFalse(keys.accepts(correct.view().items().getFirst()));
+        keys.change(1,item,false);
+        assertEquals(allowed,keys.update(allowed));
+        keys.change(6,item,false);
+        assertEquals(6,keys.update(allowed).compassSlot());
+        assertEquals(4,correct.view().quickSlots().key(item.id()));
+        assertEquals(CarriedNavigation.EMPTY,keys.update(CarriedNavigation.EMPTY));
+        assertTrue(keys.slots().items().isEmpty());
+        assertFalse(keys.accepts(item));
+        keys.change(5,item,false);
+        assertEquals(6,keys.update(allowed).compassSlot());
+        keys.receive(bind,compass(NavigationLoadout.NEEDLE,10));
+        assertEquals(6,keys.update(allowed).compassSlot());
+        assertFalse(keys.accepts(item));
+        var fresh = keys.slots().resolve(6,keys.view().items());
+        keys.change(0,fresh,false);
+        assertEquals(0,keys.update(allowed).compassSlot());
+        keys.change(0,fresh,true);
+        keys.receive(bind,compass(NavigationLoadout.NEEDLE,11));
+        assertEquals(-1,keys.update(allowed).compassSlot());
+        assertTrue(keys.accepts(keys.view().items().get(1)));
+        keys.change(4,keys.view().items().get(1),false);
+        keys.receive(bind,compass(new ItemId(UUID.randomUUID()),12));
+        keys.receive(bind,correct);
+        assertEquals(-1,keys.update(allowed).compassSlot());
+        assertFalse(keys.accepts(fresh));
+        keys.clear();
+        assertNull(keys.view());
+        assertTrue(keys.slots().items().isEmpty());
+        assertEquals(-1,keys.update(allowed).compassSlot());
+    }
+
+    @Test void mismatchedCompassPresetAndTokenNeverGrantAccess() {
+        var m = compass(NavigationLoadout.NEEDLE,3);
+        var v = m.view();
+        assertThrows(IllegalArgumentException.class,() -> new CarriedGear(
+                new StashService.View(TOKEN,3,v.layout(),v.items(),v.quickSlots().put(4,PACK.id().value()))));
+        var keys = new FieldShortcuts();
+        keys.receive(new PeerProtocol.Bind(ACTOR,UUID.randomUUID(),ACTOR,RAID,"mceft_fields:west"),m);
+        assertNull(keys.view());
+        assertEquals(-1,keys.update(new CarriedNavigation(CarriedNavigation.Chart.DEPOT,4)).compassSlot());
+    }
+
     @Test void zoomKeepsPointerFixedAndResetsAtTheRailLimits() {
         var page = new PaperZoom();
         int h = 1200, y = PaperZoom.center(h), rail = PaperZoom.top(h);

@@ -324,7 +324,7 @@ def verify_screen(root, size, inventory):
         require((root / "client/inventory.tsv").is_file(), "Missing action trace")
         captures = ("full", "intoCase", "packed", "source", "green", "invalid", "nestedSlot") if equipped else (
             "context", "detail", "resized", "containerMenu", "containerDetail", "pack", "split", "hold", "nested", "use", "reload",
-            "emptyGear", "onlyRig", "allGear", "onlyBag")
+            "emptyGear", "onlyRig", "allGear", "onlyBag", "quickFour", "quickDrag", "quickUsed")
         for name in captures:
             verify_image(root / "client", name, width, height)
 

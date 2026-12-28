@@ -2,11 +2,12 @@ package io.github.nanamimanatsu.fieldprobe;
 
 import io.github.nanamimanatsu.mceft.FieldLabels;
 import io.github.nanamimanatsu.mceft.StashScreen;
-import io.github.nanamimanatsu.mceft.storage.StashService.View;
+import io.github.nanamimanatsu.mceft.storage.QuickSlots;
+import io.github.nanamimanatsu.mceft.storage.StashService.Entry;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
-import java.util.function.Supplier;
+import java.util.List;
 
 /** Shared equipment view plus a static plan. The plan has no world, roster, markers or live door state. */
 final class PaperScreen extends StashScreen {
@@ -15,14 +16,22 @@ final class PaperScreen extends StashScreen {
     private final FieldLabels labels = new FieldLabels();
     private final PaperZoom zoom = new PaperZoom();
 
-    PaperScreen(CarriedNavigation.Selection page, Supplier<View> feed) {
-        super(Component.literal("装备"), feed);
+    private final FieldShortcuts shortcuts;
+
+    PaperScreen(CarriedNavigation.Selection page, FieldShortcuts shortcuts, List<String> captions) {
+        super(Component.literal("装备"), shortcuts::view);
+        keyNames(captions);
         this.page = page;
+        this.shortcuts = shortcuts;
     }
 
     @Override protected boolean hasChart() { return page.access().chart() == CarriedNavigation.Chart.DEPOT; }
     @Override protected boolean showMap() { return page.map(); }
-    @Override protected int compassKey() { return page.access().compassSlot(); }
+    @Override protected QuickSlots bindings() { return shortcuts.slots(); }
+    @Override protected boolean canBind(Entry item) { return shortcuts.accepts(item); }
+    @Override protected void setShortcut(int key, Entry item, boolean remove) {
+        shortcuts.change(key,item,remove);
+    }
     @Override protected void map(boolean on) {
         if (page.map() != on) zoom.reset();
         page.showPlan(on);
@@ -34,6 +43,8 @@ final class PaperScreen extends StashScreen {
             case DEPOT -> "";
         };
     }
+    int[] sixthSlot() { return atPoint(1080, logicalHeight()-89); }
+
     int[] chartTab() { return tabCenter(true); }
     int[] atPoint(int x, int y) { return new int[]{screenX(x), screenY(y)}; }
 

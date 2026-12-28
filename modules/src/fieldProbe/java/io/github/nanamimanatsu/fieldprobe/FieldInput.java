@@ -78,6 +78,9 @@ public final class FieldInput implements AutoCloseable {
     private boolean edge(String name, int action) {
         if (action == GLFW_RELEASE && name != null) keys.release(name, time());
         if (action == GLFW_PRESS && name != null) keys.press(name, time());
+        int key = keys.takeBinding();
+        if (key >= 0 && bag && Minecraft.getInstance().screen instanceof PaperScreen paper)
+            paper.bindHovered(key);
         return true;
     }
 

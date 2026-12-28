@@ -607,6 +607,95 @@ class StashTest {
         assertEquals(right, enter(b));
     }
 
+    private View wornFlask() throws IOException {
+        var before = seed(a);
+        var rig = item(before, "field_rig");
+        var water = item(before, "flask");
+        var packed = send(before, "move "+water+" "+rig+" left 0 0 0").view();
+        assertEquals("rejected", send(packed, "bind 4 "+water).status());
+        return send(packed, "equip "+rig).view();
+    }
+
+    @Test void quickBindingIsAnAtomicReversibleReferenceAcrossRestart() throws IOException {
+        var v = wornFlask();
+        var water = item(v, "flask");
+        var bound = send(v, "bind 4 "+water).view();
+        assertEquals(v.version()+1, bound.version());
+        assertEquals(v.items(), bound.items());
+        assertEquals(Map.of(4, water), bound.quickSlots().items());
+        assertEquals("stale", send(v, "unbind 4 "+water).status());
+        assertEquals(bound, send(bound, "bind 4 "+water).view());
+
+        var zero = send(bound, "bind 0 "+water).view();
+        assertEquals(Map.of(0,water), zero.quickSlots().items());
+        var bytes = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var reply = new StashChannel.Response(UUID.randomUUID(),new StashService.Reply("saved",zero));
+            StashChannel.Response.CODEC.encode(bytes, reply);
+            assertEquals(reply, StashChannel.Response.CODEC.decode(bytes));
+        } finally { bytes.release(); }
+        service.close();
+        service = new StashService(dir, catalog);
+        var next = enter(a);
+        assertEquals(zero.quickSlots(), next.quickSlots());
+        assertEquals(zero.version(), next.version());
+        assertEquals("closed", send(zero, "quick 0 "+water+" 50").status());
+        assertTrue(send(next, "unbind 0 "+water).view().quickSlots().items().isEmpty());
+        assertTrue(enter(a).quickSlots().items().isEmpty());
+    }
+
+    @Test void quickUseFollowsOnlyAccessibleItemsAndDoesNotReplay() throws IOException {
+        var v = wornFlask();
+        var rig = item(v, "field_rig");
+        var water = item(v, "flask");
+        var bound = send(v, "bind 9 "+water).view();
+        var otherCell = send(bound, "move "+water+" "+rig+" right 0 0 0").view();
+        assertEquals(bound.quickSlots(),otherCell.quickSlots());
+        assertEquals("right",otherCell.quickSlots().resolve(9,otherCell.items()).grid().name());
+        String cmd = "quick 9 "+water+" 21";
+        var used = send(otherCell, cmd).view();
+        assertEquals(39,entry(used,water).remaining());
+        assertEquals(100,entry(used,water).durability());
+        assertEquals("stale",send(otherCell,cmd).status());
+        assertEquals(used, enter(a));
+        var floor = send(used, "unequip "+rig).view();
+        assertTrue(floor.quickSlots().items().isEmpty());
+        assertEquals("rejected",send(floor,cmd).status());
+        var worn = send(floor, "equip "+rig).view();
+        assertTrue(worn.quickSlots().items().isEmpty());
+        var bag = item(v, "canvas_pack");
+        var again = send(worn, "bind 9 "+water).view();
+        var backpack = send(again, "equip "+bag).view();
+        var moved = send(backpack,"move "+water+" "+bag+" side 0 0 0").view();
+        assertTrue(moved.quickSlots().items().isEmpty());
+        assertEquals("rejected",send(moved,cmd).status());
+        assertEquals("rejected",send(moved,"bind 4 "+water).status());
+        var replaced = send(moved,"move "+water+" "+rig+" main 0 0 0").view();
+        var empty = send(send(replaced,"bind 4 "+water).view(),"quick 4 "+water+" 39").view();
+        assertEquals(0,entry(empty,water).remaining());
+        assertTrue(empty.quickSlots().items().isEmpty());
+        assertEquals("rejected",send(empty,"bind 4 "+water).status());
+    }
+
+    @Test void incorrectShortcutOrOwnerCannotSpendOrUnbind() throws IOException {
+        var v = wornFlask();
+        var water = item(v, "flask");
+        var other = seed(b);
+        var foreign = item(other, "flask");
+        var bound = send(v,"bind 6 "+water).view();
+        for (var cmd : List.of("bind 3 "+water,"bind 10 "+water,"bind -1 "+water,"bind 4 "+foreign,
+                "bind 4 "+item(v,"cell"), "bind x bad", "unbind 6 "+foreign, "unbind 4 "+water,
+                "quick 6 "+water+" 61", "quick 6 "+water+" 0", "quick 6 "+foreign+" 1",
+                "quick 5 "+water+" 1", "quick 6 "+water, "unbind 6")) {
+            assertEquals("rejected",send(bound,cmd).status(),cmd);
+            assertEquals(bound,enter(a));
+        }
+        assertEquals("closed",service.handle(b,false,bound.session(),bound.version(),"quick 6 "+water+" 1").status());
+        assertEquals(other,enter(b));
+        assertEquals(bound,enter(a));
+        assertTrue(send(bound,"use "+water+" 60").view().quickSlots().items().isEmpty());
+    }
+
     @Test void nestedMoveStaleReplayAndRestart() throws IOException {
         var v = seed(a);
         var bag = item(v, "canvas_pack");

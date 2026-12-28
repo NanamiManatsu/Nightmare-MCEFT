@@ -225,7 +225,7 @@ final class PeerScenario implements PeerHost {
                 publishedGear = stock.version();
             }
             var load = FieldPilot.carry(stock);
-            var navigation = CarriedNavigation.from(state, room.pair.plan().map(), NavigationLoadout.NEEDLE, 4);
+            var navigation = CarriedNavigation.from(state, room.pair.plan().map(), NavigationLoadout.NEEDLE, NavigationLoadout.SLOT);
             int charge = stock.entries().stream().filter(e -> e.item().id().equals(CELL))
                     .mapToInt(e -> e.item().chargePercent().orElseThrow()).findFirst().orElse(-1);
             if (this == receiver && cue == TAKE) {

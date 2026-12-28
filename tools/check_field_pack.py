@@ -200,6 +200,11 @@ def verify_paper(root, player, loadout, size):
     screens = ["paperKit", "bearing", "paperStart", "paperHall", "paperBag", "paperMenu", "paperDetail"]
     if loadout == "depot":
         screens.append("paperZoom")
+    if loadout != "bare":
+        screens.extend(["quickBind", "quickActive", "quickClear"])
+        require(table(client / "quick.tsv") == ["4\t6\t-1\t4"], "Incomplete quick slot assignment")
+    else:
+        require(not (client / "quick.tsv").exists(), "Shortcut without a carried compass")
     for name in screens:
         verify_image(client, name, *map(int, size.split("x")))
     expected = {"bare": "NONE\t-1\t930", "wrong": "OTHER\t4\t1081", "depot": "DEPOT\t4\t1081"}[loadout]

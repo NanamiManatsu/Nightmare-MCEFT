@@ -92,7 +92,7 @@ public final class Mceft {
             var view = INBOX.view();
             if (view != null) ENVIRONMENT.accept(view.session(), packet, Util.getMillis());
         });
-        var registrar = event.registrar("3").optional();
+        var registrar = event.registrar("4").optional();
         registrar.playToServer(StashChannel.Request.TYPE, StashChannel.Request.CODEC, this::request);
         registrar.playToClient(StashChannel.Response.TYPE, StashChannel.Response.CODEC, (packet, context) -> {
             if (!INBOX.accept(packet) || INBOX.showing() || packet.reply().status().equals("closed")) return;

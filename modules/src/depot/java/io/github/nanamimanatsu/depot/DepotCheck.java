@@ -23,7 +23,7 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
 final class DepotCheck {
-    private enum Stage { READY, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, AIRBORNE, LANE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
+    private enum Stage { READY, QUICK, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, AIRBORNE, LANE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
         FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
     private static String shot;
     private final DepotSession run;
@@ -36,6 +36,7 @@ final class DepotCheck {
     private DepotPostureCheck posture;
     private DepotAirCheck air;
     private DepotSideCheck lane;
+    private DepotQuickCheck quick;
     private int since, lastTick, bagStage, lastClick;
     private long lastPlayed;
     private int acceptedSteps, dispatches;
@@ -184,6 +185,11 @@ final class DepotCheck {
                 mc.gui.getChat().clearMessages(false);
                 require(frame.ground(), "feet not on a loaded support");
                 require(DepotControls.label().equals("P"), "replay must start on P");
+                if (route == ITEM && quick == null) {
+                    quick = new DepotQuickCheck();
+                    next(Stage.QUICK);
+                    return;
+                }
                 if (route == FLAT) {
                     tap(GLFW_KEY_F10);
                     require(DepotControls.label().equals("B"), "restore B");
@@ -211,6 +217,9 @@ final class DepotCheck {
                 beforeWalk = body.stamina();
                 key(GLFW_KEY_W, GLFW_PRESS);
                 next(Stage.WALK);
+            }
+            case QUICK -> {
+                if (shot == null && quick.step(mc, frame, name -> shot = name)) next(Stage.READY);
             }
             case LANE -> {
                 if (lane.step(mc, frame)) next(Stage.WALK);

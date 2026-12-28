@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import io.github.nanamimanatsu.mceft.domain.Parent;
 import io.github.nanamimanatsu.mceft.domain.Placement;
 import io.github.nanamimanatsu.mceft.storage.Admission.InRaid;
+import io.github.nanamimanatsu.mceft.storage.QuickSlots;
 import io.github.nanamimanatsu.mceft.storage.StashService;
 import io.github.nanamimanatsu.mceft.storage.StashService.Entry;
 import io.github.nanamimanatsu.mceft.storage.StashService.View;
@@ -47,6 +48,8 @@ record CarriedGear(View view) implements CustomPacketPayload {
                 throw new IllegalArgumentException("Not a carried grid item");
             }
         }
+        if (!view.quickSlots().equals(preset(view.items())))
+            throw new IllegalArgumentException("Invalid field quick slots");
         int before;
         do {
             before=reachable.size();
@@ -61,6 +64,15 @@ record CarriedGear(View view) implements CustomPacketPayload {
             if (space==null || grid.x()>space.width()-size.width() || grid.y()>space.height()-size.height())
                 throw new IllegalArgumentException("Outside carried container");
         }
+    }
+
+    private static QuickSlots preset(java.util.List<Entry> items) {
+        for (var entry : items) {
+            if (NavigationLoadout.NEEDLE.value().equals(entry.id()) && entry.template().revision() == 1
+                    && entry.template().key().equals("mceft:field_compass"))
+                return QuickSlots.EMPTY.put(NavigationLoadout.SLOT,entry.id());
+        }
+        return QuickSlots.EMPTY;
     }
 
     static CarriedGear from(InRaid raid,UUID raidId,UUID actor,UUID token) {
@@ -80,7 +92,7 @@ record CarriedGear(View view) implements CustomPacketPayload {
         }).toList();
         // In particular, the persistent stash root and its layout are never sent.
         var slots=new io.github.nanamimanatsu.mceft.domain.Layout(java.util.Map.of(),stock.layout().slots());
-        return new CarriedGear(new View(token,stock.version(),slots,items));
+        return new CarriedGear(new View(token,stock.version(),slots,items,preset(items)));
     }
 
     boolean accepts(PeerProtocol.Bind binding, View previous) {

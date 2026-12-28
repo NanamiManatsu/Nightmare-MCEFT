@@ -9,7 +9,7 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.UUID;
 
-/** Version 3. No profile ID, item definitions or trusted quantities in requests. */
+/** Version 4. No profile ID, item definitions or trusted quantities in requests. */
 public final class StashChannel {
     private static final Gson JSON = new Gson();
     public static final int COMMAND_LIMIT = 256;

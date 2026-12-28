@@ -1,7 +1,6 @@
 package io.github.nanamimanatsu.mceft;
 
 import io.github.nanamimanatsu.mceft.GearDrawing.Mark;
-import io.github.nanamimanatsu.mceft.storage.StashService.Entry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -16,7 +15,6 @@ final class GearChrome {
     private static final String[] TABS={"总览","装备","健康","自定义","技能","地图","任务","成就","转生"};
     private static final StashSymbols[] TAB_ICONS={PERSON,VEST,HEALTH,MASK,SKILL,PIN,TASK,CUP,RETURN};
     private static final StashSymbols[] FOOT_ICONS={PERSON,CART,MARKET,PRESET,BOOK,MAIL,SEARCH,BOX};
-    private static final String[] KEYS={"G","Mb5","1","2","3","4","5","6","7","8","9","0"};
     private static final String[] FOOT={"角色","商人","跳蚤市场","预设","手册","消息","调查","扩展包"};
     private static final int[] FOOT_W={83,83,115,83,83,83,83,83};
     private static final StashSymbols[] FILTERS={GRID,RIFLE,MAG,AMMO,HEALTH,FOOD,BLADE,GEAR,TAG,
@@ -53,23 +51,6 @@ final class GearChrome {
         int ink=selected ? 0xff1d2533 : hover ? GOLD : 0xffc7d9e1;
         TAB_ICONS[page].draw(g,x+22,16,22,ink);
         text(g,TABS[page],x+48,18,16,ink);
-    }
-
-    void quickBar(GuiGraphics g,int bound,Entry compass) {
-        int row=layout.height()-121;
-        header(g,558,row-26,128,"快捷栏",false);
-        for (int j=0;j<KEYS.length;j++) {
-            int x=558+j*70;
-            g.fill(x-2,row-2,x+67,row+67,0x66000000);
-            g.fillGradient(x,row,x+65,row+65,0xff0b0d0e,0xff222325);
-            g.renderOutline(x,row,65,65,0xff616565);
-            if (compass!=null && bound>=0 && KEYS[j].equals(Integer.toString(bound))) {
-                StashIcons.draw(g,compass.template(),x+6,row+6,54);
-                text(g,"指南针",x+14,row+65,12,DIM);
-            }
-            mark(g,Mark.TAG_KEY,x+2,row+2,j==1?38:22,22);
-            text(g,KEYS[j],x+5,row+5,14,0xff1c2326);
-        }
     }
 
     void footer(GuiGraphics g) {
