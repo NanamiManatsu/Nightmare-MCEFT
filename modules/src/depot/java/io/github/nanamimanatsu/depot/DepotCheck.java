@@ -24,7 +24,7 @@ import static org.lwjgl.glfw.GLFW.*;
 /** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
 final class DepotCheck {
     private enum Stage { READY, QUICK, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, AIRBORNE, LANE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
-        FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
+        FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, WEST_RUN, BRAKE, HOLD }
     private static String shot;
     static void picture(String name) { shot = name; }
     private final DepotSession run;
@@ -41,7 +41,7 @@ final class DepotCheck {
     private DepotQuickCheck quick;
     private int since, lastTick, bagStage, lastClick;
     private long lastPlayed;
-    private int acceptedSteps, dispatches;
+    private int acceptedSteps, dispatches, stops;
     private long firstHold = -1, sequence;
     private boolean stepUp, denied, sprint, openDoor, focusChecked, completed;
     private double stoppedAt, beforeWalk, afterWalk, heldLean;
@@ -140,6 +140,17 @@ final class DepotCheck {
         if (visit.step() != null) {
             var step = visit.step();
             require(step.sequence() >= sequence, "stale step");
+            if (step.sequence() > sequence && run.route == SIDE && stage == Stage.LANE
+                    && step.gait().equals("CROUCH")) {
+                require(frame.input().forward() != 0, "slide counted as crouch steps");
+            }
+            if (step.sequence() > sequence && run.route == WEST) {
+                if (step.gait().equals("STOP")) {
+                    require(stage == Stage.BRAKE && step.floor().equals("wood"), "unexpected stop");
+                    stops++;
+                }
+                if (stage == Stage.BRAKE) require(!step.gait().equals("WALK"), "phantom walk while braking");
+            }
             sequence = step.sequence();
             surfaces.add(step.floor());
             gaits.add(step.gait());
@@ -219,6 +230,12 @@ final class DepotCheck {
                     next(Stage.POSTURE);
                     return;
                 }
+                if (route == WEST) {
+                    key(GLFW_KEY_W, GLFW_PRESS);
+                    tap(GLFW_KEY_LEFT_SHIFT);
+                    next(Stage.WEST_RUN);
+                    return;
+                }
                 if (route.slope()) {
                     mc.player.setXRot(18);
                     hill = new DepotSlopeCheck(run);
@@ -257,6 +274,21 @@ final class DepotCheck {
                 beforeWalk = body.stamina();
                 key(GLFW_KEY_W, GLFW_PRESS);
                 next(Stage.WALK);
+            }
+            case WEST_RUN -> {
+                if (x < 8.45) {
+                    require(body.sprint() && frame.ground(), "need a flat sprint");
+                    key(GLFW_KEY_W, GLFW_RELEASE);
+                    next(Stage.BRAKE);
+                }
+            }
+            case BRAKE -> {
+                require(frame.ground(), "lost ground while braking");
+                if (age >= 16) {
+                    require(body.stopped() && !body.sprint() && stops == 1, "sprint must stop once");
+                    key(GLFW_KEY_W, GLFW_PRESS);
+                    next(Stage.WALK);
+                }
             }
             case WALK -> {
                 if (hill != null) hill.step(frame, mc.gameRenderer.getMainCamera().getPosition().y);
@@ -496,7 +528,14 @@ final class DepotCheck {
         saveTrace();
         long held = visit.millis() - firstHold;
         if (hill != null) hill.finish();
-        if (run.route == CRAWL) require(capturedProne && Files.exists(Depot.WORK.resolve("prone.png")), "prone HUD");
+        if (run.route == CRAWL) {
+            require(capturedProne && Files.exists(Depot.WORK.resolve("prone.png")), "prone HUD");
+            require(gaits.contains("CRAWL") && gaits.contains("CROUCH") && gaits.contains("WALK"),
+                    "missing crawl, crouch or walk contact");
+        }
+        if (run.route == SIDE) require(!gaits.contains("CRAWL"), "side roll counted as crawling");
+        if (run.route == WEST) require(stops == 1 && gaits.contains("RUN") && gaits.contains("WALK"),
+                "expected sprint, brake and walk");
         if (run.route == AIR) require(capturedHands && Files.exists(Depot.WORK.resolve("climb.png")), "climb HUD");
         require(firstHold >= 0 && held >= run.route.holdMs() && visit.phase() == Phase.EXTRACTED, "exit");
         require(stage == Stage.HOLD && run.frame.distance() >= 11, "insufficient travel");

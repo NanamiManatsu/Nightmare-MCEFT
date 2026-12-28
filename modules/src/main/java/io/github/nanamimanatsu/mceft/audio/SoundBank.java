@@ -14,6 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -66,11 +68,20 @@ public final class SoundBank {
     }
 
     public static SoundBank load(Path directory) throws IOException {
+        return load(directory, false);
+    }
+
+    /** The developer library and the bundled pack may use an adjacent, indexed reserve. */
+    public static SoundBank loadPack(Path active) throws IOException {
+        return load(active, active.getFileName() != null && active.getFileName().toString().equals("active"));
+    }
+
+    private static SoundBank load(Path directory, boolean indexed) throws IOException {
         if (Files.notExists(directory, NOFOLLOW_LINKS)) return EMPTY;
         if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw new IOException("音效目录无效");
         var loader = new Loader(directory);
         Files.walkFileTree(directory, Set.of(), 12, loader);
-        return loader.decode();
+        return loader.decode(indexed);
     }
 
     private static boolean valid(String key) {
@@ -178,7 +189,7 @@ public final class SoundBank {
             return result;
         }
 
-        SoundBank decode() throws IOException {
+        SoundBank decode(boolean indexed) throws IOException {
             var groups = new TreeMap<String, List<float[]>>();
             var bindings = bindings();
             int count = 0, attempts = 0, bytesLeft = MAX_BYTES, framesLeft = MAX_FRAMES;
@@ -232,7 +243,63 @@ public final class SoundBank {
                     warn("Vorbis 解码器不可用 " + name);
                 }
             }
+            if (indexed) {
+                try {
+                    count += crawls(groups, MAX_FILES - attempts, bytesLeft, framesLeft);
+                } catch (IOException ex) {
+                    warn("无法读取爬行录音索引");
+                }
+            }
             return new SoundBank(groups, count, warnings);
+        }
+
+        private int crawls(Map<String, List<float[]>> groups, int slots, int bytesLeft, int framesLeft) throws IOException {
+            Path index = root.resolveSibling("index.tsv");
+            Path reserve = root.resolveSibling("reserve");
+            if (!Files.isRegularFile(index, NOFOLLOW_LINKS) || !Files.isDirectory(reserve, NOFOLLOW_LINKS)) return 0;
+            String text = new String(read(index, 2 << 20), StandardCharsets.UTF_8);
+            if (text.startsWith("\ufeff")) text = text.substring(1);
+            int count = 0;
+            for (var item : CrawlRecordings.select(text, groups.keySet(), this::warn)) {
+                if (slots-- <= 0 || bytesLeft == 0 || framesLeft == 0) {
+                    warn("爬行录音超过音效库容量");
+                    break;
+                }
+                // Only a validated digest becomes a path. Never resolve either path string from the TSV.
+                Path path = reserve.resolve(item.hash() + ".wav");
+                try {
+                    var attr = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
+                    if (!attr.isRegularFile() || attr.size() > Math.min(bytesLeft, MAX_FILE_BYTES))
+                        throw new IOException("无效录音文件");
+                    byte[] bytes = read(path, (int) attr.size());
+                    bytesLeft -= bytes.length;
+                    byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+                    if (!HexFormat.of().formatHex(digest).equals(item.hash())) throw new IOException("录音校验失败");
+                    var clip = wave(bytes, framesLeft);
+                    var variants = new HashMap<Float, float[]>();
+                    for (var entry : item.gains().entrySet()) {
+                        float gain = entry.getValue();
+                        float[] audio = variants.get(gain);
+                        if (audio == null) {
+                            if (clip.length > framesLeft) {
+                                warn("爬行采样超过解码总量限制 " + item.name());
+                                break;
+                            }
+                            framesLeft -= clip.length;
+                            audio = gain == 1 ? clip : clip.clone();
+                            if (gain != 1) for (int i = 0; i < audio.length; i++) audio[i] *= gain;
+                            variants.put(gain, audio);
+                        }
+                        groups.computeIfAbsent(entry.getKey(), ignored -> new ArrayList<>()).add(audio);
+                    }
+                    count++;
+                } catch (IOException | IllegalArgumentException ex) {
+                    warn("无法载入爬行录音 " + item.name());
+                } catch (NoSuchAlgorithmException ex) {
+                    throw new IllegalStateException(ex);
+                }
+            }
+            return count;
         }
     }
 

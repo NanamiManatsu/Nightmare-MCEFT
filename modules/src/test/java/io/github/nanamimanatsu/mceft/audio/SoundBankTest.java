@@ -125,6 +125,69 @@ class SoundBankTest {
         }
     }
 
+    private static String reserved(Path dir, String source, int value) throws Exception {
+        var bytes = pcm(48000, 1, value);
+        var sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        Files.write(Files.createDirectories(dir.resolve("reserve")).resolve(sha + ".wav"), bytes);
+        return "footsteps/audio/" + source + ".wav\treserve/" + sha + ".wav\t" + sha + "\n";
+    }
+
+    @Test void indexedPackHonoursTheRealGroupKeysAndExplicitOverrides() throws Exception {
+        var active = Files.createDirectory(root.resolve("active"));
+        var table = reserved(root, "pronesoundbank/prone_concrete2", 16384)
+                + reserved(root, "pronesoundbank/prone_concrete1", 8192)
+                + reserved(root, "sounds/soil_prone_01", 4096)
+                + reserved(root, "sounds/prone_wood1", -8192)
+                + reserved(root, "sounds/bodydrop_concrete1", 512)
+                + reserved(root, "sounds/prone_metal_thin1", 256);
+        Files.writeString(root.resolve("index.tsv"), table);
+        assertEquals(0, SoundBank.load(active).count());
+        var bank = SoundBank.loadPack(active);
+        assertEquals(4, bank.count());
+        assertEquals(5, bank.keys().size());
+        assertTrue(bank.warnings().isEmpty());
+        assertEquals(.175f, bank.clip("steps/concrete/crawl", 0)[0]);
+        assertEquals(.35f, bank.clip("steps/concrete/crawl", 1)[0]);
+        assertSame(bank.clip("steps/wood/crawl", 0), bank.clip("steps/wood_thin/crawl", 0));
+        assertEquals(.0875f, bank.clip("steps/soil/crawl", 0)[0]);
+        assertEquals(.125f, bank.clip("steps/swamp/crawl", 0)[0]);
+        put("active/steps/wood/crawl.wav", pcm(48000, 1, 8192));
+        bank = SoundBank.loadPack(active);
+        assertEquals(.25f, bank.clip("steps/wood/crawl", 1)[0]);
+        assertEquals(-.25f, bank.clip("steps/wood_thin/crawl", 1)[0]);
+    }
+
+    @Test void invalidIndexDigestOrPathCannotSupplyAudioOrDisableOtherKeys() throws Exception {
+        var active = Files.createDirectory(root.resolve("active"));
+        var good = reserved(root, "sounds/prone_wood1", 8192);
+        var bad = reserved(root, "sounds/prone_grasslow_01", 4096);
+        Files.write(root.resolve(bad.split("\t")[1]), pcm(48000, 1, 2));
+        Files.writeString(root.resolve("index.tsv"), good + good + bad
+                + good.replace("wood1", "glass_01").replace("reserve/", "../reserve/"));
+        var bank = SoundBank.loadPack(active);
+        assertEquals(1, bank.count());
+        assertEquals(3, bank.warnings().size());
+        assertEquals(Set.of("steps/wood/crawl", "steps/wood_thin/crawl"), bank.keys());
+        assertFalse(bank.has("steps/grass/crawl"));
+        assertFalse(bank.has("steps/glass/crawl"));
+    }
+
+    @Test void optedInArchiveReadsOnlyIndexedCrawls() throws Exception {
+        var archive = root.resolve("pack.jar");
+        try (var fs = java.nio.file.FileSystems.newFileSystem(archive, Map.of("create", "true"))) {
+            var dir = Files.createDirectories(fs.getPath("/mceft/audio"));
+            Files.createDirectory(dir.resolve("active"));
+            Files.writeString(dir.resolve("index.tsv"), reserved(dir, "sounds/snow_prone_01", 8192));
+            Files.write(dir.resolve("reserve/other.wav"), pcm(48000, 1, 1));
+        }
+        try (var fs = java.nio.file.FileSystems.newFileSystem(archive)) {
+            var bank = SoundBank.loadPack(fs.getPath("/mceft/audio/active"));
+            assertEquals(1, bank.count());
+            assertEquals(.15f, bank.clip("steps/snow/crawl", 5)[0]);
+            assertTrue(bank.warnings().isEmpty());
+        }
+    }
+
     @Test void recordingGainIsAppliedExactlyOnceAcrossAliases() throws IOException {
         put("take.wav", pcm(48000, 1, 16384));
         Files.writeString(root.resolve("sounds.tsv"), "a\ttake.wav\t0.6\nb\ttake.wav\t0.6\n"

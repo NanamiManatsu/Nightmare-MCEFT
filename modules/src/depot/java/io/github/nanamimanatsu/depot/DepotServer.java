@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.depot;
 
+import io.github.nanamimanatsu.mceft.audio.step.StepCadence;
 import io.github.nanamimanatsu.mceft.motion.Loadout;
 import io.github.nanamimanatsu.mceft.motion.MotionDriver;
 import io.github.nanamimanatsu.mceft.storage.StashService;
@@ -39,6 +40,11 @@ public final class DepotServer {
     /** Vanilla travel would apply gravity a second time and discard the support used by StepSurface. */
     public static boolean drives(ServerPlayer player) {
         return current != null && player == current.player && current.run.active && !current.run.cancelled;
+    }
+
+    public static StepCadence.Sample contact(ServerPlayer player) {
+        var frame = drives(player) ? current.run.frame : null;
+        return frame != null && player.position().distanceToSqr(frame.feet()) < 1e-6 ? frame.contact() : null;
     }
 
     static void resize(EntityEvent.Size event) {
