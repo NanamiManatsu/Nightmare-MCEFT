@@ -37,6 +37,7 @@ public final class Depot {
     static final Path WORK = Path.of(System.getProperty("mceft.depot")).toAbsolutePath().normalize();
     static final Path SAVE = WORK.resolve("saves/depot");
     static final boolean CHECK = Boolean.getBoolean("mceft.depot.check");
+    static final int POSE_RATE = CHECK ? Integer.getInteger("mceft.depot.poseRate", 0) : 0;
     static volatile DepotSession session;
     static DepotRoute route = CHECK ? DepotRoute.FLAT : DepotRoute.EMPTY;
     static String message = "准备路线";
@@ -140,13 +141,14 @@ public final class Depot {
             if (idle) {
                 if (CHECK && check.restored(mc)) {
                     check = null;
-                    if (route == DepotRoute.WEST) {
+                    if (route == DepotRoute.WEST || POSE_RATE > 0 && route == DepotRoute.HEAVY_15) {
                         done = true;
                         Files.writeString(WORK.resolve("route.ok"), "passed\n");
                         LOG.info("Depot passed, controls restored");
                         mc.stop();
                     } else {
-                        if (attempt > 1) DepotCheck.tap(GLFW_KEY_F7);
+                        if (POSE_RATE > 0) route = DepotRoute.HEAVY_15;
+                        else if (attempt > 1) DepotCheck.tap(GLFW_KEY_F7);
                         DepotCheck.tap(GLFW_KEY_F6);
                     }
                 }
@@ -187,7 +189,8 @@ public final class Depot {
                 return;
             }
             if (CHECK && session.frame != null) {
-                if (attempt == 1) check.interruptWalk();
+                if (POSE_RATE > 0) check.pose(mc);
+                else if (attempt == 1) check.interruptWalk();
                 else check.step(mc, visit);
             }
             DepotControls.send();

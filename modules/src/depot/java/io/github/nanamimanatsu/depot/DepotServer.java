@@ -99,8 +99,12 @@ public final class DepotServer {
     }
 
     private void move() {
-        run.frame = motor.advance(run.input.take(), run.route.carry(equippedGrams), ignored -> false, slope);
-        run.trace.server(run.frame);
+        var input = run.input.take();
+        if (Depot.POSE_RATE > 0 && !input.keys().actions().isEmpty())
+            run.trace.record(run.trace.now(), "consume", input.keys().actions().toString());
+        var next = motor.advance(input, run.route.carry(equippedGrams), ignored -> false, slope);
+        run.trace.server(next);
+        run.frame = next;
     }
 
     private static void close() {
