@@ -58,6 +58,8 @@ final class AudioPreviewCommands {
         next.warnings().forEach(message -> LogUtils.getLogger().warn("MCEFT 音效 {}", message));
     }
 
+    static SoundBank loadedBank() { return bank; }
+
     static boolean hasStep(Surface surface, Gait gait) {
         return bank.has(StepMixer.key(surface, gait));
     }

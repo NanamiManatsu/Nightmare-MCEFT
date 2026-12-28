@@ -12,6 +12,11 @@ def wireTests = tasks.register('peerTest', Test) {
     description = 'Checks opt-in peer protocol framing, rejected inputs and recipient-only contacts.'
     testClassesDirs = sourceSets.peerTest.output.classesDirs
     classpath = sourceSets.peerTest.runtimeClasspath
+    def recordings = providers.environmentVariable('MCEFT_TEST_FIELD_AUDIO').orNull
+    if (recordings != null) {
+        inputs.dir(file(recordings)).withPropertyName('localFieldRecordings').withPathSensitivity(PathSensitivity.RELATIVE)
+        environment 'MCEFT_TEST_FIELD_AUDIO', file(recordings).absolutePath
+    }
     useJUnitPlatform()
 }
 check.dependsOn wireTests

@@ -131,8 +131,10 @@ final class PeerScenario implements PeerHost {
             checkHost();
             room = location;
             room.seats.add(this);
+            FieldPilot.checkContact(player, false);
             lease = PlayerBoundary.enter(player, store, session, room.site, room.run.key());
             pilot = new FieldPilot(store, player, session, room.run, room.site);
+            pilot.routeSteps();
             pilot.measure(room.run);
             var listener = pilot.listener();
             token = listener.subscription();
@@ -252,6 +254,7 @@ final class PeerScenario implements PeerHost {
                 if (this == b) check(home.stash().entries().size() == 6, "stash changed");
             }
             check(lease.finish() && !FieldPilot.drives(player), "movement still active");
+            FieldPilot.checkContact(player, false);
             player.connection.send(new ClientboundSetCarriedItemPacket(2));
             checkHost();
             exited = true;

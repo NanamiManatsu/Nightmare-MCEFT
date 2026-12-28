@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.mceft.audio;
 
 import io.github.nanamimanatsu.mceft.audio.output.AudioOutput;
+import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
 
 import java.util.Objects;
 import java.util.concurrent.locks.LockSupport;
@@ -47,6 +48,16 @@ public final class PreviewPlayer {
 
     public void start(MapAmbience source, String device, float gain, boolean paused) {
         start(new Request(source::nextChunk, device, true), gain, paused);
+    }
+
+    /** Stream only confirmed footsteps. Zero weather gain discards the previous block completely. */
+    public void startSteps(StepMixer source, String device, float gain) {
+        Objects.requireNonNull(source);
+        short[] block = new short[ListeningRoute.RATE / 50];
+        start(new Request(() -> {
+            source.mix(block, 0, 1);
+            return block;
+        }, device, true), gain, false);
     }
 
     private synchronized void start(Request next, float gain, boolean paused) {

@@ -15,7 +15,13 @@ public final class StepRouting {
         return trials != null && trials.has(player.getUUID()) && player.connection.hasChannel(StepChannel.TYPE);
     }
 
+    /** Isolated actors have no ordinary listeners. Only their step/landing calls are replaced. */
+    public interface Isolated {
+        boolean mceft$isolatedSteps();
+    }
+
     public static void vanillaContact(Entity entity, Runnable vanilla) {
+        if (entity instanceof Isolated actor && actor.mceft$isolatedSteps()) return;
         if (entity.level().isClientSide()) {
             if (!Mceft.MAP.ownsSteps(entity.getUUID())) vanilla.run();
             return;
