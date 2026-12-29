@@ -84,7 +84,8 @@ public final class PeerClient {
                 ? new ControlExercise(dir, new MotionKeys(profiles.select(selection), ignored -> {}), personal, phase)
                 : null;
         if (TransferWire.enabled(phase)) {
-            new TransferClient(bus, dir, phase, personal);
+            if (ReturnWire.enabled(phase)) new ReturnClient(bus, dir, phase, personal);
+            else new TransferClient(bus, dir, phase, personal);
             return;
         }
         if (phase.equals("rejoin")) {

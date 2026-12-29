@@ -48,6 +48,7 @@ interface PeerHost {
             throw new IllegalStateException("Cannot announce trial", ex);
         }
         com.mojang.logging.LogUtils.getLogger().info(server.getMaxPlayers() == 1 ? "M3 waiting for one local client {}" : "M3 waiting for two local clients {}", phase);
+        if (ReturnWire.enabled(phase)) return new ReturnTrial(server, phase, store, west, east);
         if (TransferWire.enabled(phase)) return new TransferTrial(server, phase, store, west, east);
         return phase.equals("rejoin") ? new RecoveryTrial(server, store, west, east)
                 : new PeerScenario(server, dir, phase, store, west, east);

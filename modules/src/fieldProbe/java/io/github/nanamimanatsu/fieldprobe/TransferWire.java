@@ -25,7 +25,7 @@ final class TransferWire {
     private static final int MAX_CHARS = 128 * 1024;
 
     static boolean enabled(String phase) {
-        return "scav".equals(phase) || "sort".equals(phase) || "scrap".equals(phase);
+        return "scav".equals(phase) || "sort".equals(phase) || "scrap".equals(phase) || ReturnWire.enabled(phase);
     }
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Request> host,

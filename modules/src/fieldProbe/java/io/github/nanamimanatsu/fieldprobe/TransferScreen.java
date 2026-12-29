@@ -23,6 +23,7 @@ final class TransferScreen extends Screen {
     }
 
     private final FieldLabels labels = new FieldLabels();
+    private final boolean fromMail;
     private final Consumer<Request> send;
     private final Map<Control, Box> controls = new EnumMap<>(Control.class);
     private final Map<UUID, Box> areas = new LinkedHashMap<>();
@@ -36,7 +37,12 @@ final class TransferScreen extends Screen {
     private int dx, dy, mx, my;
 
     TransferScreen(Page first, Consumer<Request> send) {
-        super(Component.literal("SCAV 物品转移"));
+        this(first, send, false);
+    }
+
+    TransferScreen(Page first, Consumer<Request> send, boolean fromMail) {
+        super(Component.literal(fromMail ? "回保物品整理" : "SCAV 物品转移"));
+        this.fromMail = fromMail;
         this.send = send;
         this.page = first;
     }
@@ -175,13 +181,17 @@ final class TransferScreen extends Screen {
     }
 
     private static String name(Entry entry) {
-        return switch (entry.template().key()) {
+        return name(entry.template().key());
+    }
+
+    static String name(String key) {
+        return switch (key) {
             case "mceft:canvas_pack" -> "帆布背包";
             case "mceft:cell" -> "便携电池";
             case "mceft:ceramic_bead" -> "陶珠";
             case "mceft:field_rig" -> "战术胸挂";
             case "mceft:flask" -> "水壶";
-            default -> entry.template().key();
+            default -> key;
         };
     }
 
@@ -261,8 +271,8 @@ final class TransferScreen extends Screen {
     private void contents(GuiGraphics g) {
         boolean sorting=page.sorting();
         if (sorting) {
-            text(g,"SCAV 装备",76,126,23,FAINT);
-            right(g,"剩余 "+page.remaining().size()+" 件",1027,126,21,FAINT);
+            text(g,fromMail ? "回保物品" : "SCAV 装备",76,126,23,FAINT);
+            right(g,fromMail ? "已领取" : "剩余 "+page.remaining().size()+" 件",1027,126,21,FAINT);
             g.fill(42,119,1060,852,0x70000000);
             g.fill(60,171,1053,846,0xb4000000);
             g.fill(53,165,1048,841,BLACK);
@@ -332,9 +342,9 @@ final class TransferScreen extends Screen {
     }
 
     private void finished(GuiGraphics g) {
-        text(g,"移交完成",76,148,30,TEXT);
+        text(g,fromMail ? "整理完成" : "移交完成",76,148,30,TEXT);
         g.fill(76,194,1028,196,BORDER);
-        text(g,"转入的物品已保存在仓库中。",76,238,25,FAINT);
+        text(g,fromMail ? "临时仓库已清空，可以返回收件箱。" : "转入的物品已保存在仓库中。",76,238,25,FAINT);
         if (page.payment()>0) {
             g.fill(76,311,1028,427,0xff182226);
             text(g,page.paid() ? "货款已领取" : "待领取货款",107,332,25,LIGHT);
@@ -342,7 +352,7 @@ final class TransferScreen extends Screen {
             right(g,page.payment()+" ₽",992,340,36,GOLD);
             if (!page.paid()) button(g,Control.COLLECT,776,451,252,"领取货款",true,false);
         }
-        button(g,Control.FINISH,776,776,252,"完成",true,false);
+        button(g,Control.FINISH,776,776,252,fromMail ? "返回收件箱" : "完成",true,false);
     }
 
     @Override public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
@@ -359,8 +369,8 @@ final class TransferScreen extends Screen {
         g.pose().pushPose();
         g.pose().translate(dx,dy,0);
         g.pose().scale(scale,scale,1);
-        text(g,"战局结束",48,41,36,TEXT);
-        text(g,"／   SCAV 物品转移",231,49,25,FAINT);
+        text(g,fromMail ? "收件箱" : "战局结束",48,41,36,TEXT);
+        text(g,fromMail ? "／   回保物品整理" : "／   SCAV 物品转移",231,49,25,FAINT);
         right(g,page.done() ? "已完成" : page.sorting() ? "请先整理" : "转移物品",1541,47,24,page.sorting() ? GOLD : LIGHT);
         g.fill(43,99,1557,101,BORDER);
         g.fill(42,119,1060,852,0xbb060b0f);
