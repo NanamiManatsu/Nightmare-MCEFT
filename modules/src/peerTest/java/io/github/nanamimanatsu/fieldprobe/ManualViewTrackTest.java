@@ -91,6 +91,21 @@ class ManualViewTrackTest {
         }
     }
 
+    @Test void closelySpacedFramesAfterAStallDoNotFreezeThenLeap() {
+        for (int i = 0; i < 10; i++)
+            track.accept(50L * i, 500 * MS, new Vec3(.2 * i, 0, 0));
+        // Frames from a walking interval, rounded to milliseconds relative to the burst.
+        int[] received = {72, 107, 172, 207, 273, 308, 374, 409};
+        for (int i = 0; i < received.length; i++)
+            track.accept(500L + 50L * i, (500 + received[i]) * MS, new Vec3(.2 * (10 + i), 0, 0));
+        double before = track.sample(959 * MS).x;
+        double between = track.sample(966 * MS).x;
+        track.accept(900, 974 * MS, new Vec3(3.6, 0, 0));
+        double after = track.sample(974 * MS).x;
+        assertEquals(.028, between - before, .009);
+        assertEquals(.032, after - between, .009);
+    }
+
     @Test void aBatchAfterAClientStallDoesNotLeaveAQueueOfOldFrames() {
         track.accept(0, 0, Vec3.ZERO);
         for (int i = 1; i <= 10; i++)

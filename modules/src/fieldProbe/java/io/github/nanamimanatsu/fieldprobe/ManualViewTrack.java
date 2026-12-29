@@ -33,8 +33,15 @@ final class ManualViewTrack {
                 // Allow pairs that straddle a tick. Three rapid arrivals indicate a backlog;
                 // don't carry its clock offset into the next several seconds of movement.
                 boolean close = now - received < STEP / 2;
-                if (close && together && expected > now) expected = now;
-                else expected += Math.clamp((now - expected) / 8, -MS, MS);
+                if (close && together && expected > now) {
+                    expected = now;
+                } else {
+                    // Estimate the latest arrival from a pair. Uneven spacing can use up to
+                    // 4 ms of slack, with no fixed delay on a regularly arriving stream.
+                    long skew = now - received - interval;
+                    long paired = now - skew / 2 + Math.min(4 * MS, Math.abs(skew) / 4);
+                    expected += Math.clamp((paired - expected) / 4, -MS, 2 * MS);
+                }
                 together = close;
             }
         }
