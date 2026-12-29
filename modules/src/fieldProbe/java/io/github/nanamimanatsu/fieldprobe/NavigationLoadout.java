@@ -25,7 +25,7 @@ enum NavigationLoadout {
     static NavigationLoadout prepare(Path dir, String step) throws IOException {
         var choice = valueOf(System.getProperty("mceft.trial.navigation", "OFF"));
         if (choice == OFF) return choice;
-        if (!"controls".equals(step)) throw new IllegalArgumentException("Use a fresh solo case");
+        if (!"controls".equals(step) && !"manual".equals(step)) throw new IllegalArgumentException("Use a fresh solo case");
         var file = Files.createDirectories(dir.resolve("templates")).resolve("navigation.json");
         try (var data = NavigationLoadout.class.getResourceAsStream("/mceft_fields/navigation.json")) {
             if (data == null) throw new IOException("Missing trial navigation templates");

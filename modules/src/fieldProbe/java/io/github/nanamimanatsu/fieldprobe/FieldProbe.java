@@ -37,7 +37,7 @@ public final class FieldProbe {
     private final boolean departure = java.util.Set.of("depart", "auditDeparture").contains(step);
     private final boolean boundary = departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private final boolean transfer = TransferWire.enabled(step);
-    private final boolean network = transfer || java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
+    private final boolean network = PeerHost.single(step) || java.util.Set.of("first", "second", "apart", "rejoin").contains(step);
     private final boolean handoff = "handoff".equals(step);
     private final boolean landing = "landing".equals(step);
     private final boolean motion = network || handoff || landing || "motion".equals(step);
@@ -94,6 +94,7 @@ public final class FieldProbe {
                 boolean again = java.util.Set.of("second", "sort", "scrap", "reclaim").contains(step);
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
                 if (step.equals("controls")) MaintenanceExercise.configure(store);
+                if (step.equals("manual")) await(store.maintenance().configure(ManualTrial.DURATION_MS));
                 if (!again) PeerHost.accounts(store, step).seed(dir, catalog,
                         step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation, transfer && !step.equals("postal"));
             } else if (motion) {
@@ -148,7 +149,9 @@ public final class FieldProbe {
         try {
             if (network && ticks % 20 == 0 && Files.exists(dir.resolveSibling("stop")))
                 throw new IllegalStateException("Trial cancelled");
-            check(++ticks < (network ? 5200 : 600), "trial timed out");
+            ticks++;
+            // Interactive sessions can stay at home after the round. The runner owns the stop signal.
+            if (!(peers instanceof ManualTrial)) check(ticks < (network ? 5200 : 600), "trial timed out");
             if (!trial.test(step)) return;
             passed = true;
         } catch (Exception | AssertionError failure) {
@@ -161,6 +164,7 @@ public final class FieldProbe {
     private String trialName() {
         if (ReturnWire.enabled(step)) return "Mail";
         if (transfer) return "SCAV";
+        if ("manual".equals(step)) return "C31";
         if ("controls".equals(step)) return "C15";
         if ("rejoin".equals(step)) return "C10";
         if (network) return "C9";

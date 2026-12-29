@@ -18,12 +18,12 @@ import java.util.function.Consumer;
 /** Development clients have the test script locally. The host only announces the current checkpoint. */
 final class PeerProtocol {
     enum Cue { LOBBY, ENTER, CLOSED, APPROACH, REVEAL, TAKE, CROSS, OBSERVE, RETURN, HOME, DONE, HOST, RUN, BACK, RESUME, SWAP }
-    enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN, BAG }
+    enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN, BAG, LEAVE }
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
                          Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps, Consumer<CarriedGear> gear) {
         var wire = event.registrar("7");
-        wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
+        event.registrar("9").playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
         // Only the contact payload acquired a new gait. Reject peers that cannot decode it.
@@ -159,6 +159,7 @@ final class PeerProtocol {
     /** The transport never accepts a location, item, time of day or chosen character from the client. */
     record Intent(UUID token, Cue cue, long serial, MotionInput input, float yaw, float pitch,
                   Op op, long version) implements CustomPacketPayload {
+        static final int MAX_EDGES = 8;
         static final Type<Intent> TYPE = key("intent");
         static final StreamCodec<FriendlyByteBuf, Intent> CODEC = StreamCodec.of((b, m) -> {
             b.writeUUID(m.token);
@@ -183,11 +184,11 @@ final class PeerProtocol {
             int forward = b.readByte(), right = b.readByte(), fine = b.readByte();
             boolean stopped = b.readBoolean();
             int count = b.readVarInt();
-            if (count < 0 || count > 8) throw new IllegalArgumentException("Too many edges");
+            if (count < 0 || count > MAX_EDGES) throw new IllegalArgumentException("Too many edges");
             var edges = new MotionInput.Action[count];
             for (int i = 0; i < count; i++) edges[i] = b.readEnum(MotionInput.Action.class);
             int size = b.readVarInt();
-            if (size < 0 || size > 8 - count) throw new IllegalArgumentException("Too many Space edges");
+            if (size < 0 || size > MAX_EDGES - count) throw new IllegalArgumentException("Too many Space edges");
             var space = new MotionInput.Space[size];
             for (int i = 0; i < size; i++) {
                 long id = b.readVarLong();
@@ -203,7 +204,7 @@ final class PeerProtocol {
         Intent {
             if (serial < 1 || version < 0 || !Float.isFinite(yaw) || !Float.isFinite(pitch)
                     || Math.abs(yaw) > 360 || Math.abs(pitch) > 90
-                    || input.actions().size() > 8 - input.space().size()
+                    || input.actions().size() > MAX_EDGES - input.space().size()
                     || input.actions().contains(MotionInput.Action.JUMP))
                 throw new IllegalArgumentException("Invalid route input");
             input = PeerPresses.onWire(input);
