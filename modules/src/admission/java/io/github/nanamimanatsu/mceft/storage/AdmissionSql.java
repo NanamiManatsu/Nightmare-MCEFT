@@ -21,6 +21,7 @@ final class AdmissionSql implements AutoCloseable {
 
     private static final int APPLICATION_ID = 0x4D434531; // MCE1
     private final Connection db;
+    volatile AdmissionMetrics metrics;
     private final int schemaVersion;
 
     boolean sharedLoot() { return schemaVersion >= 3; }
@@ -110,7 +111,10 @@ final class AdmissionSql implements AutoCloseable {
         execute("BEGIN IMMEDIATE");
         try {
             T result = work.run();
+            var sample = metrics;
+            long start = sample == null ? 0 : System.nanoTime();
             execute("COMMIT");
+            if (sample != null) sample.committed(System.nanoTime() - start);
             return result;
         } catch (SQLException | RuntimeException | Error failure) {
             try {

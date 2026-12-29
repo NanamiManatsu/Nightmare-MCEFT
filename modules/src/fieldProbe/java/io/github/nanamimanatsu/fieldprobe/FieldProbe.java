@@ -5,6 +5,7 @@ import io.github.nanamimanatsu.mceft.catalog.ItemCatalog;
 import io.github.nanamimanatsu.mceft.storage.AdmissionStore;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
@@ -40,7 +41,9 @@ public final class FieldProbe {
     private final boolean network = PeerHost.single(step) || java.util.Set.of("first", "second", "apart", "rejoin").contains(step);
     private final boolean handoff = "handoff".equals(step);
     private final boolean landing = "landing".equals(step);
-    private final boolean motion = network || handoff || landing || "motion".equals(step);
+    private final boolean pressure = "pressure".equals(step);
+    private long tickStart;
+    private final boolean motion = pressure || network || handoff || landing || "motion".equals(step);
     private PeerHost peers;
     private boolean passed, initializeLobby;
     private int ticks;
@@ -69,7 +72,11 @@ public final class FieldProbe {
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
         NeoForge.EVENT_BUS.addListener(this::open);
         NeoForge.EVENT_BUS.addListener(this::start);
-        NeoForge.EVENT_BUS.addListener(this::tick);
+        if (pressure) {
+            PressureLog.watchChunks();
+            NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, (ServerTickEvent.Pre event) -> tickStart = System.nanoTime());
+            NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::tick);
+        } else NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener(this::stopped);
     }
 
@@ -101,6 +108,7 @@ public final class FieldProbe {
                         step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation, transfer && !step.equals("postal"));
             } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
+                if (pressure) await(store.maintenance().configure(ManualTrial.DURATION_MS));
                 new CampaignTeams(store).seed(dir, catalog);
             } else if (boundary) {
                 boolean fresh = step.equals("isolate") || step.equals("cut") || step.equals("depart");
@@ -137,6 +145,11 @@ public final class FieldProbe {
             trial = peers::test;
             return;
         }
+        if (pressure) {
+            var scenario = new PressureTrial(server, store, west, east, dir);
+            trial = ignored -> scenario.tick(tickStart);
+            return;
+        }
         trial = landing ? new LandingScenario(server, store, west, east)::test
                 : handoff ? new HandoffScenario(server, store, west, east)::test
                 : motion ? new MotionScenario(server, store, west, east)::test
@@ -149,11 +162,13 @@ public final class FieldProbe {
     private void tick(ServerTickEvent.Post event) {
         if (trial == null) return;
         try {
+            if (pressure && ticks % 20 == 0 && Files.exists(dir.resolve("pressure.stop")))
+                throw new IllegalStateException("Pressure trial cancelled");
             if (network && ticks % 20 == 0 && Files.exists(dir.resolveSibling("stop")))
                 throw new IllegalStateException("Trial cancelled");
             ticks++;
             // Interactive sessions can stay at home after the round. The runner owns the stop signal.
-            if (!(peers instanceof ManualTrial)) check(ticks < (network ? 5200 : 600), "trial timed out");
+            if (!(peers instanceof ManualTrial)) check(ticks < (pressure ? 9600 : network ? 5200 : 600), "trial timed out");
             if (!trial.test(step)) return;
             passed = true;
         } catch (Exception | AssertionError failure) {
@@ -164,6 +179,7 @@ public final class FieldProbe {
     }
 
     private String trialName() {
+        if (pressure) return "C35";
         if (ReturnWire.enabled(step)) return "Mail";
         if (transfer) return "SCAV";
         if ("manual".equals(step)) return "C31";
