@@ -87,6 +87,9 @@ public final class FieldFootsteps {
         public long sequence() { return step().sequence(); }
         public boolean own() { return step().own(); }
         public Surface surface() { return step().surface(); }
+        public Gait gait() { return step().gait(); }
+        public long elapsedMs() { return step().elapsedMs(); }
+        public float gain() { return step().gain(); }
     }
 
     /** Only the receiving actor's subscription, map and clock are needed on the client. */

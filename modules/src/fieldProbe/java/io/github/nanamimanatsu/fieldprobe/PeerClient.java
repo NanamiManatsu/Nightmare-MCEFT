@@ -184,6 +184,11 @@ public final class PeerClient {
         }
         if (contact.sequence() != ++sequence || apart && (!contact.own() || n != 1))
             throw new IllegalStateException("Unexpected contact");
+        // Only the scripted single-player route needs a reproducible listening reference.
+        if (controls != null && contact.own()) {
+            LOG.info("M3 self step {} {} {} {} {}", contact.sequence(), contact.elapsedMs(),
+                    contact.surface(), contact.gait(), contact.gain());
+        }
         if (contact.own()) self++;
         else peer++;
     }

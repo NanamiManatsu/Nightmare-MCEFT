@@ -34,6 +34,17 @@ class FieldPlaybackTest {
                 own ? Surface.CONCRETE : Surface.WOOD, own ? Gait.WALK : Gait.RUN, own ? 1 : .4f, own));
     }
 
+    @Test void listeningReferenceKeepsTheAuthorizedContactValues() {
+        var own = contact(3, true);
+        assertEquals(150, own.elapsedMs());
+        assertEquals(Gait.WALK, own.gait());
+        assertEquals(Surface.CONCRETE, own.surface());
+        assertEquals(1f, own.gain());
+        var other = contact(4, false);
+        assertEquals(Gait.RUN, other.gait());
+        assertEquals(.4f, other.gain());
+    }
+
     @Test void oldPacketsAndMissingSamplesNeverReachTheOutput() {
         var starts = new AtomicInteger();
         var playback = new FieldPlayback(receiver(), new PreviewPlayer(d -> {
