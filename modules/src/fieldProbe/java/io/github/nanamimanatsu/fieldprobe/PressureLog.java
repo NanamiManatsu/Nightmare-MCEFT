@@ -46,6 +46,7 @@ final class PressureLog {
     private final StringBuilder ticks = new StringBuilder();
     private final StringBuilder samples = new StringBuilder();
     private final StringBuilder transitions = new StringBuilder("tick\tphase\tns\n");
+    private final StringBuilder windows = new StringBuilder();
     private int previous;
     private long last;
 
@@ -59,6 +60,12 @@ final class PressureLog {
     }
 
     void endTransition() { last = 0; }
+
+    void window(int slot, long begin, int bound) {
+        long finish = System.nanoTime();
+        windows.append(server.getTickCount()).append('\t').append(slot).append('\t').append(begin)
+                .append('\t').append(finish).append('\t').append(bound).append('\n');
+    }
 
     PressureLog(MinecraftServer server, Path dir, AdmissionMetrics meter) {
         this.server = server;
@@ -133,6 +140,9 @@ final class PressureLog {
         Files.writeString(dir.resolve("ticks.tsv"), ticks, CREATE_NEW);
         Files.writeString(dir.resolve("levels.tsv"), samples, CREATE_NEW);
         Files.writeString(dir.resolve("transitions.tsv"), transitions, CREATE_NEW);
+        if (!windows.isEmpty()) {
+            Files.writeString(dir.resolve("handover.tsv"), "tick\tslot\tbeginNs\tfinishNs\tbound\n" + windows, CREATE_NEW);
+        }
         Files.writeString(dir.resolve("end.ns"), Long.toString(nextStart), CREATE_NEW);
     }
 }

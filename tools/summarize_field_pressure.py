@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from check_field_pressure import MIB, MODES, WINDOWS, read, require, stats, verify
+from check_field_pressure import COMPARISONS, CYCLING, MIB, MODES, WINDOWS, read, require, stats, verify
 
 BUDGET_NS = 50_000_000
 
@@ -24,6 +24,7 @@ def aggregate(mode, directories):
     warm, count, _ = WINDOWS["full"]
     seen, runs, measured, grades, peaks = set(), [], [], Counter(), {}
     phases = defaultdict(list)
+    windows = []
     for root in directories:
         report = verify(root, mode, "full")
         require(report == json.loads((root / "pressure.json").read_bytes())
@@ -40,25 +41,35 @@ def aggregate(mode, directories):
         sample = read(root / "levels.tsv")[::len(report["levels"])][warm // 20:]
         bands = [min(r["heap"] for r in sample[i:i + 60]) / MIB for i in range(0, count // 20, 60)]
         closing = set()
-        if mode == "reuse":
+        if mode in CYCLING:
             for row in read(root / "transitions.tsv"):
                 if row["tick"] >= ticks[0]["tick"]:
                     closing.add(row["tick"])
                     phases[row["phase"]].append(row["ns"])
+        if mode in COMPARISONS:
+            windows.extend(report["windows"])
+            slow = sum(r["peakNs"] > BUDGET_NS for r in report["windows"])
+            last = report["final"]["peakNs"]
+        else:
+            slow = sum(r["tick"] in closing and r["totalNs"] > BUDGET_NS for r in ticks[:-1])
+            last = ticks[-1]["totalNs"] if closing else None
         runs.append({
             **{k: report[k] for k in ("seconds", "tps", "gcMs", "retired", "requests", "commits", "deliveries",
                                       "backlog", "longestWaitMs")},
             "warm": stalls(rows[:warm], ticks[0]["startNs"]),
             "sample": stalls(ticks, int((root / "end.ns").read_text())),
             "minuteLowMiB": [round(v, 1) for v in bands],
-            "handoverOver50": sum(r["tick"] in closing and r["totalNs"] > BUDGET_NS for r in ticks[:-1]),
-            "finalCloseMs": round(ticks[-1]["totalNs"] / 1e6, 4) if closing else None,
+            "handoverOver50": slow, "finalCloseMs": round(last / 1e6, 4) if last is not None else None,
         })
     require(runs, "No complete observations")
-    return {"mode": mode, "runs": runs, "ticks": len(measured), "grades": dict(grades), "peaks": peaks,
+    result = {"mode": mode, "runs": runs, "ticks": len(measured), "grades": dict(grades), "peaks": peaks,
             "measuredMs": {k: stats((r[k] for r in measured), 1e6) for k in measured[0]
                            if (k.endswith("Ns") and k != "startNs") or ":" in k},
             "phaseMs": {k: stats(values, 1e6) for k, values in phases.items()}}
+    if windows:
+        result["handoverMs"] = {k: stats((r[k] for r in windows), 1e6)
+                                for k in ("peakNs", "readyNs", "resumeNs", "commitNs", "maxCommitNs")}
+    return result
 
 
 if __name__ == "__main__":

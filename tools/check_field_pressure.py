@@ -17,7 +17,11 @@ from check_pack import EXPECTED, MODULES, fingerprint, require
 # players, field rooms, live bodies, suspended bodies
 MODES = {"empty": (0, 0, 0, 0), "home": (2, 0, 0, 0), "solo": (1, 1, 1, 0),
          "together": (2, 1, 2, 0), "apart": (2, 2, 2, 0), "offline": (1, 1, 2, 1),
-         "guard": (0, 1, 0, 0), "reuse": (2, 1, 2, 0)}
+         "guard": (0, 1, 0, 0), "reuse": (2, 1, 2, 0),
+         "batch": (2, 1, 2, 0), "spread": (2, 1, 2, 0)}
+COMPARISONS = {"batch", "spread"}
+CYCLING = {"reuse", *COMPARISONS}
+STAGES = (("settle", "return", "reset"), ("ready", "admit"), ("project",), ("bind1",), ("bind2",))
 WINDOWS = {"short": (100, 300, 100), "full": (2400, 6000, 600)}
 MIB = 1 << 20
 SITES = ("mceft_fields:west", "mceft_fields:east")
@@ -82,8 +86,8 @@ def observe(root, child, seconds):
 
 def expected_results(mode, window):
     warm, count, cycle = WINDOWS[window]
-    length = cycle if mode == "reuse" else warm + count
-    rounds = (warm + count) // length
+    rounds = (warm + count) // cycle if mode in CYCLING else 1
+    length = (warm + count) // rounds - (len(STAGES) if mode in COMPARISONS else 0)
     _, rooms, bodies, offline = MODES[mode]
     rows = []
     for site in range(rooms):
@@ -157,15 +161,27 @@ def verify_ticks(rows, end, mode, window, dimensions):
     online, rooms, bodies, offline = MODES[mode]
     require(len(rows) == warm + count, "Missing ticks")
     for index, row in enumerate(rows):
-        retired = (index + 1) // cycle if mode == "reuse" else 0
+        expected = MODES[mode]
+        minimum = rooms
+        retired = (index + 1) // cycle if mode in CYCLING else 0
+        if mode in COMPARISONS:
+            slot = index % cycle - (cycle - len(STAGES))
+            if slot >= 0:
+                retired += int(slot < len(STAGES) - 1)
+                minimum = 0
+                if index >= len(rows) - len(STAGES) or (slot == 0 and mode == "spread"):
+                    expected = MODES["home"]
+                require(row["deliveries"] == 0, "Movement during handover")
+            else:
+                require((row["requests"], row["commits"]) == (6, 1), "Unexpected movement work")
         require(row["tick"] == rows[0]["tick"] + index and (not index or
                 row["startNs"] > rows[index - 1]["startNs"]), "Discontinuous clock")
-        require((row["online"], row["rooms"], row["bodies"], row["offline"]) == MODES[mode]
+        require((row["online"], row["rooms"], row["bodies"], row["offline"]) == expected
                 and row["retired"] == retired, "Workload changed")
         require(all(n >= 0 for key, n in row.items() if key != "startNs")
                 and 0 < row["workNs"] <= row["totalNs"] and row["gameNs"] >= sum(row[d] for d in dimensions)
                 and row["gameNs"] > 0 and row["waiting"] <= 32, "Bad timing")
-        require(row["requests"] >= row["commits"] >= rooms and row["commitNs"] >= row["maxCommitNs"]
+        require(row["requests"] >= row["commits"] >= minimum and row["commitNs"] >= row["maxCommitNs"]
                 and (not row["commits"] or row["maxCommitNs"] > 0), "Missing durable update")
     data = rows[warm:]
     require(end > data[-1]["startNs"], "Missing last interval")
@@ -229,6 +245,60 @@ def transitions(rows, ticks, window):
     return {key: stats(values, 1e6) for key, values in points.items()}
 
 
+def handovers(rows, markers, ticks, mode, window):
+    """Compare whole windows, preserving both readiness and the actual gap until the next movement tick."""
+    warm, count, cycle = WINDOWS[window]
+    size = len(STAGES)
+    require(mode in COMPARISONS and len(ticks) == warm + count
+            and len(markers) == (warm + count) // cycle * size, "Incomplete handover windows")
+    phases = iter(rows)
+    points = {name: [] for stage in STAGES for name in stage}
+    windows = []
+    for turn, end in enumerate(range(cycle, warm + count + 1, cycle)):
+        span = ticks[end - size:end]
+        events = markers[turn * size:(turn + 1) * size]
+        final = end == len(ticks)
+        for slot, (tick, event) in enumerate(zip(span, events)):
+            bound = 0 if final else (2 if mode == "batch" else max(0, slot - 2))
+            begin, finish = event["beginNs"], event["finishNs"]
+            stop = tick["startNs"] + tick["totalNs"]
+            require((event["tick"], event["slot"], event["bound"]) == (tick["tick"], slot, bound)
+                    and stop - tick["workNs"] <= begin <= finish <= stop, "Invalid handover owner or timing")
+            groups = STAGES[:1] if final else STAGES
+            assigned = (groups if slot == 0 else ()) if mode == "batch" else groups[slot:slot + 1]
+            duration = 0
+            for group in assigned:
+                for name in group:
+                    row = next(phases, None)
+                    require(row and row["phase"] == name and row["tick"] == tick["tick"] and row["ns"] > 0,
+                            "Missing or reordered handover phase")
+                    duration += row["ns"]
+                    if end > warm:
+                        points[name].append(row["ns"])
+            require(duration <= finish - begin, "Handover phases exceed interval")
+            if not assigned:
+                require(tick["requests"] == tick["commits"] == 0, "Writer ran during idle handover tick")
+        requests = sum(r["requests"] for r in span)
+        commits = sum(r["commits"] for r in span)
+        require((requests, commits) == ((15, 5) if final else (56, 9)), "Handover work changed")
+        first = events[0]["beginNs"]
+        ready = events[0 if mode == "batch" else -1]["finishNs"]
+        peak = max(span, key=lambda r: r["totalNs"])
+        record = {"tick": span[0]["tick"], "peakTick": peak["tick"], "peakNs": peak["totalNs"],
+                  "requests": requests, "commits": commits, "commitNs": sum(r["commitNs"] for r in span),
+                  "maxCommitNs": max(r["maxCommitNs"] for r in span),
+                  "over50": sum(r["totalNs"] > 50_000_000 for r in span)}
+        if not final:
+            following = ticks[end]
+            resume = following["startNs"] + following["totalNs"] - following["workNs"]
+            require(first < ready < resume, "Input before both players were ready")
+            record.update(readyNs=ready - first, resumeNs=resume - first)
+        windows.append(record)
+    require(next(phases, None) is None, "Extra handover phase")
+    return {"transitionMs": {key: stats(values, 1e6) for key, values in points.items()},
+            "warmWindows": windows[:warm // cycle], "windows": windows[warm // cycle:-1], "final": windows[-1]}
+
+
 def process_stats(rows, start, last):
     data = [row for row in rows if start <= row["wallMs"] <= last]
     stamps = [start, *(r["wallMs"] for r in data), last]
@@ -242,7 +312,7 @@ def process_stats(rows, start, last):
 
 def verify(root, mode, window):
     warm, count, cycle = WINDOWS[window]
-    total = (warm + count) // cycle if mode == "reuse" else MODES[mode][1]
+    total = (warm + count) // cycle if mode in CYCLING else MODES[mode][1]
     setup = (root / "pressure.tsv").read_text().split()
     require(setup == [mode.upper(), str(warm), str(count), "4", str(2048 * MIB)], "Wrong process or sample")
     log = (root / "pressure.log").read_text(encoding="utf-8", errors="replace")
@@ -256,6 +326,8 @@ def verify(root, mode, window):
     report.update(verify_levels(read(root / "levels.tsv"), ticks, mode, window, dimensions))
     if mode == "reuse":
         report["transitionMs"] = transitions(read(root / "transitions.tsv"), ticks, window)
+    elif mode in COMPARISONS:
+        report.update(handovers(read(root / "transitions.tsv"), read(root / "handover.tsv"), ticks, mode, window))
     report.update(process_stats(read(root / "process.tsv"), ticks[warm]["wallMs"], ticks[-1]["wallMs"]))
     report.update(mode=mode, window=window, retired=total, grades=audit(root / "fields.sqlite", mode, window, total))
     return report

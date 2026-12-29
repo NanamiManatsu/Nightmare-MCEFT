@@ -44,7 +44,7 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def sample = providers.gradleProperty('fieldSample').getOrNull()
     if (step == 'pressure') {
         if (label == 'local' || host != 'true' || !(sample in ['short', 'full']) ||
-                !(load in ['empty', 'home', 'solo', 'together', 'apart', 'offline', 'guard', 'reuse']) ||
+                !(load in ['empty', 'home', 'solo', 'together', 'apart', 'offline', 'guard', 'reuse', 'batch', 'spread']) ||
                 providers.gradleProperty('fieldEffects').isPresent()) {
             throw new GradleException('Use check_field_pressure.py with a fresh isolated server')
         }
