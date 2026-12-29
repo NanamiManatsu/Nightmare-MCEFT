@@ -63,7 +63,7 @@ public final class Scav {
         }
     }
 
-    public record Panel(UUID actor, long revision, Stock remaining, Stock tray, Stock stash) {
+    public record Panel(UUID actor, long revision, Stock remaining, Stock tray, Stock stash, boolean fromMail) {
         public boolean sorting() { return !tray.entries().isEmpty(); }
     }
     public record Confirmation(UUID token, int instances, long proceeds) {}

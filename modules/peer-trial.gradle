@@ -43,7 +43,7 @@ tasks.register('fieldCheckJars') {
 
 // A development loopback exercise. Never point a local testing identity at an existing world.
 def phase = providers.gradleProperty('peerPhase').getOrElse('first')
-def single = phase in ['controls', 'scav', 'sort', 'scrap']
+def single = phase in ['controls', 'scav', 'sort', 'scrap', 'mail', 'reclaim', 'postal']
 def pack = single || providers.gradleProperty('peerPack').orNull == 'true'
 def label = providers.gradleProperty('peerCase').getOrElse('unset')
 def seat = providers.gradleProperty('peerSeat').getOrElse('1')
@@ -114,7 +114,7 @@ tasks.matching { it.name == 'runPeerServer' }.configureEach {
         def identity = users.join(',')
         def expected = users.collect { n -> [name: n, uuid: UUID.nameUUIDFromBytes(("OfflinePlayer:" + n).bytes).toString()] }
         server.mkdirs()
-        def previous = ['second':'first', 'sort':'scav', 'scrap':'scav'][phase]
+        def previous = ['second':'first', 'sort':'scav', 'scrap':'scav', 'reclaim':'mail'][phase]
         if (!previous) {
             if (config.exists() || list.exists() || marker.exists() || new File(server, 'trial').exists()
                     || new File(server, 'fields.sqlite').exists() || !marker.createNewFile())

@@ -130,14 +130,43 @@ public final class InsuranceStore {
         });
     }
 
+    public CompletionStage<Mailbox> mailbox(Session session) {
+        return store.submit(() -> {
+            var player = store.player(session);
+            lobby(player);
+            return ledger.mail.mailbox(player, clock.getAsLong());
+        });
+    }
+
+    public CompletionStage<Estimate> preview(Session session, Claim command) {
+        return store.submit(() -> {
+            var player = store.player(session);
+            lobby(player);
+            return ledger.mail.preview(player, command, clock.getAsLong());
+        });
+    }
+
+    public CompletionStage<Scav.Receipt> confirm(Session session, Estimate estimate) {
+        return claim(session, estimate.claim(), estimate);
+    }
+
     public CompletionStage<Scav.Receipt> claim(Session session, Claim command) {
+        return claim(session, command, null);
+    }
+
+    private CompletionStage<Scav.Receipt> claim(Session session, Claim command, Estimate estimate) {
         return store.submit(() -> {
             UUID player = store.player(session);
             var prior = ledger.mail.prior(player, command);
             if (prior.isPresent()) return prior.get();
             var receipt = sql.transaction(() -> {
                 lobby(player);
-                var result = ledger.mail.collect(player, command, clock.getAsLong(), () -> probe.accept(Cut.MOVED));
+                long now = clock.getAsLong();
+                if (estimate != null && !estimate.equals(ledger.mail.preview(player, command, now)))
+                    throw reject(VERSION_CHANGED);
+                var result = ledger.mail.collect(player, command, now, () -> probe.accept(Cut.MOVED));
+                if (estimate != null && (result.moved() != estimate.stored() || result.overflow() != estimate.overflow()))
+                    throw new SQLException("Unexpected insurance transfer");
                 admissions.audit();
                 probe.accept(Cut.CLAIMED);
                 return result;

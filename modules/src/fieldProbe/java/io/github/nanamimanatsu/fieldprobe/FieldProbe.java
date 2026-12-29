@@ -53,8 +53,14 @@ public final class FieldProbe {
             bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                     MaintenanceNotice.register(event, ignored -> {}));
         }
-        if (transfer) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
-                TransferWire.register(event, (p, m) -> { if (peers instanceof TransferTrial trial) trial.receive(p, m); }, ignored -> {}));
+        if (transfer) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
+            TransferWire.register(event, (p, m) -> {
+                if (peers instanceof TransferTrial trial) trial.receive(p, m);
+                else if (peers instanceof ReturnTrial trial) trial.receive(p, m);
+            }, ignored -> {});
+            if (ReturnWire.enabled(step)) ReturnWire.register(event,
+                    (p, m) -> { if (peers instanceof ReturnTrial trial) trial.receive(p, m); }, ignored -> {});
+        });
         else if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                 PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
                         ignored -> {}, ignored -> {}, ignored -> {}, ignored -> {}));
@@ -85,11 +91,11 @@ public final class FieldProbe {
             var navigation = NavigationLoadout.prepare(dir, step);
             var catalog = ItemCatalog.load(dir.resolve("templates"));
             if (network) {
-                boolean again = step.equals("second") || transfer && !step.equals("scav");
+                boolean again = java.util.Set.of("second", "sort", "scrap", "reclaim").contains(step);
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
                 if (step.equals("controls")) MaintenanceExercise.configure(store);
                 if (!again) PeerHost.accounts(store, step).seed(dir, catalog,
-                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation, transfer);
+                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation, transfer && !step.equals("postal"));
             } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);
@@ -153,6 +159,7 @@ public final class FieldProbe {
     }
 
     private String trialName() {
+        if (ReturnWire.enabled(step)) return "Mail";
         if (transfer) return "SCAV";
         if ("controls".equals(step)) return "C15";
         if ("rejoin".equals(step)) return "C10";

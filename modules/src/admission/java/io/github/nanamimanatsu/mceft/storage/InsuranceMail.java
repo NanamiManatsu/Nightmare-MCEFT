@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.mceft.storage;
 
 import com.google.gson.Gson;
+import io.github.nanamimanatsu.mceft.domain.ItemInstance;
 import io.github.nanamimanatsu.mceft.domain.Parent.ItemId;
 import io.github.nanamimanatsu.mceft.storage.Insurance.*;
 
@@ -35,10 +36,12 @@ final class InsuranceMail {
             """;
     private final AdmissionSql sql;
     private final HandoffLedger handoffs;
+    private final AdmissionInventory inventory;
 
-    InsuranceMail(AdmissionSql sql, HandoffLedger handoffs) {
+    InsuranceMail(AdmissionSql sql, HandoffLedger handoffs, AdmissionInventory inventory) {
         this.sql = sql;
         this.handoffs = handoffs;
+        this.inventory = inventory;
     }
 
     int deliver(long now) throws SQLException {
@@ -61,6 +64,47 @@ final class InsuranceMail {
         return List.copyOf(entries);
     }
 
+    /** Only fetch currently claimable originals. Uninsured neighbours and former owners are out of scope. */
+    private List<ItemInstance> attachments(UUID player, UUID batch, long now) throws SQLException {
+        return sql.list("""
+                SELECT i.* FROM return_batches b JOIN insured_raids r ON r.raid=b.raid
+                JOIN field_archive a ON a.batch=b.batch AND a.raid=b.raid
+                JOIN items i ON i.id=a.item AND i.root=r.vault
+                WHERE b.player=? AND b.batch=? AND b.delivered<=? AND b.expires>?
+                    AND a.claimed IS NULL AND a.burial IS NULL ORDER BY i.id
+                """, rs -> inventory.entry(rs).item(), player, batch, now, now);
+    }
+
+    Mailbox mailbox(UUID player, long now) throws SQLException {
+        var letters = new ArrayList<Letter>();
+        for (var d : sql.list(BATCHES + " WHERE b.player=? AND b.delivered<=? ORDER BY b.expires,b.batch",
+                Delivery::read, player, now)) {
+            var counts = sql.one("SELECT count(*),count(claimed) FROM field_archive WHERE batch=?",
+                    r -> new int[]{r.getInt(1), r.getInt(2)}, d.batch);
+            int remaining = counts[0] - counts[1];
+            boolean expired = now >= d.expires;
+            List<ItemInstance> ready = expired ? List.of() : attachments(player, d.batch, now);
+            if (!expired && ready.size() != remaining) throw new SQLException("Missing insurance attachment");
+            letters.add(new Letter(d.batch, d.trader, d.sent, d.expires, counts[1], expired ? remaining : 0, ready));
+        }
+        return new Mailbox(now, letters);
+    }
+
+    private Delivery available(UUID player, Claim c, long now) throws SQLException {
+        var d = sql.find(BATCHES + " WHERE b.batch=? AND b.player=?", Delivery::read, c.batch(), player)
+                .orElseThrow(() -> reject(FORBIDDEN));
+        if (d.state(now) == State.SEARCHING) throw reject(NOT_READY);
+        if (d.state(now) == State.EXPIRED) throw reject(EXPIRED);
+        return d;
+    }
+
+    Estimate preview(UUID player, Claim c, long now) throws SQLException {
+        var d = available(player, c, now);
+        var originals = new HashMap<ItemId, ItemInstance>();
+        for (var item : attachments(player, d.batch, now)) originals.put(item.id(), item);
+        return handoffs.estimate(player, c, originals);
+    }
+
     private static Scav.Command transfer(Claim c) {
         return new Scav.Command(c.request(), c.request(), 0, Scav.Action.TRANSFER, c.items());
     }
@@ -76,10 +120,7 @@ final class InsuranceMail {
     }
 
     Scav.Receipt collect(UUID player, Claim c, long now, Runnable moved) throws SQLException {
-        var d = sql.find(BATCHES + " WHERE b.batch=? AND b.player=?", Delivery::read, c.batch(), player)
-                .orElseThrow(() -> reject(FORBIDDEN));
-        if (d.state(now) == State.SEARCHING) throw reject(NOT_READY);
-        if (d.state(now) == State.EXPIRED) throw reject(EXPIRED);
+        var d = available(player, c, now);
         if (sql.integer("SELECT count(*) FROM handoff_log WHERE request=?", c.request()) != 0
                 || sql.integer("SELECT count(*) FROM participants WHERE id=?", c.request()) != 0) throw reject(REQUEST_CONFLICT);
         sql.update("INSERT INTO insurance_claims VALUES(?,?,?,?,?)", c.request(), player, c.batch(), now, JSON.toJson(c));

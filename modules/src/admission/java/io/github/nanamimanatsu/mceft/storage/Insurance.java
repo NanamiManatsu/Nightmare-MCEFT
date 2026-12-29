@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.mceft.storage;
 
 import io.github.nanamimanatsu.mceft.domain.Parent.ItemId;
+import io.github.nanamimanatsu.mceft.domain.ItemInstance;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.Stamp;
 
 import java.util.*;
@@ -69,6 +70,25 @@ public final class Insurance {
             Objects.requireNonNull(request);
             Objects.requireNonNull(batch);
             items = selection(items);
+        }
+    }
+
+    /** Delivered mail only. Never resolve a claimed piece against its next owner's inventory. */
+    public record Letter(UUID batch, Trader trader, long delivered, long expires,
+                         int claimed, int expired, List<ItemInstance> ready) {
+        public Letter { ready = List.copyOf(ready); }
+    }
+
+    public record Mailbox(long now, List<Letter> letters) {
+        public Mailbox { letters = List.copyOf(letters); }
+    }
+
+    /** A server-side offer, not a reservation. Commit rechecks the originals and the stash. */
+    public record Estimate(Claim claim, long stashVersion, int stored, int overflow) {
+        public Estimate {
+            if (stashVersion < 0 || stored < 0 || overflow < 0
+                    || (long) stored + overflow != claim.items().size())
+                throw new IllegalArgumentException("Invalid return estimate");
         }
     }
 }

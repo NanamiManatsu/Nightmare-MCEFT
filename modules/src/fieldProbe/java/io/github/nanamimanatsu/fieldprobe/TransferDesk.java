@@ -17,14 +17,20 @@ final class TransferDesk {
     private final AdmissionStore store;
     private final AdmissionStore.Session session;
     private final UUID actor;
+    private final boolean fromMail;
     private final UUID ticket = UUID.randomUUID();
     private Request previous;
     private Page current;
     private long revision;
 
     TransferDesk(AdmissionStore store, AdmissionStore.Session session) {
+        this(store, session, false);
+    }
+
+    TransferDesk(AdmissionStore store, AdmissionStore.Session session, boolean fromMail) {
         this.store = store;
         this.session = session;
+        this.fromMail = fromMail;
         actor = await(store.scavs().pending(session)).orElseThrow().actor();
         current = refresh(0, null, null, false);
     }
@@ -40,7 +46,9 @@ final class TransferDesk {
         Admission.Reason error = null;
         boolean closing = false;
         try {
-            if (input.op() == Op.CHANGE) {
+            if (fromMail && (input.op() == Op.COLLECT || input.op() == Op.CHANGE && !input.action().sorting())) {
+                error = FORBIDDEN;
+            } else if (input.op() == Op.CHANGE) {
                 var command = input.command(actor);
                 if (input.action().irreversible() && input.confirmation() == null) {
                     quote = await(service.preview(session, command));
@@ -76,14 +84,16 @@ final class TransferDesk {
         var pending = await(store.scavs().pending(session));
         if (pending.isPresent()) {
             var panel = pending.get();
-            if (!actor.equals(panel.actor())) throw new IllegalStateException("Changed handoff");
+            if (!actor.equals(panel.actor()) || panel.fromMail() != fromMail
+                    || fromMail && !panel.remaining().entries().isEmpty())
+                throw new IllegalStateException("Changed handoff");
             revision = panel.revision();
             return new Page(ticket, serial, revision, panel.stash().layout().grids().get("main"),
                     CarriedGear.entries(panel.remaining()), CarriedGear.entries(panel.tray()),
                     CarriedGear.entries(panel.stash()), quote, error, 0, false, false);
         }
         var stash = ((Admission.Preparation) await(store.view(session))).stash();
-        var payment = await(store.scavs().payment(session, actor));
+        var payment = fromMail ? java.util.Optional.<Scav.Payment>empty() : await(store.scavs().payment(session, actor));
         return new Page(ticket, serial, revision, stash.layout().grids().get("main"), List.of(), List.of(),
                 CarriedGear.entries(stash), null, error, payment.map(Scav.Payment::amount).orElse(0L),
                 payment.isPresent() && payment.get().claimedSeconds() != null, closing);

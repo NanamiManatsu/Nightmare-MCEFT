@@ -308,7 +308,8 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                 output = client if phase == "controls" else client / phase
                 if output != client:
                     output.mkdir()
-                args = client_args(instance, java, client, manifest, guest, port, restart=phase in ("second", "sort", "scrap"))
+                args = client_args(instance, java, client, manifest, guest, port,
+                                   restart=phase in ("second", "sort", "scrap", "reclaim"))
                 args[1:1] = ["-Dmceft.peer.client=" + str(output), "-Dmceft.peer.seat=" + str(seat),
                              "-Dmceft.field.step=" + phase, "-Dmceft.motion.controls=" + str(controls),
                              "-Dmceft.peer.pack=true", "-Dmceft.peer.port=" + str(port)]
