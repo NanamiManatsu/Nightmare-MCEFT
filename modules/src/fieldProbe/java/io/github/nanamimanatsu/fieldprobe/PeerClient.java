@@ -3,6 +3,7 @@ package io.github.nanamimanatsu.fieldprobe;
 
 import com.mojang.logging.LogUtils;
 import io.github.nanamimanatsu.mceft.FieldFootsteps;
+import io.github.nanamimanatsu.mceft.FieldPlayback;
 import io.github.nanamimanatsu.mceft.motion.*;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -60,7 +61,8 @@ public final class PeerClient {
     private Update view;
     private PilotHud hud;
     private final boolean waitOutside = Boolean.getBoolean("mceft.trial.waitOutside");
-    private FieldFootsteps.Receiver ear;
+    private FieldPlayback ear;
+    private String listening;
     private Cue cue;
     private UUID lobbyToken;
     private long serial, ms, eventTime, sequence;
@@ -89,6 +91,8 @@ public final class PeerClient {
             return;
         }
         if (pack != null && controls == null) NeoForge.EVENT_BUS.addListener(this::facePeer);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event)
+                -> stopAudio());
         LOG.info("C9 client {} {} profile={}", phase, n, selection);
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
                 this::bind, this::receive, this::sound, gear -> book.receive(binding, gear)));
@@ -129,7 +133,8 @@ public final class PeerClient {
     private void bind(Bind m) {
         if (binding != null || cue != LOBBY) throw new IllegalStateException("Unexpected placement");
         binding = m;
-        ear = new FieldFootsteps.Receiver(m.connection(), m.token(), m.actor(), m.raid(), m.dimension(), 0, false, true);
+        ear = new FieldPlayback(new FieldFootsteps.Receiver(m.connection(), m.token(), m.actor(), m.raid(),
+                m.dimension(), 0, false, true));
     }
 
     private void receive(Update update) {
@@ -142,8 +147,11 @@ public final class PeerClient {
     }
 
     private void sound(Sound m) {
+        var mc = Minecraft.getInstance();
+        if (ear == null || !listeningHere(mc)) return;
+        // Apply a mute or bank swap before routing a packet delivered between client ticks.
+        ear.update(mc);
         var contact = m.contact();
-        if (ear == null) throw new IllegalStateException("Contact outside field");
         if (!ear.receive(contact, ms)) {
             if (contact.sequence() != 1 || sequence != 1 || ++duplicates > 1)
                 throw new IllegalStateException("Unexpected contact rejection");
@@ -153,6 +161,13 @@ public final class PeerClient {
             throw new IllegalStateException("Unexpected contact");
         if (contact.own()) self++;
         else peer++;
+    }
+
+    private boolean listeningHere(Minecraft mc) {
+        return binding != null && view != null && view.cue().ordinal() >= ENTER.ordinal()
+                && view.cue().ordinal() < RETURN.ordinal() && mc.player != null && mc.level != null
+                && mc.player == FieldPilot.listenerPlayer && mc.player.level() == mc.level
+                && mc.level.dimension().location().toString().equals(binding.dimension());
     }
 
     private void release() {
@@ -167,11 +182,16 @@ public final class PeerClient {
             avatar = null;
             FieldPilot.local = null;
         }
-        if (ear != null) {
-            ear.close();
-            ear = null;
-        }
+        stopAudio();
         keys.focus(MotionKeys.Focus.OTHER);
+    }
+
+    private void stopAudio() {
+        FieldPilot.listenerPlayer = null;
+        if (ear == null) return;
+        ear.close();
+        listening = ear.evidence();
+        ear = null;
     }
 
     private void picture(Minecraft mc, Cue key) throws IOException {
@@ -193,6 +213,7 @@ public final class PeerClient {
             }
             if (mc.screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen)
                 throw new IllegalStateException("Disconnected during " + cue);
+            if (FieldPilot.listenerPlayer != null && !listeningHere(mc)) stopAudio();
             if (view == null || mc.player == null || mc.level == null || mc.getConnection() == null) return;
             if (age > 0 && age % 80 == 0) {
                 var ground = mc.level.getBlockState(DOOR);
@@ -218,6 +239,8 @@ public final class PeerClient {
                 if (avatar != null || observed.active() || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
                     throw new IllegalStateException("Missing client evidence");
                 if (navigation != null) navigation.verifyMeters();
+                FieldPilot.checkContact(mc.player, false);
+                Files.writeString(dir.resolve("contacts.tsv"), listening, StandardOpenOption.CREATE_NEW);
                 if (controls != null) Files.writeString(dir.resolve("layers.tsv"), hud.evidence(), StandardOpenOption.CREATE_NEW);
                 if (controls != null) Files.writeString(dir.resolve("maintenance.tsv"), hud.maintenanceEvidence(),
                         StandardOpenOption.CREATE_NEW);
@@ -280,9 +303,14 @@ public final class PeerClient {
         observed.apply(mc, binding, view);
         if (avatar == null || FieldPilot.local != p) {
             FieldPilot.local = p;
+            if (ear != null) {
+                FieldPilot.listenerPlayer = p;
+                FieldPilot.checkContact(p, true);
+            }
             avatar = new Avatar(p);
             if (pack != null) pack.enter(mc);
         }
+        if (ear != null) ear.update(mc);
         if (pack != null) pack.update();
         p.setPos(view.x(), view.y(), view.z());
         p.setYRot(view.yaw());

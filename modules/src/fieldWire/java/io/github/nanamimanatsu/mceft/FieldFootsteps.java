@@ -83,7 +83,7 @@ public final class FieldFootsteps {
         public static final net.minecraft.network.codec.StreamCodec<net.minecraft.network.FriendlyByteBuf, Contact> CODEC =
                 StepChannel.CODEC.map(Contact::new, Contact::step);
 
-        private StepChannel step() { return (StepChannel) packet; }
+        StepChannel step() { return (StepChannel) packet; }
         public long sequence() { return step().sequence(); }
         public boolean own() { return step().own(); }
         public Surface surface() { return step().surface(); }

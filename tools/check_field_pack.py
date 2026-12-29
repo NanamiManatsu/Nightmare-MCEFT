@@ -364,6 +364,12 @@ def verify_editors(root, size, recordings):
                 "cadeditor.key.editor": "i", "cadeditor.key.vault": "j", "cadeditor.key.nbt_editor": "n",
                 "cadeditor.key.snbt_editor": "r"}
     require(mapped == {k: "key.keyboard." + v for k, v in expected.items()}, "Recheck editor bindings")
+    loads, accepted, missing, muted, queued, streams = map(int, table(client / "contacts.tsv")[0].split("\t"))
+    require(accepted > 0 and queued == streams == 0, "Muted client opened a field stream")
+    if recordings:
+        require(loads >= 2 and missing == 0 and muted == accepted, "Reloaded bank did not cover field contacts")
+    else:
+        require(missing == accepted and muted == 0, "Missing recording was not silent")
 
     # Filter by the actual ENTER / CLOSED checkpoints: Axiom can do its own earlier translation reload.
     # Match only ASCII log identifiers and counts because the client log can be either UTF-8 or GBK.
@@ -415,6 +421,11 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
             "Unexpected client mod set")
     width, height = map(int, size.split("x"))
     frames = ["LOBBY", "HOME", "outside", "returned"]
+    if phase != "rejoin":
+        loads, accepted, missing, muted, queued, streams = map(int, table(output / "contacts.tsv")[0].split("\t"))
+        silent_witness = phase == "apart" and client.name == "other"
+        require(loads >= 1 and (accepted == 0) == silent_witness and accepted == missing + muted
+                and queued == streams == 0, "Unexpected field audio in the muted pack")
     if phase == "controls":
         frames.append("RETURN")
         layers = set(table(output / "layers.tsv"))
