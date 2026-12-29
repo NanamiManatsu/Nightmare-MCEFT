@@ -7,7 +7,6 @@ import io.github.nanamimanatsu.mceft.FieldPlayback;
 import io.github.nanamimanatsu.mceft.motion.*;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Items;
@@ -48,6 +47,7 @@ public final class PeerClient {
     private final long until = Util.getMillis() + 215_000;
     private final EnumSet<Cue> pictures = EnumSet.noneOf(Cue.class);
     private final MotionKeys keys;
+    private final FrameTrial frames = new FrameTrial();
     private final ControlExercise controls;
     private final ControlExercise pack;
     private final FieldNotebook book = new FieldNotebook();
@@ -76,7 +76,7 @@ public final class PeerClient {
         var selection = profiles.trial(true);
         personal = selection == ControlFiles.Selection.PERSONAL;
         keys = new MotionKeys(profiles.select(selection), ignored -> {});
-        controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal, phase) : null;
+        controls = phase.equals("controls") ? new ControlExercise(dir, keys, personal, phase, frames) : null;
         navigation = controls != null && Boolean.getBoolean("mceft.trial.paper")
                 ? new NavigationExercise(dir, controls, keys, book) : null;
         jump = navigation != null && Boolean.getBoolean("mceft.trial.jump") ? new JumpExercise(dir, controls) : null;
@@ -84,8 +84,10 @@ public final class PeerClient {
         // Each client runs its own movement script. A background window must not borrow OS focus
         // for that script. Exercise actual user input independently on both distribution clients.
         pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack") && !PeerHost.single(phase)
-                ? new ControlExercise(dir, new MotionKeys(profiles.select(selection), ignored -> {}), personal, phase)
+                ? new ControlExercise(dir, new MotionKeys(profiles.select(selection), ignored -> {}), personal, phase, frames)
                 : null;
+        frames.listen(jump != null && controls.editors != null && n == 1 && personal && !waitOutside,
+                this::frameStage);
         if (phase.equals("manual")) {
             if (!personal || n != 1) throw new IllegalArgumentException("Manual field requires a single personal client");
             new ManualClient(bus, dir, keys);
@@ -113,6 +115,18 @@ public final class PeerClient {
             if (avatar != null) avatar.resize(event);
             observed.resize(event);
         });
+    }
+
+    private String frameStage() {
+        if (cue == null) return null;
+        if (cue == LOBBY) return proved ? "ENTRY" : "LOBBY";
+        if (cue == HOME || cue == DONE) return age < 10 ? "RETURN" : "HOME";
+        if (cue == RETURN || cue != ENTER && !FieldNavigation.inField()) return "RETURN";
+        if (Minecraft.getInstance().screen instanceof PaperScreen) return "BAG";
+        if (cue == ENTER) return "ENTRY";
+        if (cue == CLOSED && jump.active()) return "JUMP";
+        if (held || view.exitMs() > 0) return "EXTRACT";
+        return forward ? "WALK" : "IDLE";
     }
 
     private void facePeer(net.neoforged.neoforge.client.event.ViewportEvent.ComputeCameraAngles event) {
@@ -143,8 +157,9 @@ public final class PeerClient {
     private void bind(Bind m) {
         if (binding != null || cue != LOBBY) throw new IllegalStateException("Unexpected placement");
         binding = m;
-        ear = new FieldPlayback(new FieldFootsteps.Receiver(m.connection(), m.token(), m.actor(), m.raid(),
-                m.dimension(), 0, false, true));
+        var receiver = new FieldFootsteps.Receiver(m.connection(), m.token(), m.actor(), m.raid(),
+                m.dimension(), 0, false, true);
+        ear = frames.audio() == null ? new FieldPlayback(receiver) : new FieldPlayback(receiver, frames.audio());
     }
 
     private void receive(Update update) {
@@ -206,9 +221,7 @@ public final class PeerClient {
 
     private void picture(Minecraft mc, Cue key) throws IOException {
         if (!pictures.add(key)) return;
-        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-            image.writeToFile(dir.resolve(key.name() + ".png"));
-        }
+        frames.picture(mc, dir.resolve(key.name() + ".png"));
     }
 
     private void tick(ClientTickEvent.Post event) {
@@ -248,6 +261,7 @@ public final class PeerClient {
                         : duplicates == 1 && self > 0 && (apart || controls != null ? peer == 0 : peer > 0);
                 if (avatar != null || observed.active() || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
                     throw new IllegalStateException("Missing client evidence");
+                frames.save(dir);
                 if (navigation != null) navigation.verifyMeters();
                 FieldPilot.checkContact(mc.player, false);
                 Files.writeString(dir.resolve("contacts.tsv"), listening, StandardOpenOption.CREATE_NEW);

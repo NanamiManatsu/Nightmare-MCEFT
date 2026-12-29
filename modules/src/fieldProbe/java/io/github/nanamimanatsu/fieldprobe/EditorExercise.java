@@ -171,11 +171,13 @@ public final class EditorExercise {
             page = mc.screen;
             check(page instanceof PaperScreen, "Missing chart during reload");
             selected = List.copyOf(mc.getResourcePackRepository().getSelectedIds());
+            controls.frames.startReload();
             loading = mc.reloadResourcePacks();
             return false;
         }
         if (!loading.isDone() || mc.getOverlay() != null) return false;
         loading.join();
+        if (settled == 0) controls.frames.finishReload();
         if (++settled < 8) return false;
         check(mc.screen == page && selected.equals(List.copyOf(mc.getResourcePackRepository().getSelectedIds())),
                 "Screen or selected resources changed");

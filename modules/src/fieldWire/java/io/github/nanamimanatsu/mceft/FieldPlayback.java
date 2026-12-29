@@ -11,6 +11,7 @@ import net.minecraft.sounds.SoundSource;
 /** One field subscription, one independent output. Called only by the client thread. */
 public final class FieldPlayback implements AutoCloseable {
     private final PreviewPlayer player;
+    private final FieldAudioTrace trace;
     private final FieldFootsteps.Receiver receiver;
     private SoundBank bank;
     private String device;
@@ -21,8 +22,17 @@ public final class FieldPlayback implements AutoCloseable {
     public FieldPlayback(FieldFootsteps.Receiver receiver) { this(receiver, new PreviewPlayer(OpenAlOutput::new)); }
 
     FieldPlayback(FieldFootsteps.Receiver receiver, PreviewPlayer player) {
+        this(receiver, player, null);
+    }
+
+    public FieldPlayback(FieldFootsteps.Receiver receiver, FieldAudioTrace trace) {
+        this(receiver, trace.player, trace);
+    }
+
+    private FieldPlayback(FieldFootsteps.Receiver receiver, PreviewPlayer player, FieldAudioTrace trace) {
         this.receiver = receiver;
         this.player = player;
+        this.trace = trace;
     }
 
     public void update(Minecraft mc) {
@@ -41,7 +51,7 @@ public final class FieldPlayback implements AutoCloseable {
             hasSteps = bank.keys().stream().anyMatch(k -> k.startsWith("steps/"));
             failed = false;
         }
-        float gain = volume(master) * volume(players);
+        float gain = trace == null ? volume(master) * volume(players) : trace.bus(master);
         if (!hasSteps || gain == 0 || paused) {
             stop();
             failed = false;
@@ -54,7 +64,7 @@ public final class FieldPlayback implements AutoCloseable {
             failed = true;
             mixer = null;
         } else if (mixer == null) {
-            mixer = new StepMixer(bank);
+            mixer = trace == null ? new StepMixer(bank) : new StepMixer(bank, System::nanoTime, trace.watch(streams + 1));
             player.startSteps(mixer, output, gain);
             streams++;
         } else {

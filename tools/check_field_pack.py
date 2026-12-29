@@ -286,7 +286,7 @@ def verify_maintenance(root, mode):
 
 
 def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings,
-         jump, observe, maintenance=None, host_effects=False):
+         jump, observe, maintenance=None, host_effects=False, frames=None):
     """The second match reuses the first match's local clients, identities, map state and server data."""
     prefix = "" if phase == "controls" else phase + "-"
     server_log = root / (prefix + "server.log")
@@ -326,6 +326,9 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                     args.insert(1, "-Dmceft.trial.waitOutside=true")
                 if editors:
                     args.insert(1, "-Dmceft.trial.editors=true")
+                if frames:
+                    args[1:1] = ["-Dmceft.trial.frames=" + frames,
+                                 "-Xlog:gc,gc+heap+exit:file=frame-gc.log:uptimemillis,tags"]
                 if recordings:
                     args.insert(1, "-Dmceft.devAudio=" + str(RECORDINGS))
                 launches.append((client, args, root / (prefix + client.name + ".log"), output / "peer.ok"))
@@ -338,7 +341,7 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                 host.wait(timeout=180)
 
 
-def verify_editors(root, size, recordings):
+def verify_editors(root, size, recordings, mixing=False):
     client = root / "client"
     verify_image(client, "paperReload", *map(int, size.split("x")))
     snapshots = [row.split("\t") for row in table(client / "editors.tsv")]
@@ -369,11 +372,15 @@ def verify_editors(root, size, recordings):
                 "cadeditor.key.snbt_editor": "r"}
     require(mapped == {k: "key.keyboard." + v for k, v in expected.items()}, "Recheck editor bindings")
     loads, accepted, missing, muted, queued, streams = map(int, table(client / "contacts.tsv")[0].split("\t"))
-    require(accepted > 0 and queued == streams == 0, "Muted client opened a field stream")
-    if recordings:
-        require(loads >= 2 and missing == 0 and muted == accepted, "Reloaded bank did not cover field contacts")
+    if mixing:
+        require(recordings and loads >= 2 and streams == loads and queued == accepted > 0 and missing == muted == 0,
+                "Reloaded library did not reach the measured step mixer")
     else:
-        require(missing == accepted and muted == 0, "Missing recording was not silent")
+        require(accepted > 0 and queued == streams == 0, "Muted client opened a field stream")
+        if recordings:
+            require(loads >= 2 and missing == 0 and muted == accepted, "Reloaded bank did not cover field contacts")
+        else:
+            require(missing == accepted and muted == 0, "Missing recording was not silent")
 
     # Filter by the actual ENTER / CLOSED checkpoints: Axiom can do its own earlier translation reload.
     # Match only ASCII log identifiers and counts because the client log can be either UTF-8 or GBK.
@@ -421,7 +428,8 @@ def verify_host_ui(output, without_host_ui, paper):
             require(labels > 0 and restored > 0, "Identity label not visible on both sides")
 
 
-def verify_guest(client, phase, reference, size, without_maps, previous, without_host_ui=False, paper=False):
+def verify_guest(client, phase, reference, size, without_maps, previous, without_host_ui=False, paper=False,
+                 mixing=False):
     output = client if phase == "controls" else client / phase
     require(table(output / "peer.ok") == [phase], "Missing phase completion")
     mode = "bag" if phase == "controls" else "peers"
@@ -441,7 +449,7 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
             "Unexpected client mod set")
     width, height = map(int, size.split("x"))
     frames = ["LOBBY", "HOME", "outside", "returned"]
-    if phase != "rejoin":
+    if phase != "rejoin" and not mixing:
         loads, accepted, missing, muted, queued, streams = map(int, table(output / "contacts.tsv")[0].split("\t"))
         silent_witness = phase == "apart" and client.name == "other"
         require(loads >= 1 and (accepted == 0) == silent_witness and accepted == missing + muted
@@ -476,7 +484,12 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
 
 
 def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False,
-        editors=False, recordings=False, jump=False, observe=False, maintenance=None, host_effects=False):
+        editors=False, recordings=False, jump=False, observe=False, maintenance=None, host_effects=False, frames=None):
+    if frames:
+        require(frames in ("empty", "muted", "mix") and navigation == "depot" and editors and jump
+                and not any((pair, observe, maintenance, host_effects, without_host_ui, without_maps, revisit))
+                and not (frames == "empty" and recordings), "Use --frames with the full single depot/editor/jump route")
+        recordings = frames != "empty"
     require(not host_effects or (not pair and not without_host_ui and not maintenance),
             "Host effects require single controls, the host mods and normal extraction")
     require(not maintenance or not pair or (pair == "rejoin" and maintenance == "short"),
@@ -503,9 +516,16 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
     controls = profiles()
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
+    original = digest(instance / "options.txt") if frames else None
     root, manifest, player = stage(instance, case, False, size, False, field=True, without_maps=without_maps,
                                    without_host_ui=without_host_ui)
     client = root / "client"
+    if frames:
+        target = client / "options.txt"
+        settings = target.read_text("utf-8")
+        require(target.resolve() == target and settings.count("maxFps:35\n") == 1
+                and "soundCategory_master:0.0\n" in settings, "Unexpected isolated frame settings")
+        target.write_text(settings.replace("maxFps:35\n", "maxFps:120\n"), encoding="utf-8")
     previous = revisit_maps(client, revisit)
     if previous:
         (root / "revisit").touch()
@@ -517,20 +537,21 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
     print("Prepared field", case, flush=True)
     for phase in phases:
         play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors,
-             recordings, jump, observe, maintenance, host_effects)
+             recordings, jump, observe, maintenance, host_effects, frames)
         if host_effects:
             verify_host_effects(root)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
-            verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation))
+            verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation),
+                         frames == "mix")
         if navigation:
             verify_paper(root, str(guest_id(player)), navigation, size)
         if jump:
             from verify_field_jump import verify_jump
             verify_jump(root)
         if editors:
-            verify_editors(root, size, recordings)
+            verify_editors(root, size, recordings, frames == "mix")
         if observe:
             from verify_observer import verify_observer
             verify_observer(root, phase, size)
@@ -538,6 +559,13 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
             audit_peers(root, phase, [str(guest_id(name)) for name in guests.values()], maintenance)
         else:
             verify_maintenance(root, maintenance)
+        if frames:
+            from verify_field_frames import verify_frames
+            require(digest(instance / "options.txt") == original, "Source options changed")
+            report = verify_frames(client, frames, size)
+            with (client / "frames.json").open("x", encoding="utf-8") as result:
+                json.dump(report, result, ensure_ascii=False, indent=2)
+            print(frames, report["stages"]["WALK"]["clean"], report["audio"], flush=True)
         print(case, phase, "verified", flush=True)
     print(case, "PASS")
 
@@ -553,6 +581,8 @@ if __name__ == "__main__":
     parser.add_argument("--observe", action="store_true", help="compare server and witness poses offline")
     parser.add_argument("--jump", action="store_true", help="check Space and Tab through the authoritative field")
     parser.add_argument("--maintenance", choices=["short", "long", "cutoff"], help="exercise operator notices and live countdown")
+    parser.add_argument("--frames", choices=["empty", "muted", "mix"],
+                        help="120 FPS cap, no recordings / muted bank / mixed bank with device source gain locked to 0")
     parser.add_argument("--recordings", action="store_true", help="load the prepared local recording bank, still muted")
     parser.add_argument("--editors", action="store_true", help="check editor inputs and resource reload on the bag page")
     parser.add_argument("--host-effects", action="store_true",

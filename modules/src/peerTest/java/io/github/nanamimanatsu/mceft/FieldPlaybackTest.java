@@ -8,7 +8,9 @@ import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import io.github.nanamimanatsu.mceft.storage.FieldTemplate;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -86,13 +88,62 @@ class FieldPlaybackTest {
         return out;
     }
 
+    @Test void measuredPlaybackRefusesUnmutedGameAndStaysClosedWithoutSteps() {
+        var trace = new FieldAudioTrace(System.nanoTime(), true, d -> {
+            throw new IllegalStateException("Unexpected output");
+        });
+        try (var audio = new FieldPlayback(receiver(), trace)) {
+            assertThrows(IllegalStateException.class, () -> audio.controls(SoundBank.empty(), "", .01f, 0, false));
+            audio.controls(SoundBank.empty(), "", 0, 1, false);
+            assertTrue(audio.receive(contact(1, true), 50));
+            assertFalse(trace.player.active());
+        }
+    }
+
+    private void measuredOutput(SoundBank bank, Path dir) throws Exception {
+        var playing = new AtomicInteger();
+        var trace = new FieldAudioTrace(System.nanoTime(), true, d -> new AudioOutput() {
+            private boolean first = true;
+            private float gain = 1;
+            @Override public void play(short[] pcm, int rate) { fail(); }
+            @Override public void gain(float value) { gain = value; }
+            @Override public boolean playing() { return true; }
+            @Override public void pause(boolean paused) { assertFalse(paused); }
+            @Override public void close() { playing.incrementAndGet(); }
+            @Override public void stream(Supplier<short[]> next, int rate) {
+                if (gain != 0 || rate != 48_000) throw new IllegalStateException("Unexpected gain or rate");
+                for (int i = first ? 3 : 1; i > 0; i--)
+                    for (short value : next.get()) if (value != 0) { playing.compareAndSet(0, 1); break; }
+                first = false;
+            }
+        });
+        var audio = new FieldPlayback(receiver(), trace);
+        try (audio) {
+            audio.controls(bank, "", 0, 0, false);
+            assertTrue(audio.receive(contact(1, true), 50));
+            until(() -> playing.get() == 1);
+            assertThrows(IllegalStateException.class, () -> trace.save(dir));
+        }
+        until(() -> !trace.player.active());
+        assertEquals(2, playing.get());
+        trace.save(dir);
+        assertEquals("1\t1\t0\t0\t1\t1", audio.evidence());
+        var drains = Files.readAllLines(dir.resolve("drains.tsv"));
+        assertEquals(2, drains.size());
+        assertTrue(drains.getLast().endsWith("\tSTARTED"));
+        var stats = Files.readAllLines(dir.resolve("outputs.tsv"));
+        assertEquals(2, stats.size());
+        assertTrue(stats.getLast().endsWith("\t0"));
+    }
+
     // Local authored recordings are optional in a public checkout. Never synthesize a missing clip.
-    @TestFactory Stream<DynamicTest> localRecordings() throws Exception {
+    @TestFactory Stream<DynamicTest> localRecordings(@TempDir Path dir) throws Exception {
         String folder = System.getenv("MCEFT_TEST_FIELD_AUDIO");
         if (folder == null) return Stream.empty();
         var bank = SoundBank.load(Path.of(folder));
         assertTrue(bank.has("steps/concrete/walk") && bank.has("steps/wood/run"));
         return Stream.of(DynamicTest.dynamicTest("PCM, gains, mute, reload and device handoff", () -> stream(bank)),
+                DynamicTest.dynamicTest("measured buffers stay silent until shutdown", () -> measuredOutput(bank, dir)),
                 DynamicTest.dynamicTest("device failure stays quiet until a control change", () -> failure(bank)));
     }
 

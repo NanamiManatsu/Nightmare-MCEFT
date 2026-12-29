@@ -7,7 +7,6 @@ import io.github.nanamimanatsu.fieldprobe.mixin.FieldMouseFeed;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.neoforged.fml.ModList;
 
@@ -29,6 +28,7 @@ final class ControlExercise {
     private final boolean peers;
     private final HostUiExercise hostUi;
     final EditorExercise editors;
+    final FrameTrial frames;
     private final String phase;
     private int beforeNames;
     private FieldInput input;
@@ -76,7 +76,8 @@ final class ControlExercise {
         if (after) write("navigation.tsv", report.toString().stripTrailing());
     }
 
-    ControlExercise(Path dir, MotionKeys keys, boolean personal, String phase) {
+    ControlExercise(Path dir, MotionKeys keys, boolean personal, String phase, FrameTrial frames) {
+        this.frames = frames;
         var home = Path.of("").toAbsolutePath();
         this.phase = phase;
         peers = !phase.equals("controls");
@@ -128,9 +129,7 @@ final class ControlExercise {
     }
 
     private void picture(Minecraft mc, String title) throws IOException {
-        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-            image.writeToFile(dir.resolve(title + ".png"));
-        }
+        frames.picture(mc, dir.resolve(title + ".png"));
     }
 
     private void write(String file, String content) throws IOException {

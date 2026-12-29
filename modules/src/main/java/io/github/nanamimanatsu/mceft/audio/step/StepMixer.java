@@ -13,6 +13,17 @@ public final class StepMixer {
     private static final long MAX_AGE_NS = 180_000_000L;
     private final SoundBank bank;
     private final LongSupplier clock;
+    private final Observer observer;
+
+    public enum Outcome { STARTED, REPLACED, REJECTED, EXPIRED, EVICTED }
+
+    /** Optional diagnostics. Evictions run on the producer, drains on the audio worker.
+     * Batch is the remaining queue at drain time, not an estimate of device latency. */
+    @FunctionalInterface
+    public interface Observer {
+        void removed(boolean own, int batch, long ageNanos, Outcome outcome);
+    }
+
     private final ArrayBlockingQueue<Hit> ownSteps = new ArrayBlockingQueue<>(4);
     private final ArrayBlockingQueue<Hit> otherSteps = new ArrayBlockingQueue<>(28);
     private final Voice[] voices = new Voice[8];
@@ -23,7 +34,10 @@ public final class StepMixer {
 
     public StepMixer(SoundBank bank) { this(bank, System::nanoTime); }
 
-    StepMixer(SoundBank bank, LongSupplier clock) {
+    StepMixer(SoundBank bank, LongSupplier clock) { this(bank, clock, null); }
+
+    public StepMixer(SoundBank bank, LongSupplier clock, Observer observer) {
+        this.observer = observer;
         this.bank = Objects.requireNonNull(bank);
         this.clock = Objects.requireNonNull(clock);
         Arrays.setAll(voices, i -> new Voice());
@@ -41,8 +55,10 @@ public final class StepMixer {
         var queue = own ? ownSteps : otherSteps;
         var hit = new Hit(clip, (float) gain, own, clock.getAsLong());
         if (!queue.offer(hit)) {
-            queue.poll();
-            queue.offer(hit);
+            Hit evicted = queue.poll();
+            if (evicted != null && observer != null)
+                observer.removed(own, 0, Math.max(0, hit.time - evicted.time), Outcome.EVICTED);
+            if (!queue.offer(hit) && observer != null) observer.removed(own, 0, 0, Outcome.EVICTED);
         }
     }
 
@@ -81,14 +97,21 @@ public final class StepMixer {
         // Bound the work per buffer even while new contacts are arriving.
         for (int n = queue.size(); n > 0; n--) {
             var hit = queue.poll();
-            if (hit == null || now - hit.time > MAX_AGE_NS) continue;
-            if (active < voices.length) {
+            if (hit == null) continue;
+            Outcome outcome;
+            if (now - hit.time > MAX_AGE_NS) outcome = Outcome.EXPIRED;
+            else if (active < voices.length) {
                 voices[active++].start(hit);
-                continue;
+                outcome = Outcome.STARTED;
+            } else {
+                Voice quietest = voices[0];
+                for (var voice : voices) if (voice.priority() < quietest.priority()) quietest = voice;
+                if (hit.own || hit.gain >= quietest.priority()) {
+                    quietest.start(hit);
+                    outcome = Outcome.REPLACED;
+                } else outcome = Outcome.REJECTED;
             }
-            Voice quietest = voices[0];
-            for (var voice : voices) if (voice.priority() < quietest.priority()) quietest = voice;
-            if (hit.own || hit.gain >= quietest.priority()) quietest.start(hit);
+            if (observer != null) observer.removed(hit.own, n, Math.max(0, now - hit.time), outcome);
         }
     }
 
