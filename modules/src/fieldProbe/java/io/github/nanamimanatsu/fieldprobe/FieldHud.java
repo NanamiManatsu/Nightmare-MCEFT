@@ -7,12 +7,25 @@ public enum FieldHud {
     MAGIC("majomagic", "com.majomagic.client.WheelScreen"),
     TRIAL("majotrial", "com.majotrial.client.WardenPanelScreen");
 
+    static final boolean CHECK_EFFECTS = Boolean.getBoolean("mceft.trial.hostEffects");
     final String mod, panel;
+    boolean transformed;
     int outside, blocked, hostLabels, fieldLabels, deniedPanels;
 
     FieldHud(String mod, String panel) {
         this.mod = mod;
         this.panel = panel;
+    }
+
+    // Observe the decoded synthetic identity only. Never retain names or the payload itself.
+    public void identity(Object payload) {
+        if (!CHECK_EFFECTS) return;
+        try {
+            transformed = payload != null && "hanna".equals(payload.getClass().getMethod("witchId").invoke(payload))
+                    && Boolean.TRUE.equals(payload.getClass().getMethod("witchForm").invoke(payload));
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException("C34 unexpected identity format", error);
+        }
     }
 
     public boolean pause() {

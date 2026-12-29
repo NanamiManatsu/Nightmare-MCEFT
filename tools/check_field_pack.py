@@ -286,13 +286,14 @@ def verify_maintenance(root, mode):
 
 
 def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings,
-         jump, observe, maintenance=None):
+         jump, observe, maintenance=None, host_effects=False):
     """The second match reuses the first match's local clients, identities, map state and server data."""
     prefix = "" if phase == "controls" else phase + "-"
     server_log = root / (prefix + "server.log")
     with server_log.open("xb") as out:
         host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true",
                                  "-PtrialNavigation=" + (navigation or "off").upper(), "-PtrialJump=" + str(jump).lower(),
+                                 "-PtrialHostEffects=" + str(host_effects).lower(),
                                  "-PtrialObserve=" + str(observe).lower(), "-PtrialMaintenance=" + (maintenance or "off")],
                                 cwd=MODULES, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         try:
@@ -317,6 +318,8 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                     args.insert(1, "-Dmceft.trial.paper=true")
                 if observe:
                     args.insert(1, "-Dmceft.trial.observe=true")
+                if host_effects:
+                    args.insert(1, "-Dmceft.trial.hostEffects=true")
                 if jump:
                     args.insert(1, "-Dmceft.trial.jump=true")
                 if maintenance == "cutoff":
@@ -384,6 +387,22 @@ def verify_editors(root, size, recordings):
         require(b"Reloading ResourceManager:" in part and records
                 and all([int(n) for n in re.findall(rb"\d+", entry)] == expected for entry in records),
                 "Unexpected sound library before or during reload")
+
+
+def verify_host_effects(root):
+    rows = [row.split("\t") for row in table(root / "client/host-effects.tsv")]
+    require(len(rows) == 3 and rows[0] == ["before", "true", "true"] and rows[2] == ["after", "true", "true"]
+            and len(rows[1]) == 6 and rows[1][:2] == ["field", "false"], "Missing identity or flight transition")
+    samples, bag, start, end = rows[1][2:]
+    require(0 < int(bag) < int(samples) and 0 < float(start) < 3 and 12 <= float(end) <= 14
+            and float(end) - float(start) > 10, "Missing field crossing or inventory checks")
+    events = [line.split("C34 ")[1].strip() for line in (root / "server.log").read_text(
+        encoding="utf-8", errors="replace").splitlines() if "C34 " in line]
+    require(len(events) == 3, "Missing host account checks")
+    for event, name in zip(events, ("before", "field", "after")):
+        state = "false visits=0" if name == "field" else "true visits=[1-9][0-9]*"
+        require(re.fullmatch(name + " mayfly=" + state + " identity=true portal=true", event),
+                "Flight state, visits or host return changed")
 
 
 def verify_host_ui(output, without_host_ui, paper):
@@ -457,7 +476,9 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
 
 
 def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False,
-        editors=False, recordings=False, jump=False, observe=False, maintenance=None):
+        editors=False, recordings=False, jump=False, observe=False, maintenance=None, host_effects=False):
+    require(not host_effects or (not pair and not without_host_ui and not maintenance),
+            "Host effects require single controls, the host mods and normal extraction")
     require(not maintenance or not pair or (pair == "rejoin" and maintenance == "short"),
             "Only a short maintenance trial supports two-client reconnect and witness isolation")
     require(maintenance != "cutoff" or not navigation, "The paper exercise expects a real exit")
@@ -496,7 +517,9 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
     print("Prepared field", case, flush=True)
     for phase in phases:
         play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors,
-             recordings, jump, observe, maintenance)
+             recordings, jump, observe, maintenance, host_effects)
+        if host_effects:
+            verify_host_effects(root)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
@@ -532,6 +555,8 @@ if __name__ == "__main__":
     parser.add_argument("--maintenance", choices=["short", "long", "cutoff"], help="exercise operator notices and live countdown")
     parser.add_argument("--recordings", action="store_true", help="load the prepared local recording bank, still muted")
     parser.add_argument("--editors", action="store_true", help="check editor inputs and resource reload on the bag page")
+    parser.add_argument("--host-effects", action="store_true",
+                        help="test a transformed host with flight permission using one temporary account")
     parser.add_argument("--without-host-ui", action="store_true", help="omit magic, core and trial in this copy")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")

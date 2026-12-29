@@ -64,6 +64,7 @@ final class PeerScenario implements PeerHost.Live {
         a = new Seat(1, 1);
         b = new Seat(2, apart ? 3 : 2);
         solo = phase.equals("controls");
+        check(!HostEffects.LINKED || solo, "C34 single controls only");
         jump = solo && Boolean.getBoolean("mceft.trial.jump") ? new JumpAudit() : null;
         maintenance = solo && MaintenanceExercise.enabled() ? new MaintenanceExercise(server, store) : null;
         observation = !solo && Boolean.getBoolean("mceft.trial.observe") ? new ObserverAudit() : null;
@@ -116,6 +117,7 @@ final class PeerScenario implements PeerHost.Live {
                 homeX = savedX(false);
                 checkHost();
             } else new BoundaryPlayers(server).seed(p, n, profile);
+            if (HostEffects.LINKED) HostEffects.seed(p, 1);
             p.connection.send(new ClientboundSetCarriedItemPacket(2));
             p.inventoryMenu.broadcastFullState();
             LOG.info("C9 host {} loaded, restored={}", n, second);
@@ -140,6 +142,7 @@ final class PeerScenario implements PeerHost.Live {
         void bind(Room location, Session session) {
             if (!second) homeX = savedX(true);
             checkHost();
+            if (HostEffects.LINKED) HostEffects.linked(player, "before");
             room = location;
             room.seats.add(this);
             FieldPilot.checkContact(player, false);
@@ -267,6 +270,7 @@ final class PeerScenario implements PeerHost.Live {
                 else check(home.equipment().entries().isEmpty(), "pack duplicated");
                 if (this == b) check(home.stash().entries().size() == 6, "stash changed");
             }
+            if (HostEffects.LINKED) HostEffects.linked(player, "field");
             check(lease.finish() && !FieldPilot.drives(player), "movement still active");
             FieldPilot.checkContact(player, false);
             player.connection.send(new ClientboundSetCarriedItemPacket(2));
@@ -479,6 +483,7 @@ final class PeerScenario implements PeerHost.Live {
             case HOME -> {
                 if (both) {
                     for (var peer : peers) peer.checkHost();
+                    if (HostEffects.LINKED) HostEffects.linked(a.player, "after");
                     server.getPlayerList().saveAll();
                     mark(DONE);
                 }

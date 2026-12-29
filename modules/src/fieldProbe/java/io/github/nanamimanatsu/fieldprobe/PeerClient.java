@@ -322,6 +322,7 @@ public final class PeerClient {
         }
         if (ear != null) ear.update(mc);
         if (pack != null) pack.update();
+        if (controls != null) controls.sample(mc, view.x());
         p.setPos(view.x(), view.y(), view.z());
         p.setYRot(view.yaw());
         p.setYHeadRot(view.yaw());
