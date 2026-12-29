@@ -157,6 +157,26 @@ class SoundBankTest {
         assertEquals(-.25f, bank.clip("steps/wood_thin/crawl", 1)[0]);
     }
 
+    @Test void takeoffsUseExactSurfaceGroupsAndExplicitKeysWin() throws Exception {
+        var active = Files.createDirectory(root.resolve("active"));
+        var table = reserved(root, "sounds/jump_concrete1", 8192)
+                + reserved(root, "sounds/jump_whole_glass_01", 4096)
+                + reserved(root, "sounds/jump_metal_thin_10", 16384)
+                + reserved(root, "sounds/soil_jump_01", 1024)
+                + reserved(root, "sounds/jump_proflist_01", 512)
+                + reserved(root, "sounds/jump_metal_thin_010", 256);
+        Files.writeString(root.resolve("index.tsv"), table);
+        var bank = SoundBank.loadPack(active);
+        assertEquals(4, bank.count());
+        assertEquals(5, bank.keys().size());
+        assertEquals(.15f, bank.clip("steps/concrete/jump", 0)[0]);
+        assertEquals(.1f, bank.clip("steps/whole_glass/jump", 0)[0]);
+        assertEquals(.3f, bank.clip("steps/metal_thin/jump", 0)[0]);
+        assertSame(bank.clip("steps/soil/jump", 0), bank.clip("steps/swamp/jump", 0));
+        put("active/steps/concrete/jump.wav", pcm(48000, 1, 16384));
+        assertEquals(.5f, SoundBank.loadPack(active).clip("steps/concrete/jump", 1)[0]);
+    }
+
     @Test void invalidIndexDigestOrPathCannotSupplyAudioOrDisableOtherKeys() throws Exception {
         var active = Files.createDirectory(root.resolve("active"));
         var good = reserved(root, "sounds/prone_wood1", 8192);
@@ -172,7 +192,7 @@ class SoundBankTest {
         assertFalse(bank.has("steps/glass/crawl"));
     }
 
-    @Test void optedInArchiveReadsOnlyIndexedCrawls() throws Exception {
+    @Test void optedInArchiveReadsOnlyIndexedMovement() throws Exception {
         var archive = root.resolve("pack.jar");
         try (var fs = java.nio.file.FileSystems.newFileSystem(archive, Map.of("create", "true"))) {
             var dir = Files.createDirectories(fs.getPath("/mceft/audio"));

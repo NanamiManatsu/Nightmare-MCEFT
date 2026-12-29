@@ -425,7 +425,7 @@ final class PeerScenario implements PeerHost.Live {
         if (solo) {
             check(a.self > 0 && a.other == 0, "unexpected solo contacts");
         } else if (apart) {
-            check(a.self > 0 && a.other == 0 && b.self == 0 && b.other == 0 && one.run.scene().open()
+            check(a.self > 0 && a.other == 0 && b.self == (observation == null ? 0 : 2) && b.other == 0 && one.run.scene().open()
                     && !two.run.scene().open() && one.run.scene().elapsedMs() == two.run.scene().elapsedMs(),
                     "cross-field observation");
         } else check(a.self > 0 && b.self > 0 && a.self == b.other && a.other == b.self, "missing peer contacts");

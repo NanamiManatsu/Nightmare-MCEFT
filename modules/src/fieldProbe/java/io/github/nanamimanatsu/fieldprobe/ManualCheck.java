@@ -18,8 +18,9 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Opt-in check of the real manual dispatcher. Does not invoke server movement or change coordinates. */
 final class ManualCheck {
-    private enum Mode { IDLE, EXIT, DISCONNECT, MOTION }
+    private enum Mode { IDLE, EXIT, DISCONNECT, MOTION, JUMP }
     final ManualMotionCheck motion;
+    final ManualJumpCheck jump;
     private final Path dir;
     private final Mode mode;
     private int tick, stage, home;
@@ -30,6 +31,7 @@ final class ManualCheck {
         this.dir = dir;
         this.mode = mode;
         motion = mode == Mode.MOTION ? new ManualMotionCheck() : null;
+        jump = mode == Mode.JUMP ? new ManualJumpCheck() : null;
     }
 
     static ManualCheck requested(Path dir) {
@@ -37,7 +39,7 @@ final class ManualCheck {
         return value == null ? null : new ManualCheck(dir, Mode.valueOf(value.toUpperCase(java.util.Locale.ROOT)));
     }
 
-    private static void tap(int code) {
+    static void tap(int code) {
         key(code, GLFW_PRESS);
         key(code, GLFW_RELEASE);
     }
@@ -95,11 +97,15 @@ final class ManualCheck {
         } else if (tick > 44) {
             if (mode == Mode.IDLE) idle(mc, view);
             else if (mode == Mode.EXIT) walk(mc, view);
-            else if (motion != null && stage == 0 && last >= 12_000 && motion.advance(view)) {
-                mark(mc, "motion", false);
+            else if (stage == 0 && last >= 12_000 && switch (mode) {
+                case MOTION -> motion.advance(view);
+                case JUMP -> jump.advance(mc, view);
+                default -> false;
+            }) {
+                mark(mc, motion != null ? "motion" : "jump", false);
                 tap(GLFW_KEY_F8);
                 stage++;
-            } else if (motion != null && stage == 1) {
+            } else if (stage == 1) {
                 decide(mc, "结束试走");
                 mark(mc, "leave", false);
                 stopped = true;
@@ -182,6 +188,7 @@ final class ManualCheck {
                 && mc.screen == null && mc.player.getMainHandItem().is(Items.DIAMOND)
                 && mc.player.getMainHandItem().getCount() == 11, "manual home restoration");
         if (motion != null) motion.save(dir);
+        if (jump != null) jump.save(dir);
         mark(mc, "home", true);
         PeerClient.leave(mc);
     }

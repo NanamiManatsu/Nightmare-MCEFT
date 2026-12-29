@@ -75,6 +75,48 @@ class ManualLauncherTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     manual.verify_motion(self.root)
 
+    def test_fine_lean_rejects_an_extra_tick_strafe_and_coarse_tap(self):
+        offsets = [-n for n in range(2, 100, 6)] + [-100] + list(range(-98, 101, 6)) + [75, 50, 25, 0]
+        trace = [dict(x="1", z="5", lean=str(v / 100), stage="LEFT" if i < 18 else "RIGHT" if i < 52 else "CENTER")
+                 for i, v in enumerate(offsets)]
+        manual.verify_fine_lean(trace)
+        for broken in (trace[:4] + trace[3:], trace[:-1], [dict(trace[0], x="2")] + trace[1:],
+                       [dict(trace[0], lean="-.06")] + trace[1:]):
+            with self.assertRaises(ValueError):
+                manual.verify_fine_lean(broken)
+
+    def test_takeoff_and_landing_keep_their_own_surface_and_turns_play_once(self):
+        hits = [dict(ms=str(t), seq=str(n), gait=gait, surface=material, own="true", gain="1")
+                for n, (t, gait, material) in enumerate(((50, "JUMP", "CONCRETE"), (500, "LAND", "WOOD"),
+                                                         (900, "TURN", "WOOD"), (1600, "TURN", "WOOD")), 1)]
+        cues = [dict(ms=850, event="input", stage="TURN"), dict(ms=1550, event="input", stage="REVERSE")]
+
+        def verify(contacts):
+            manual.verify_actions(contacts, cues, [dict(ms="50"), dict(ms="500")], [0], [1])
+
+        verify(hits)
+        for broken in (hits[:-1], hits[1:], hits + [hits[-1]], [dict(hits[0], surface="WOOD")] + hits[1:],
+                       [dict(hits[0], ms="100")] + hits[1:], hits[:1] + [dict(hits[1], gait="WALK")] + hits[2:]):
+            with self.assertRaises(ValueError):
+                verify(broken)
+
+    def test_silent_output_needs_real_pcm_and_every_contact_must_start(self):
+        stream = "stream\tstartNs\tcloseNs\tgain\tnonzero\tpeak\n1\t1\t9\t0\t3\t100\n"
+        drains = "ns\tstream\town\tbatch\tageNs\toutcome\n" + "4\t1\t1\t1\t1\tSTARTED\n" * 12
+        (self.root / "manual-contacts.tsv").write_text("seq\n" + "1\n" * 12, encoding="utf-8")
+
+        def verify(stats, playback):
+            (self.root / "outputs.tsv").write_text(stats, encoding="utf-8")
+            (self.root / "drains.tsv").write_text(playback, encoding="utf-8")
+            with patch("builtins.print"):
+                manual.verify_jump_audio(self.root, 12, 0, 0, 12, 1)
+
+        verify(stream, drains)
+        for stats, playback in ((stream.replace("100", "0"), drains), (stream.replace("\t0\t", "\t1\t"), drains),
+                                (stream, drains.replace("STARTED", "EXPIRED", 1)), (stream, drains.replace("4", "10", 1))):
+            with self.assertRaises(ValueError):
+                verify(stats, playback)
+
     def test_manual_guest_has_no_replay_timeout(self):
         child = Mock(returncode=0)
         child.poll.side_effect = [None, None, 0, 0]

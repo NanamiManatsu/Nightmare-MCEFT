@@ -387,7 +387,7 @@ def verify_editors(root, size, recordings, mixing=False):
     log = (root / "client.log").read_bytes()
     start = log.index(b"C9 client 1 ENTER time=")
     end = log.index(b"C9 client 1 CLOSED time=", start)
-    expected = [612, 124, 140, 14] if recordings else [0, 0, 140, 0]
+    expected = [688, 142, 160, 14] if recordings else [0, 0, 160, 0]
     for part in (log[:start], log[start:end]):
         records = [line.split(b"]: MCEFT ", 1)[1] for line in part.splitlines()
                    if b".AudioPreviewCommands/]: MCEFT " in line]
@@ -429,7 +429,7 @@ def verify_host_ui(output, without_host_ui, paper):
 
 
 def verify_guest(client, phase, reference, size, without_maps, previous, without_host_ui=False, paper=False,
-                 mixing=False):
+                 mixing=False, observe=False):
     output = client if phase == "controls" else client / phase
     require(table(output / "peer.ok") == [phase], "Missing phase completion")
     mode = "bag" if phase == "controls" else "peers"
@@ -451,7 +451,7 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
     frames = ["LOBBY", "HOME", "outside", "returned"]
     if phase != "rejoin" and not mixing:
         loads, accepted, missing, muted, queued, streams = map(int, table(output / "contacts.tsv")[0].split("\t"))
-        silent_witness = phase == "apart" and client.name == "other"
+        silent_witness = phase == "apart" and client.name == "other" and not observe
         require(loads >= 1 and (accepted == 0) == silent_witness and accepted == missing + muted
                 and queued == streams == 0, "Unexpected field audio in the muted pack")
     if phase == "controls":
@@ -549,7 +549,7 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
                 "Recheck control files or source distribution")
         for guest in guests:
             verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation),
-                         frames == "mix")
+                         frames == "mix", observe)
         if navigation:
             verify_paper(root, str(guest_id(player)), navigation, size)
         if jump:

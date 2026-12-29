@@ -31,7 +31,8 @@ public final class MotionDriver {
             else posture = body.height() < .99 ? Posture.CROUCHED : Posture.UPRIGHT;
             var drive = input.forward() == 0 && input.right() == 0
                     ? StepCadence.Drive.RELEASED : StepCadence.Drive.HELD;
-            return new StepCadence.Sample(feet.x, feet.y, feet.z, bodyYaw, ground, body.sprint(), posture, drive);
+            return new StepCadence.Sample(feet.x, feet.y, feet.z, bodyYaw, ground, body.sprint(), posture,
+                    drive, baseYaw, traversal.phase() == Traversal.Phase.JUMP);
         }
     }
 

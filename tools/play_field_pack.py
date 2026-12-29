@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import math
 from contextlib import closing
 import os
@@ -111,16 +112,153 @@ def verify_motion(client):
               f"fast {sum(r > 1.8 for r in ratios)} mean relative error {error:.2f}%")
 
 
+def read_tsv(path):
+    with path.open(encoding="utf-8") as file:
+        return list(csv.DictReader(file, delimiter="\t"))
+
+
+def verify_jump(client):
+    """A complete jump includes a moving body, a rendered eye and the first unrestricted stride."""
+    trace = client / "manual-jump.tsv"
+    require(trace.is_file(), "Jump check did not return home")
+    rows = read_tsv(trace)
+    keys = [r["stage"] for r in rows if r["event"] == "input"]
+    require(keys == ("STAND DOOR SIDE WAIT RUN SPRINT COAST BACK WALK RETURN REST REPEAT RELEASE HOLD FINISH "
+                     "RESET PAUSE AGAIN INTERRUPT BAG CLOSE STILL LEFT RIGHT CENTER TURN REVERSE DONE").split(),
+            "Jump route stalled or incomplete")
+    samples = [r for r in rows if r["event"] == "receive"]
+    frames = [(int(r["ms"]), float(r["feetY"]) + 1.62 - float(r["eyeY"])) for r in rows if r["event"] == "frame"]
+    require(frames and all(-.001 <= dip <= .101 for _, dip in frames), "Unsafe vertical camera response")
+    require(all(int(b["ms"]) - int(a["ms"]) == 50 for a, b in zip(samples, samples[1:])),
+            "Missing or repeated jump update")
+    starts = [i for i, r in enumerate(samples) if r["jump"] == "AIR" and (i == 0 or samples[i-1]["jump"] != "AIR")]
+    ends = [i for i, r in enumerate(samples) if r["jump"] == "LAND"]
+    require(len(starts) == len(ends) == 5 and starts[0] >= 6, "Expected five complete flights")
+    require([i for i, r in enumerate(samples) if r["jump"] == "WINDUP"] == list(range(starts[0]-6, starts[0])),
+            "Expected 300 ms preparation on the standing jump only")
+
+    def compression(start, end):
+        dips = [d for ms, d in frames if start <= ms <= end]
+        require(dips, "No camera samples")
+        return max(dips)
+
+    def speed(i):
+        dx, dz = (float(samples[i][axis]) - float(samples[i-1][axis]) for axis in ("x", "z"))
+        return math.copysign(math.hypot(dx, dz) * 20, dx)
+
+    profiles = [("STAND", 10, .36855), ("SPRINT", 12, .62431), ("WALK", 14, .81476),
+                ("RELEASE", 12, .62431), ("INTERRUPT", 12, .62431)]
+    for (name, ticks, peak), first, last in zip(profiles, starts, ends):
+        start, end = int(samples[first]["ms"]), int(samples[last]["ms"])
+        flight = samples[first:last+1]
+        origin = samples[first-1]
+        require(samples[first]["stage"] == name and len(flight) == ticks and
+                all(s["jump"] == "AIR" for s in flight[:-1]), "Wrong air time " + name)
+        if name != "STAND":
+            launch = -4 if name == "WALK" else 7.2
+            require(abs(speed(first - 1) - launch) < .01, "Jump before reaching test speed " + name)
+        require(abs(float(origin["y"]) - 64) < .001 and abs(float(samples[last]["y"]) - 64) < .001
+                and abs(max(float(s["y"]) for s in flight) - 64 - peak) < .002, "Wrong jump height " + name)
+        require(all(abs(float(origin["stamina"]) - float(s["stamina"]) - 13.16) < .001 for s in flight),
+                "Jump cost or extra stamina drain " + name)
+        dip = compression(end, end + 200)
+        require(.03 <= dip <= .101 and compression(end + 400, end + 500) < .005, "Landing response " + name)
+        distance = sum(speed(i) for i in range(first, last+1)) / 20
+        print(f"{name} {ticks*50} ms, {peak:.3f} high, {distance:.3f} travel, eye dip {dip:.3f}")
+        if name == "STAND":
+            require(.045 < compression(start-300, start+50) < .065 and abs(distance) < .001, "Standing preparation")
+        if name in ("STAND", "WALK"):
+            require(all(s["sprint"] == "false" for s in flight), "Acquired sprint " + name)
+        if name in ("SPRINT", "WALK"):
+            for i in range(first, last+1):
+                expected = launch * (1.2 - .2 * .75 ** (i-first+1))
+                require(abs(speed(i) - expected) < .01, "Obstructed or incorrect air speed " + name)
+        if name == "SPRINT":
+            require(last+9 < len(samples) and all(s["sprint"] == "true" for s in samples[first-1:last+10]),
+                    "Sprint dropped while forward held")
+            for i in range(1, 10):
+                require(abs(speed(last+i) - (5.04 if i <= 8 else 7.2)) < .01, "Landing speed did not recover")
+        if name == "RELEASE":
+            require(origin["sprint"] == flight[0]["sprint"] == "true"
+                    and any(s["stage"] == "HOLD" and s["sprint"] == "false" for s in flight)
+                    and any(s["stage"] == "FINISH" for s in flight), "Missing airborne release and resume")
+            cut = next(i for i in range(first, last+1) if samples[i]["sprint"] == "false")
+            require(all(s["sprint"] == "false" for s in samples[cut:] if s["stage"] in
+                        ("HOLD", "FINISH", "RESET", "PAUSE")) and 0 < speed(cut) < speed(cut-1),
+                    "Sprint rearmed or failed to brake on release")
+        if name == "INTERRUPT":
+            require(origin["sprint"] == flight[0]["sprint"] == "true"
+                    and any(s["stage"] == "BAG" and s["sprint"] == "false" for s in flight[:-1])
+                    and all(s["sprint"] == "false" for s in samples[last:]), "Bag failed to interrupt sprint")
+
+    verify_fine_lean(samples)
+    verify_actions(read_tsv(client / "manual-contacts.tsv"), rows, samples, starts, ends)
+    print("Fine lean 18/34 ticks. 5 takeoffs, 5 landings and 2 turns received.")
+
+
+def verify_fine_lean(samples):
+    lean = [s for s in samples if s["stage"] in ("LEFT", "RIGHT", "CENTER")]
+    require(lean and len({(s["x"], s["z"]) for s in lean}) == 1, "Fine lean leaked into movement")
+    values = [float(s["lean"]) for s in lean]
+    for sign, origin, count in ((-1, 0, 18), (1, -1, 34)):
+        changes = [i for i, (x, y) in enumerate(zip([0] + values, values))
+                   if sign * (y - x) > .0001 and (sign == 1 or y < 0)]
+        expected = [origin + sign * min(abs(sign - origin), .02 + i * .06) for i in range(count)]
+        require(len(changes) == count and changes[-1] - changes[0] == count - 1
+                and all(abs(values[i] - target) < .0001 for i, target in zip(changes, expected)), "Fine lean timing")
+    require(values[-1] == 0, "Fine lean did not return to centre")
+
+
+def verify_actions(contacts, rows, samples, starts, ends):
+    require(all(int(r["seq"]) == i and r["own"] == "true" and float(r["gain"]) == 1
+                for i, r in enumerate(contacts, 1)), "Lost or duplicate contact")
+    for gait, indices in (("JUMP", starts), ("LAND", ends)):
+        require([r["ms"] for r in contacts if r["gait"] == gait] == [samples[i]["ms"] for i in indices],
+                "Missing or mistimed " + gait)
+    turns = [int(r["ms"]) for r in contacts if r["gait"] == "TURN"]
+    cues = [int(r["ms"]) for r in rows if r["event"] == "input" and r["stage"] in ("TURN", "REVERSE")]
+    require(len(turns) == len(cues) == 2 and all(0 < t - c <= 250 for t, c in zip(turns, cues)),
+            "Stationary turns missing or replayed")
+    require(any(a["surface"] != b["surface"] for a, b in zip(
+        (r for r in contacts if r["gait"] == "JUMP"), (r for r in contacts if r["gait"] == "LAND"))),
+        "Expected a change of surface between takeoff and landing")
+
+
+def verify_jump_audio(client, accepted, missing, muted, queued, streams):
+    outputs, drains = (read_tsv(client / name) for name in ("outputs.tsv", "drains.tsv"))
+    require(accepted == queued == len(read_tsv(client / "manual-contacts.tsv")) == len(drains)
+            and accepted >= 12 and missing == muted == 0, "Contact did not reach mixer")
+    require(streams == len(outputs) >= 1 and all(d["outcome"] == "STARTED" and d["own"] == "1"
+                                                for d in drains), "Expired or rejected contacts")
+    # Loading the resource pack can replace the startup generation before the first action.
+    closed = 0
+    active = {d["stream"] for d in drains}
+    require([int(r["stream"]) for r in outputs] == list(range(1, streams + 1))
+            and active <= {r["stream"] for r in outputs}, "Unknown audio generation")
+    for out in outputs:
+        require(closed < int(out["startNs"]) < int(out["closeNs"]) and float(out["gain"]) == 0,
+                "Overlapping streams or unsafe trial gain")
+        if out["stream"] in active:
+            require(int(out["nonzero"]) > 0 and int(out["peak"]) > 0, "Silent PCM")
+            require(all(int(out["startNs"]) <= int(d["ns"]) <= int(out["closeNs"]) and 0 <= int(d["ageNs"]) <= 180_000_000
+                        for d in drains if d["stream"] == out["stream"]), "Delayed or stale audio")
+        closed = int(out["closeNs"])
+    print(f"Started {queued} contacts. Peak {max(int(r['peak']) for r in outputs)}, device gain 0.")
+
+
 def verify_result(root, mode, size, player, recordings):
     client = root / "client"
     if mode == "motion":
         verify_motion(client)
+    elif mode == "jump":
+        verify_jump(client)
     rows = [row.split("\t") for row in table(client / "manual-check.tsv")]
     events = ["start", "bag", "map"] + {
         "idle": ["compass", "jump", "crouch", "idle", "cancel", "leave", "home"],
         "exit": ["compass", "side", "exit", "home"],
         "disconnect": ["disconnect"],
         "motion": ["compass", "motion", "leave", "home"],
+        "jump": ["compass", "jump", "leave", "home"],
     }[mode]
     require([event for event, _ in rows] == events, "Unexpected client events")
     times = [int(ms) for _, ms in rows]
@@ -132,8 +270,14 @@ def verify_result(root, mode, size, player, recordings):
     audio = re.findall(r"Manual field contacts (\d+(?:\t\d+){5})", output)
     require(len(audio) == 1 and output.count("Manual field active, profile=PERSONAL, verification=true") == 1,
             "Expected one manual entry and one audio cleanup")
-    _, accepted, missing, muted, queued, streams = map(int, audio[0].split("\t"))
-    require(queued == streams == 0 and accepted == missing + muted, "Verification was not muted")
+    loads, accepted, missing, muted, queued, streams = map(int, audio[0].split("\t"))
+    if mode == "jump" and recordings:
+        reports = [r.split("]: MCEFT ", 1)[1] for r in output.splitlines() if ".AudioPreviewCommands/]: MCEFT " in r]
+        require(loads == streams and reports and all(list(map(int, re.findall(r"\d+", r))) == [688, 142, 160, 14] for r in reports),
+                "Missing or invalid local movement recordings")
+        verify_jump_audio(client, accepted, missing, muted, queued, streams)
+    else:
+        require(queued == streams == 0 and accepted == missing + muted, "Verification was not muted")
     if mode == "exit" and recordings:
         require(accepted > 0 and missing == 0, "Walking contacts missing their recordings")
     log = (root / "server.log").read_text("utf-8", errors="replace")
@@ -172,7 +316,7 @@ def play(instance, case, size, recordings=False, verify=None):
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance, case, False, size, False, field=True)
     client = root / "client"
-    if not verify or verify == "motion":
+    if not verify or verify in ("motion", "jump"):
         manual_options(original, client / "options.txt", recordings and not verify)
     print("Starting one local trial", root.name, flush=True)
     with (root / "server.log").open("xb") as out:
@@ -217,6 +361,6 @@ if __name__ == "__main__":
     parser.add_argument("case", help="fresh lower-case alphanumeric session name")
     parser.add_argument("--size", choices=("1280x720", "1280x800", "1920x1080"), default="1280x720")
     parser.add_argument("--recordings", action="store_true", help="use prepared local audio at original game volume")
-    parser.add_argument("--verify", choices=("idle", "exit", "disconnect", "motion"),
+    parser.add_argument("--verify", choices=("idle", "exit", "disconnect", "motion", "jump"),
                         help="run an automated, muted check instead of interactive play")
     play(**vars(parser.parse_args()))

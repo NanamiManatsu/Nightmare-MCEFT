@@ -55,14 +55,15 @@ def crouch(rows, phase):
     return [trigger - down[0], *(x - trigger for x in times[1:])]
 
 
-def lean(rows, sign, steps):
+def lean(rows, sign):
     key = "A" if sign == -1 else "D"
     start = first(rows, "down", lambda value: value == key)
     ticks = [(ms, v) for ms, v in events(rows, "tick") if prop(v, "fine") == sign]
     actual = [(ms, prop(v, "lean")) for ms, v in ticks]
     target = [(ms, prop(v, "targetLean")) for ms, v in ticks]
     initial = 0 if sign == -1 else -1
-    expected = [initial + i / 50 for i in range(1, steps + 1)]
+    steps = 18 if sign == -1 else 34
+    expected = [min(1, initial + (1 + 3*i) / 50) for i in range(steps)]
     for samples in (actual, target):
         require(len(samples) >= steps and all(abs(a * sign - b) < 1e-6 for (_, a), b in zip(samples, expected)),
                 "lost or repeated lean steps")
@@ -99,7 +100,7 @@ def verify(path, grams):
             require([prop(v, "targetLean") for _, v in events(part, "tick")][-3:] == [-.02] * 3,
                     "one tap should hold one step")
         elif name in ("LEFT", "REVERSE"):
-            motion = lean(part, -1, 50) if name == "LEFT" else lean(part, 1, 100)
+            motion = lean(part, -1 if name == "LEFT" else 1)
             print(name, "first/target/body/render", *motion)
     print("median hold/consume/body/clientHeight/render1mm/render50/render90")
     for name, trials in samples.items():

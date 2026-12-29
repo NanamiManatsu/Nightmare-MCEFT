@@ -182,7 +182,7 @@ public final class PeerClient {
                 throw new IllegalStateException("Unexpected contact rejection");
             return;
         }
-        if (contact.sequence() != ++sequence || apart && (!contact.own() || n != 1))
+        if (contact.sequence() != ++sequence || apart && (!contact.own() || n != 1 && observation == null))
             throw new IllegalStateException("Unexpected contact");
         // Only the scripted single-player route needs a reproducible listening reference.
         if (controls != null && contact.own()) {
@@ -262,7 +262,7 @@ public final class PeerClient {
             }
             age++;
             if (cue == DONE) {
-                boolean sounds = apart && n == 2 ? duplicates + self + peer == 0
+                boolean sounds = apart && n == 2 && observation == null ? duplicates + self + peer == 0
                         : duplicates == 1 && self > 0 && (apart || controls != null ? peer == 0 : peer > 0);
                 if (avatar != null || observed.active() || !sounds || !stale || !apart && (controls == null && !sawPeer || !lowEye))
                     throw new IllegalStateException("Missing client evidence");

@@ -24,6 +24,8 @@
 
 ## 跳跃与下落
 
+下表保留原始试走时长。2026-12-29 起，竖直每刻推进 60 毫秒，见[冲刺跳与蹬地反馈](manual-field.md)和[一格下落](raid-field-handoff.md)。坡道辅助规则保持不变。
+
 - **样本。** 维护者提供的 1.3.5.48982 本地资料。D、S 记号见[样本索引](../docs/research/36-control-review.md#如何复核)，曲线见[预研 38](../docs/research/38-traversal.md)。Unity 6000.5.7f1 全局设置（SHA-256 前缀 `002a93f1157e`）的 PhysicsManager 对象 10 记录竖直重力 −9.81。S 283385 的起跳位移与 S 287105 的移动状态初始化均引用 S 2474153 的重力读取入口。S 285851 的普通下落另有累计时间和接地处理，见 D 283621、285634–285635。配置值不能证明所有状态下的实际加速度、动画或持枪手感完全一致。
 - **本项目。** 原地和助跑本来就用每秒平方 9.81 格。走下边缘原先首刻下降 0.08 格，后续叠加阻尼。现在两条路径都按[每刻 50 毫秒的积分](../modules/src/motion/java/io/github/nanamimanatsu/mceft/motion/Gravity.java)计算位移。保持原有待跳时间、起跳速度、负重和力量修正。无输入的留场角色通过同一个 [MotionPhysics](../modules/src/motion/java/io/github/nanamimanatsu/mceft/motion/MotionPhysics.java) 推进。
 - **测量。** 空手，力量 0。脚底起点 64，静止眼高 1.62。服务端逐刻记录位置，客户端相机取最后渲染的位置，可能漏帧。下表高度均扣除各自起点。用起跳前最后一刻到首次接地计算完整积分区间，精度为 50 毫秒。

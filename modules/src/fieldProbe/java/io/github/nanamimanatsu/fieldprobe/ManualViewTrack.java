@@ -6,7 +6,9 @@ import java.util.ArrayDeque;
 
 /** Render the confirmed path in scene time. Never advance beyond the newest server position. */
 final class ManualViewTrack {
-    private record Point(long time, Vec3 feet) {}
+    private record Point(long time, Vec3 feet, double dip) {}
+    private final JumpView jump = new JumpView();
+    private double dip;
     private static final long MS = 1_000_000L, STEP = 50 * MS;
     private final ArrayDeque<Point> path = new ArrayDeque<>(5);
     private long expected, received, drawn = Long.MIN_VALUE;
@@ -14,11 +16,17 @@ final class ManualViewTrack {
 
     void clear() {
         path.clear();
+        jump.clear();
+        dip = 0;
         together = false;
         drawn = Long.MIN_VALUE;
     }
 
     void accept(long sceneMs, long now, Vec3 feet) {
+        accept(sceneMs, now, feet, PeerProtocol.JumpStage.NONE);
+    }
+
+    void accept(long sceneMs, long now, Vec3 feet, PeerProtocol.JumpStage stage) {
         long time = sceneMs * MS;
         var prior = path.peekLast();
         if (prior != null) {
@@ -48,7 +56,7 @@ final class ManualViewTrack {
         if (path.isEmpty()) expected = now;
         received = now;
         if (path.size() == 5) path.removeFirst();
-        path.addLast(new Point(time, feet));
+        path.addLast(new Point(time, feet, jump.advance(stage, feet.y)));
     }
 
     Vec3 sample(long now) {
@@ -58,10 +66,16 @@ final class ManualViewTrack {
         drawn = Math.clamp(target, Math.max(drawn, path.getFirst().time), end.time);
         var from = path.getFirst();
         for (var to : path) {
-            if (to.time > drawn)
-                return from.feet.lerp(to.feet, (double) (drawn - from.time) / (to.time - from.time));
+            if (to.time > drawn) {
+                double fraction = (double) (drawn - from.time) / (to.time - from.time);
+                dip = from.dip + (to.dip - from.dip) * fraction;
+                return from.feet.lerp(to.feet, fraction);
+            }
             from = to;
         }
+        dip = end.dip;
         return end.feet;
     }
+
+    double dip() { return dip; }
 }

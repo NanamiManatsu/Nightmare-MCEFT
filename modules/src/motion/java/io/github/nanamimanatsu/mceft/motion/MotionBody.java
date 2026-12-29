@@ -30,7 +30,7 @@ public final class MotionBody {
     private double height = 1, target = 1, memory = 1;
     private double lean, leanTarget;
     private boolean sprint, starting, remember, blockedRise;
-    private int sinceSprint = 41;
+    private int sinceSprint = 41, fineDirection;
     private boolean prone;
     private double preProne;
     private Prone.Denied denied = Prone.Denied.NONE;
@@ -74,11 +74,17 @@ public final class MotionBody {
         stride.stop();
         endSprint();
         target = height;
+        fineDirection = 0;
         remember = false;
         lean = leanTarget = 0;
     }
 
     private double effectivePace(Carry carry) { return Math.min(pace, carry.walkLimit()); }
+
+    // Project conversion to blocks/s at the current pace, posture and load.
+    double groundSpeed(Carry carry) {
+        return 6.4 * (sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height));
+    }
 
     /** Output is local displacement in blocks, before collisions. Call finish with actual contact. */
     public Move advance(Carry carry, MotionInput input, DoublePredicate fits) {
@@ -90,6 +96,7 @@ public final class MotionBody {
         stamina = Math.min(stamina, carry.capacity());
         if (sinceSprint < 41) sinceSprint++;
         blockedRise = false;
+        if (input.fineLean() == 0 || sprint || starting || prone && input.forward() != 0) fineDirection = 0;
         if (input.blocked()) stopInPlace();
         if (input.forward() <= 0 || carry.overloaded() || stamina <= 0) endSprint();
         for (var action : input.actions()) {
@@ -200,9 +207,7 @@ public final class MotionBody {
             }
         }
         if (!sprint && !starting) adjustLean(input);
-        // These conversion factors tune Minecraft blocks/tick, not the scale of the reference display.
-        double speed = sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height);
-        stride.update(input, speed * 6.4 * DT, carry.inertia(), !sprint);
+        stride.update(input, groundSpeed(carry) * DT, carry.inertia(), !sprint);
         return new Move(stride.forward, stride.right, height, lean, sprint, false);
     }
 
@@ -220,9 +225,19 @@ public final class MotionBody {
     }
 
     private void adjustLean(MotionInput input) {
-        // The reference advances 0.1 on a ±5 axis and waits if the visible pose trails by 1.
-        if (input.fineLean() != 0 && Math.abs(leanTarget - lean) < .2 - 1e-9)
-            leanTarget = Math.clamp(Math.round(leanTarget * 50) + input.fineLean(), -50, 50) / 50.0;
+        // The first input (including a reversal) moves one notch. Held fine lean
+        // advances at most three notches per simulation tick, regardless of frame rate.
+        int sign = input.fineLean();
+        if (sign != 0) {
+            // On reversal discard the invisible part blocked by a wall. Otherwise the
+            // gap limit can lock both directions until the player moves away.
+            if ((leanTarget - lean) * sign < 0 && Math.abs(leanTarget) > Math.abs(lean))
+                leanTarget = lean;
+            int steps = fineDirection == sign ? 3 : 1;
+            for (int i = 0; i < steps && Math.abs(leanTarget - lean) < .2 - 1e-9; i++)
+                leanTarget = Math.clamp(Math.round(leanTarget * 50) + sign, -50, 50) / 50.0;
+        }
+        fineDirection = sign;
         lean = toward(lean, leanTarget, .25);
     }
 

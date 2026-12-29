@@ -203,10 +203,10 @@ class MotionBodyTest {
     }
 
     @Test void fineLeanHoldsReversesAndTogglesAtAnyAngle() {
-        assertEquals(-.2, fine(-1, 10).lean());
-        assertEquals(-.2, act(0).lean());
-        assertEquals(0, fine(1, 10).lean());
-        assertEquals(.1, fine(1, 5).lean());
+        assertEquals(-.02, fine(-1, 1).lean());
+        assertEquals(-.02, act(0).lean());
+        assertEquals(0, fine(1, 1).lean());
+        assertEquals(.12, fine(1, 2).lean());
         assertEquals(0, act(0, RIGHT).lean());
         assertEquals(-1, fine(-1, 60).lean());
         assertEquals(1, fine(1, 100).lean());
@@ -218,6 +218,22 @@ class MotionBodyTest {
         assertEquals(0, act(0).lean());
     }
 
+    @Test void heldFineLeanIsFasterButShortPressAndReversalRemainPrecise() {
+        for (int grams : new int[]{0, 49_000}) {
+            carry = new Carry(grams, 0, 0);
+            tick(MotionInput.STOP);
+            assertEquals(-.98, fine(-1, 17).lean());
+            assertEquals(-1, fine(-1, 1).lean());
+            assertEquals(-.98, fine(1, 1).lean());
+            assertEquals(.94, fine(1, 32).lean());
+            assertEquals(1, fine(1, 1).lean());
+            assertEquals(1, act(0).lean());
+            assertEquals(.98, fine(-1, 1).lean());
+            assertEquals(0, tick(MotionInput.STOP).lean());
+            assertEquals(-.02, fine(-1, 1).lean());
+        }
+    }
+
     @Test void obstructedFineLeanCannotAccumulateAnInvisibleFullTilt() {
         var request = new MotionInput(0, 0, 1, false, List.of());
         for (int i = 0; i < 70; i++) {
@@ -226,6 +242,20 @@ class MotionBodyTest {
         }
         assertEquals(.2, act(0).targetLean());
         assertEquals(0, act(0, RIGHT).lean());
+    }
+
+    @Test void reverseFromTheActualWallInsteadOfWaitingForHiddenNotches() {
+        for (int sign : new int[]{-1, 1}) {
+            tick(MotionInput.STOP);
+            var held = new MotionInput(0, 0, sign, false, List.of());
+            for (int i = 0; i < 25; i++) {
+                body.advance(carry, held, h -> true);
+                body.finish(carry, 0, sign * .10);
+            }
+            assertEquals(sign * .1, body.lean(), 1e-8);
+            assertEquals(sign * .08, fine(-sign, 1).lean(), 1e-8);
+            assertEquals(-sign * .04, fine(-sign, 2).lean(), 1e-8);
+        }
     }
 
     @Test void leanReversesAndIsClampedToTheActualWall() {

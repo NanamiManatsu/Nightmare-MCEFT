@@ -37,9 +37,29 @@ py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE still31 --verify
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE east31 --verify exit --recordings --size 1920x1080
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE quit31 --verify disconnect
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE steer31 --verify motion --recordings --size 1920x1080
+py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE arc31 --verify jump --recordings --size 1920x1080
 ```
 
 检查 `client/manual-check.tsv`、`client/manual-*.png`、`client.log`、`server.log` 和 `server/manual.ok`。关服后以只读方式检查账本完整性与外键、一次回收、两名参局者各一份结果和零活跃参局者。自动模式有外部超时保护。手动模式不会因偏离路线、脚本等待时间或按键顺序退出。
+
+### 冲刺跳、转身与侧倾（#242、#239、#110）
+
+2026-12-29，在魔暗正式包 1.0.0 的个人方案 P 副本中，使用单个 1920×1080 客户端、Java 21、NeoForge 21.1.265，力量 0、耐力 10、携带 1081 克。脚本从正常入口走到平地，五次跳跃都用空格短按，按住前进时只在起跑前切换一次冲刺。脚本确认服务端位移已达到对应的跑速或步速后才松开跳键。每次扣 13.16 点身体体力，腾空期间不另扣跑步体力。
+
+| 操作 | 竖直积分时长 | 最高离地（格） | 水平位移（格） | 落地视点下沉（格） |
+| --- | ---: | ---: | ---: | ---: |
+| 静止，另有 300 毫秒蹬地准备 | 500 毫秒 | 0.369 | 0 | 0.044 |
+| 持续冲刺 | 600 毫秒 | 0.624 | 4.975 | 0.056 |
+| 反向步行 | 700 毫秒 | 0.815 | −3.242 | 0.070 |
+| 冲刺后空中松开前进再按下 | 600 毫秒 | 0.624 | 4.582 | 0.056 |
+| 冲刺后空中按 Tab，落地后关闭 | 600 毫秒 | 0.624 | 4.201 | 0.056 |
+
+表内时长从最后一个地面样本计到接地，包含首次离地的 50 毫秒。持续冲刺时，落地后 8 刻的速度为每秒 5.04 格，下一刻恢复为 7.2。松前进或开包时，身体保持已获得的惯性，落地后不会自行恢复冲刺。起跳速度和技能仍按[预研 38](../docs/research/38-traversal.md)取值。竖直时间倍率、视点压低比例和侧倾持续速率均为项目试调值，需另做同负重真人对照。
+
+- 复测遇到过起跑指令晚一刻生效。固定等 200 毫秒时实际刚加速到每秒 5.67 格，此时不应拿满速跳的高度验收。脚本现按连续两刻的实际位移确认起速，离线检查仍要求每秒 7.2 或反向 4 格。仅在这条自动路线内屏蔽物理鼠标转向，手动试玩不变。
+- [回放](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/ManualJumpCheck.java)记录在 `client/manual-jump.tsv`。按 `input`、`receive`、`frame` 分开检查脚本输入、服务端确认和实际视点。六刻蹬地最多下沉 0.06 格。落地下一刻达到最大压缩，再用 300 毫秒回正。镜头位移有碰撞检查，不改变角色位置。侧倾还要核对[六组试验](pose-timing.md)。
+- `client/manual-contacts.tsv` 按场内时钟与跳落逐项对齐。五次离地、五次接地和两次原地转身（+90°、−150°）各触发一次。步行跳从混凝土到木板，两端独立选材质。其余普通脚步合计 15 次。带 `--recordings` 时，`drains.tsv` 证明 27 次全部开始混音，`outputs.tsv` 记录非零 PCM，峰值 24597。验证时只把输出端增益置零。手动入口沿用玩家音量。耳机听感、真实键鼠时延和参考录像仍须单独核对。
+- 另跑了 [C22](pack-jump.md) 的 1280×720、编辑器、实录和 `--frames mix` 路线。资源重载前后共两代输出，13 次接触均开始播放，未缺录、未替换。取消蹬地、空中开包、着地开包、撤离和 8 项损坏记录检查通过。断线下落、斜撞和低顶分别见 [C23](raid-field-handoff.md) 和 [C25](raid-field-landings.md)。普通双人落点重叠仍由 #175 跟踪。
 
 ### 起停和换向对照（#237）
 

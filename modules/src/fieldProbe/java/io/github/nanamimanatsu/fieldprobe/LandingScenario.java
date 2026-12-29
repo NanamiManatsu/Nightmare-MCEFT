@@ -25,13 +25,14 @@ import static io.github.nanamimanatsu.mceft.motion.MotionInput.*;
  * and fresh controllers are set between passes, never during a jump or climb. */
 final class LandingScenario {
     private enum Pass {
-        RUN, RUN_REVERSE, CLIMB, REVERSE, ADJACENT, LATE, LATE_REVERSE, CUT, OCCUPIED, DISCONNECTED, VACATED;
+        RUN, RUN_REVERSE, WALL, CLIMB, REVERSE, ADJACENT, LATE, LATE_REVERSE, CUT, OCCUPIED, DISCONNECTED, VACATED;
 
-        boolean jump() { return this == RUN || this == RUN_REVERSE; }
+        boolean jump() { return this == RUN || this == RUN_REVERSE || this == WALL; }
         boolean late() { return this == LATE || this == LATE_REVERSE || this == CUT; }
         boolean reverse() { return this == REVERSE || this == RUN_REVERSE || this == LATE_REVERSE; }
     }
     private static final int TICKS = 30;
+    private static final MotionInput OBLIQUE = new MotionInput(1, 1, false, List.of());
     private static final MotionInput GO = new MotionInput(1, 0, false, List.of());
     private final AdmissionStore store;
     private final FieldStore fields;
@@ -84,8 +85,10 @@ final class LandingScenario {
                 case 3 -> 135;
                 default -> 90;
             };
+            if (pass == Pass.WALL) yaw = -90;
             if (this == b && pass.late()) yaw = age == 1 ? 135 : 180;
             var input = controls(age, this == b);
+            if (pass == Pass.WALL && this == a && (age == 5 || age == 6)) input = OBLIQUE;
             check(pilot.offer(pilot.listener(), tick, input, yaw, 0)
                     && !pilot.offer(pilot.listener(), tick, input, yaw, 0), "input replay");
             if (age == 7) staminaChange = pilot.frame.body().stamina();
@@ -93,8 +96,9 @@ final class LandingScenario {
             if (age == 7) staminaChange -= pilot.frame.body().stamina();
             if (pass.jump()) {
                 var state = pilot.frame.traversal();
-                check(state.jumps() == (age < 7 ? 0 : 1) && state.landings() == (age < 23 ? 0 : 1),
-                        "wrong jump or landing tick");
+                int landing = pass == Pass.WALL && this == twin ? 11 : 20;
+                check(state.jumps() == (age < 7 ? 0 : 1) && state.landings() == (age < landing ? 0 : 1),
+                        "wrong jump or landing tick " + pass + " age=" + age + " feet=" + pilot.frame.feet());
             }
             check(!pilot.frame.inWall(), "terrain collision");
         }
@@ -138,17 +142,23 @@ final class LandingScenario {
     }
 
     private void lineUp() {
-        var left = pass.jump() ? new Point(4.45, 64, 9.5)
+        var left = pass == Pass.WALL ? new Point(1.35, 64, 5.15) : pass.jump() ? new Point(4.45, 64, 9.5)
                 : new Point(9.4, 64, pass == Pass.ADJACENT || pass.late() ? 7.16 : 7.5);
         var right = switch (pass) {
-            case RUN, RUN_REVERSE -> new Point(11.48, 64, 9.5);
+            // Keep both landing marks together after shortening the arc.
+            case RUN, RUN_REVERSE -> new Point(10.38, 64, 9.5);
+            case WALL -> new Point(1.35, 64, 9.5);
             case LATE, LATE_REVERSE, CUT -> new Point(10.36, 64.5, 7.84);
             case OCCUPIED, DISCONNECTED, VACATED -> new Point(10.36, 64.5, 7.5);
             default -> new Point(11.6, 64, pass == Pass.ADJACENT ? 7.84 : 7.5);
         };
         duel = await(fields.move(a.session, duel.stamp(), left));
         if (pass != Pass.VACATED) duel = await(fields.move(b.session, duel.stamp(), right));
-        single = await(fields.move(twin.session, single.stamp(), left));
+        // In the second field the same wall has an open door with a two-block lintel.
+        if (pass == Pass.WALL)
+            single = await(fields.environment(single.stamp(), single.scene().weather(), true, false, false));
+        var origin = pass == Pass.WALL ? new Point(2.64, 64, 7.5) : left;
+        single = await(fields.move(twin.session, single.stamp(), origin));
         west.project(duel);
         east.project(single);
         a.reset(duel);
@@ -187,6 +197,7 @@ final class LandingScenario {
         twin.measure(single, age, isolated);
         single = east.drive(single, isolated);
         check(duel.scene().elapsedMs() == tick * 50L && single.scene().elapsedMs() == tick * 50L, "clock drift");
+        if (pass == Pass.WALL) checkWall(age);
         if (pass == Pass.VACATED) return;
         var pair = new Point[]{duel.scene().body(a.actor).position(), duel.scene().body(b.actor).position()};
         if (pass.reverse()) check(java.util.Arrays.equals(points[age - 1], pair), "order-dependent motion at " + age);
@@ -196,6 +207,23 @@ final class LandingScenario {
         if (right.intersects(left)) {
             if (overlaps++ == 0) first = age;
             last = age;
+        }
+    }
+
+    private void checkWall(int age) {
+        var glance = a.pilot.frame;
+        var straight = b.pilot.frame;
+        var lintel = twin.pilot.frame;
+        if (age >= 7 && age <= 10) {
+            check(lintel.feet().y > 64 && lintel.feet().y <= 64.20001 && lintel.horizontalSpeed() > 3,
+                    "lost motion at lintel " + age + " feet=" + lintel.feet() + " speed=" + lintel.horizontalSpeed());
+        }
+        if (age >= 15 && age < 20) {
+            check(Math.abs(glance.feet().x - 2.7) < 1e-5 && Math.abs(straight.feet().x - 2.7) < 1e-5
+                    && straight.horizontalSpeed() < .001 && glance.horizontalSpeed() > 2.3
+                    && glance.horizontalSpeed() < 2.8 && glance.feet().y > 64,
+                    "wrong wall slide " + age + " feet=" + glance.feet() + " speed=" + glance.horizontalSpeed()
+                            + " head-on=" + straight.feet());
         }
     }
 

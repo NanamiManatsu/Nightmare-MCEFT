@@ -2,6 +2,10 @@
 
 2026-12-27 · [#166](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/166) · [动作验收表](action-interactions.md) · [跳跃参数依据](../docs/research/38-traversal.md)
 
+## 2026-12-29 复测
+
+新版从最后一个地面样本到静止起跳后接地共 10 刻，离地最高 0.369 格。沿原路线重跑资源重载、准备取消、空中开包、落地开包和撤离。检查会区分起跳、落地和半格台阶下落。见[当前试验](manual-field.md)。以下保留原版本的输入与测量记录。
+
 ## 输入与判定
 
 个人方案的空格经游戏键盘入口进入 [Intent](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/PeerProtocol.java)。隔离场地试验协议升至 4，需同时重建并重启回环两端。每包普通边沿和空格合计最多 8 条。空格只传正整数按次编号、按下 / 松开 / 取消，松开附毫秒数。大于 600 毫秒统一传 601。拒收内部动作 JUMP、负时长、越界编码或把屏幕阻断与动作混在一起的包。

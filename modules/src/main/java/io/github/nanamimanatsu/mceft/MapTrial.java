@@ -29,6 +29,7 @@ final class MapTrial {
         final StepCadence cadence = new StepCadence();
         Feet feet;
         Gait action;
+        Surface support;
         long sequence;
         Visit(Listener listener) { this.listener = listener; }
     }
@@ -129,6 +130,9 @@ final class MapTrial {
                 visit.feet = feet;
                 var motion = players.motion(listener, feet);
                 visit.action = motion == null ? null : visit.cadence.advance(elapsedMs, motion);
+                if (motion == null) visit.support = null;
+                else if (motion.grounded() && (motion.drive() != StepCadence.Drive.UNKNOWN || visit.action != null))
+                    visit.support = players.surface(listener, surfaces);
                 contacts |= visit.action != null;
             }
             // Evaluate position every tick, but only send phase changes and tenths of seconds.
@@ -146,7 +150,7 @@ final class MapTrial {
     private void dispatchSteps(long ms, Players players) {
         for (var source : active.values()) {
             if (source.action == null) continue;
-            var surface = players.surface(source.listener, surfaces);
+            var surface = source.support;
             if (surface == null) continue;
             var s = source.feet;
             for (var target : active.values()) {

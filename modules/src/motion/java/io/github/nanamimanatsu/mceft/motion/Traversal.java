@@ -5,6 +5,8 @@ import java.util.List;
 /** One server-owned press stream and one physical action per actor. Advance once, then report contact. */
 public final class Traversal {
     public static final int JUMP_RELEASE_MS = 600;
+    public static final int LANDING_TICKS = 8;
+    static final double LANDING_FACTOR = .70;
     // Baseline without a perk modifier. The HUD always receives the current limit with the value.
     private static final double HANDS_CAPACITY = 80, HANDS_RESTORATION = 2.1;
     public enum Phase { FREE, WINDUP, JUMP, VAULT, CLIMB, FALL }
@@ -47,7 +49,7 @@ public final class Traversal {
 
     public Step advance(MotionInput keys, MotionBody body, Carry carry, Health health, boolean floor,
                         double horizontalSpeed, Crossing.Space space) {
-        double factor = slowTicks == 0 ? 1 : .70;
+        double factor = slowTicks == 0 ? 1 : LANDING_FACTOR;
         if (slowTicks > 0) slowTicks--;
         if (armWait > 0) armWait--;
         else hands = Math.min(HANDS_CAPACITY, hands + HANDS_RESTORATION / 20);
@@ -63,7 +65,7 @@ public final class Traversal {
                 else if (!eligible(body, carry)) cancel(Reject.STAMINA);
                 else if (--waitTicks == 0) takeOff(body, carry, health);
             }
-            return committed();
+            return committed(keys, body);
         }
         boolean rise = false;
         for (var edge : keys.space()) {
@@ -98,7 +100,7 @@ public final class Traversal {
             }
         }
         if (pending != 0) cross(keys, body, carry, health, floor, space);
-        if (phase != Phase.FREE) return committed();
+        if (phase != Phase.FREE) return committed(keys, body);
         var control = rise ? new MotionInput(keys.forward(), keys.right(), false, List.of(MotionInput.Action.JUMP)) : keys;
         return new Step(control, Phase.FREE, factor, 0, 0);
     }
@@ -134,7 +136,7 @@ public final class Traversal {
 
     private void takeOff(MotionBody body, Carry carry, Health health) {
         phase = Phase.JUMP;
-        lift = Jump.velocity(speed, carry) / Gravity.TICKS_PER_SECOND;
+        lift = Gravity.launch(Jump.velocity(speed, carry));
         body.pay(carry, carry.jumpCost(health.injuredLegs > 0));
         jumps++;
     }
@@ -145,12 +147,21 @@ public final class Traversal {
         phase = Phase.FREE;
     }
 
-    private Step committed() {
+    private Step committed(MotionInput keys, MotionBody body) {
         if (phase == Phase.JUMP) {
-            // Integrate a 50 ms interval in blocks. Horizontal momentum stays in the world frame.
+            // Gravity advances the vertical arc. Horizontal momentum stays in the world frame.
             double dy = Gravity.displacement(lift);
             lift = Gravity.next(lift);
-            return new Step(MotionInput.STOP, phase, 0, 0, dy);
+            // Keep a running stride ready for touchdown. Its ground displacement is not added
+            // to the jump. Only a sprint already active at takeoff may survive, never a new one.
+            var controls = body.sprinting() && keys.forward() > 0 ? keys.held() : MotionInput.STOP;
+            for (var action : keys.actions()) {
+                switch (action) {
+                    case SPRINT, CROUCH, LOWER, PRONE -> controls = MotionInput.STOP;
+                    default -> { }
+                }
+            }
+            return new Step(controls, phase, 0, 0, dy);
         }
         if (phase == Phase.CLIMB || phase == Phase.VAULT) {
             var from = plan.path().get(index);
@@ -180,7 +191,7 @@ public final class Traversal {
                 if (airborne) {
                     landings++;
                     injuredDamage += 3 * health.injuredLegs;
-                    slowTicks = 8;
+                    slowTicks = LANDING_TICKS;
                 } else {
                     reject = Reject.OBSTRUCTED;
                     interrupted++;

@@ -19,11 +19,11 @@ def reference(samples, seat, grams):
     ticks = [r for r in samples if r["seat"] == str(seat)]
     require(len(ticks) >= 124 and all(int(r["ms"]) == 50 * i for i, r in enumerate(ticks, 1)),
             "Incomplete server clock")
-    require(all(int(r["grams"]) == grams and r["self"] == r["other"] == "0" for r in ticks[:124]),
-            "Load changed or stationary contact emitted")
+    require(all(int(r["grams"]) == grams and int(r["self"]) == int(r["jumps"]) + int(r["landings"]) for r in ticks[:124]),
+            "Load changed or wrong stationary jump contacts")
     require([k for k, _ in groupby(ticks, lambda r: (r["jumps"], r["landings"], r["ground"]))]
             == [("0", "0", "true"), ("1", "0", "false"), ("1", "1", "true")], "Missing jump or landing")
-    require(same(max(float(r["y"]) for r in ticks), 64.3684375)
+    require(same(max(float(r["y"]) for r in ticks), 64.36855)
             and all(64 <= float(r["y"]) <= 64.369 and (r["ground"] == "true") == same(r["y"], 64)
                     for r in ticks), "Invalid server flight")
     heights = (float(r["height"]) for r in ticks)
@@ -44,6 +44,10 @@ def verify_observer(root, phase, size):
     require(len(samples) == sum(map(len, players)) and players[0].keys() == players[1].keys(),
             "Unexpected seat or clock difference")
     for i, folder in enumerate(("client", "other")):
+        for ms, r in players[i].items():
+            if ms <= 6200:
+                expected = "0" if phase == "apart" else players[1-i][ms]["self"]
+                require(r["other"] == expected, "Lost or cross-field jump contact")
         output = root / folder / phase
         trace = rows(output / "poses.tsv", "ms y height grams peers feet pose box eye ground")
         times = [int(r["ms"]) for r in trace]
