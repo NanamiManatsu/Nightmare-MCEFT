@@ -80,7 +80,14 @@ record CarriedGear(View view) implements CustomPacketPayload {
         if (!actor.equals(raid.receipt().participation()) || !raidId.equals(raid.receipt().raid())
                 || !stock.id().equals(raid.receipt().carried()) || stock.id().equals(raid.receipt().ground()))
             throw new IllegalArgumentException("Wrong equipment owner");
-        var items=stock.entries().stream().map(entry -> {
+        var items=entries(stock);
+        // In particular, the persistent stash root and its layout are never sent.
+        var slots=new io.github.nanamimanatsu.mceft.domain.Layout(java.util.Map.of(),stock.layout().slots());
+        return new CarriedGear(new View(token,stock.version(),slots,items,preset(items)));
+    }
+
+    static java.util.List<Entry> entries(io.github.nanamimanatsu.mceft.storage.Admission.Stock stock) {
+        return stock.entries().stream().map(entry -> {
             var item=entry.item();
             var p=entry.placement();
             if (p.parent() instanceof Parent.RootId id && !stock.id().equals(id))
@@ -90,9 +97,6 @@ record CarriedGear(View view) implements CustomPacketPayload {
                     p.position() instanceof Placement.Grid grid ? grid:null,
                     p.position() instanceof Placement.Slot slot ? slot.name():null,item.remaining(),item.durability());
         }).toList();
-        // In particular, the persistent stash root and its layout are never sent.
-        var slots=new io.github.nanamimanatsu.mceft.domain.Layout(java.util.Map.of(),stock.layout().slots());
-        return new CarriedGear(new View(token,stock.version(),slots,items,preset(items)));
     }
 
     boolean accepts(PeerProtocol.Bind binding, View previous) {

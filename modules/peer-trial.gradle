@@ -43,10 +43,11 @@ tasks.register('fieldCheckJars') {
 
 // A development loopback exercise. Never point a local testing identity at an existing world.
 def phase = providers.gradleProperty('peerPhase').getOrElse('first')
-def pack = phase == 'controls' || providers.gradleProperty('peerPack').orNull == 'true'
+def single = phase in ['controls', 'scav', 'sort', 'scrap']
+def pack = single || providers.gradleProperty('peerPack').orNull == 'true'
 def label = providers.gradleProperty('peerCase').getOrElse('unset')
 def seat = providers.gradleProperty('peerSeat').getOrElse('1')
-if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/) || !(phase in ['first','second','apart','rejoin','controls']) || !(seat in ['1','2']))
+if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/) || !(single || phase in ['first','second','apart','rejoin']) || !(seat in ['1','2']))
     throw new GradleException('Invalid peer parameters')
 def base = pack ? "pack-trials" : "peer-trials"
 def root = layout.buildDirectory.dir("${base}/case-${label}").get().asFile
@@ -57,7 +58,7 @@ def users = ['One', 'Two'].collect { 'M3' + it + UUID.nameUUIDFromBytes(label.by
 if (pack) {
     if (label == 'unset' || seat != '1' || root.canonicalFile != root.absoluteFile || !new File(root,'field').isFile())
         throw new GradleException('Expected a fresh check_field_pack.py case')
-    def guests = phase == 'controls' ? ['prepared'] : ['prepared', 'partner']
+    def guests = single ? ['prepared'] : ['prepared', 'partner']
     users = guests.collect { new File(root, it).text.trim() }
     if (users.toSet().size() != guests.size() || !users.every { it ==~ /Pack[0-9a-f]{10}/ })
         throw new GradleException('Unexpected pack guest')
@@ -113,7 +114,8 @@ tasks.matching { it.name == 'runPeerServer' }.configureEach {
         def identity = users.join(',')
         def expected = users.collect { n -> [name: n, uuid: UUID.nameUUIDFromBytes(("OfflinePlayer:" + n).bytes).toString()] }
         server.mkdirs()
-        if (phase != 'second') {
+        def previous = ['second':'first', 'sort':'scav', 'scrap':'scav'][phase]
+        if (!previous) {
             if (config.exists() || list.exists() || marker.exists() || new File(server, 'trial').exists()
                     || new File(server, 'fields.sqlite').exists() || !marker.createNewFile())
                 throw new GradleException('First round requires a fresh generated directory')
@@ -138,7 +140,8 @@ enable-rcon=false
 enable-query=false
 generate-structures=false
 '''
-        } else if (!new File(server, 'first.ok').isFile() || !new File(server, 'trial').isDirectory()
+        } else if (!new File(server, previous + '.ok').isFile() || !new File(server, 'trial').isDirectory()
+                || new File(server,'sort.started').exists() || new File(server,'scrap.started').exists()
                 || !new File(server,'fields.sqlite').isFile() || marker.text != identity) {
             throw new GradleException('Restart the same generated first round')
         }

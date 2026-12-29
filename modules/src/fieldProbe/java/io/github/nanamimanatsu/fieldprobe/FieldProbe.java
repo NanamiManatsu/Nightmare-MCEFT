@@ -36,7 +36,8 @@ public final class FieldProbe {
     private final boolean interrupted = java.util.Set.of("cut", "resumeCut", "auditCut").contains(step);
     private final boolean departure = java.util.Set.of("depart", "auditDeparture").contains(step);
     private final boolean boundary = departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
-    private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
+    private final boolean transfer = TransferWire.enabled(step);
+    private final boolean network = transfer || java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
     private final boolean handoff = "handoff".equals(step);
     private final boolean landing = "landing".equals(step);
     private final boolean motion = network || handoff || landing || "motion".equals(step);
@@ -46,13 +47,15 @@ public final class FieldProbe {
 
     public FieldProbe(IEventBus bus) {
         bus.addListener(tickets::register);
-        if (network) {
+        if (network && !transfer) {
             var maintenance = new MaintenanceCommands(() -> store, () -> peers);
             NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> maintenance.register(event.getDispatcher()));
             bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                     MaintenanceNotice.register(event, ignored -> {}));
         }
-        if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+        if (transfer) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+                TransferWire.register(event, (p, m) -> { if (peers instanceof TransferTrial trial) trial.receive(p, m); }, ignored -> {}));
+        else if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                 PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
                         ignored -> {}, ignored -> {}, ignored -> {}, ignored -> {}));
         if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
@@ -82,11 +85,11 @@ public final class FieldProbe {
             var navigation = NavigationLoadout.prepare(dir, step);
             var catalog = ItemCatalog.load(dir.resolve("templates"));
             if (network) {
-                boolean again = step.equals("second");
+                boolean again = step.equals("second") || transfer && !step.equals("scav");
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
                 if (step.equals("controls")) MaintenanceExercise.configure(store);
                 if (!again) PeerHost.accounts(store, step).seed(dir, catalog,
-                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation);
+                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation, transfer);
             } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
                 new CampaignTeams(store).seed(dir, catalog);
@@ -150,6 +153,7 @@ public final class FieldProbe {
     }
 
     private String trialName() {
+        if (transfer) return "SCAV";
         if ("controls".equals(step)) return "C15";
         if ("rejoin".equals(step)) return "C10";
         if (network) return "C9";

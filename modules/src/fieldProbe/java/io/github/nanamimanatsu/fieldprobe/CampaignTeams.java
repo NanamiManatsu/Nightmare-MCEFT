@@ -41,6 +41,10 @@ record CampaignTeams(AdmissionStore store, java.util.function.IntFunction<UUID> 
     }
 
     void seed(Path directory, ItemCatalog catalog, long funding, NavigationLoadout loadout) throws IOException {
+        seed(directory, catalog, funding, loadout, false);
+    }
+
+    void seed(Path directory, ItemCatalog catalog, long funding, NavigationLoadout loadout, boolean fullLeader) throws IOException {
         var copies = new ArrayList<PreparationCopy>();
         for (int i = 1; i <= 4; i++) {
             var path = directory.resolve("preparation-" + i);
@@ -56,7 +60,8 @@ record CampaignTeams(AdmissionStore store, java.util.function.IntFunction<UUID> 
                 places.add(new Placement(BAG, root, new Placement.Slot("bag")));
                 places.add(new Placement(CELL, BAG, new Placement.Grid("main", 0, 0, Placement.Rotation.NORMAL)));
                 loadout.supply(catalog, root, items, places);
-            } else if (i == 2) {
+            }
+            if (i == (fullLeader ? 1 : 2)) {
                 int n = 0;
                 for (var piece : filler()) {
                     items.add(item(catalog, piece, "ceramic_bead"));
