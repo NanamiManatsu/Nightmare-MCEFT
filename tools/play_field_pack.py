@@ -51,13 +51,50 @@ def run_client(root, args, host, verify):
                 child.wait(timeout=30)
 
 
+def verify_motion(client):
+    """Use only the opt-in check trace. Both paths see the same input and server history."""
+    lines = table(client / "manual-motion.tsv")
+    require(lines[0] == "ns\tevent\tms\tx\tz\trawX\trawZ", "Motion trace header")
+    rows = [line.split("\t") for line in lines[1:]]
+    actions = ("start", "release", "restart", "reverse", "turn", "stop")
+    marks = [i for i, r in enumerate(rows) if r[1] in actions]
+    require(tuple(rows[i][1] for i in marks) == actions, "Missing direction change")
+    require(all(int(a[0]) <= int(b[0]) for a, b in zip(rows, rows[1:])), "Motion clock moved backwards")
+    for first, end in zip(marks, marks[1:] + [len(rows)]):
+        mark, *samples = rows[first:end]
+        name = mark[1]
+        frames = [s for s in samples if s[1] == "frame"]
+        updates = [s for s in samples if s[1] == "receive"]
+        sends = [s for s in samples if s[1] in ("steer", "tick")]
+        require(len(frames) >= 3 and updates and sends and sends[0][1] == "steer", "Late direction " + name)
+        require(sum(s[1] == "steer" for s in sends) == 1, "Repeated direction " + name)
+        tick = next(s for s in sends if s[1] == "tick")
+        saved = (int(tick[0]) - int(sends[0][0])) / 1e6
+        print(f"{name} sent {saved:.1f} ms before normal sample")
+        if name in ("release", "stop"):
+            for col in (3, 4):
+                require(abs(float(frames[-1][col]) - float(updates[-1][col])) < .001, "Stop drift")
+        if name in ("start", "restart", "reverse", "turn"):
+            col = 4 if name == "turn" else 3
+            sign = -1 if name in ("reverse", "turn") else 1
+            def onset(column):
+                for a, b in zip(frames, frames[1:]):
+                    if sign * (float(b[column]) - float(a[column])) > 1e-5:
+                        return (int(b[0]) - int(mark[0])) / 1e6
+                raise ValueError("No motion " + name)
+            print(f"{name} first visible delta ms, tick {onset(col + 2):.1f} / scene {onset(col):.1f}")
+
+
 def verify_result(root, mode, size, player, recordings):
     client = root / "client"
+    if mode == "motion":
+        verify_motion(client)
     rows = [row.split("\t") for row in table(client / "manual-check.tsv")]
     events = ["start", "bag", "map"] + {
         "idle": ["compass", "jump", "crouch", "idle", "cancel", "leave", "home"],
         "exit": ["compass", "side", "exit", "home"],
         "disconnect": ["disconnect"],
+        "motion": ["compass", "motion", "leave", "home"],
     }[mode]
     require([event for event, _ in rows] == events, "Unexpected client events")
     times = [int(ms) for _, ms in rows]
@@ -109,8 +146,8 @@ def play(instance, case, size, recordings=False, verify=None):
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance, case, False, size, False, field=True)
     client = root / "client"
-    if not verify:
-        manual_options(original, client / "options.txt", recordings)
+    if not verify or verify == "motion":
+        manual_options(original, client / "options.txt", recordings and not verify)
     print("Starting one local trial", root.name, flush=True)
     with (root / "server.log").open("xb") as out:
         host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=manual", "-PpeerCase=" + case,
@@ -154,6 +191,6 @@ if __name__ == "__main__":
     parser.add_argument("case", help="fresh lower-case alphanumeric session name")
     parser.add_argument("--size", choices=("1280x720", "1280x800", "1920x1080"), default="1280x720")
     parser.add_argument("--recordings", action="store_true", help="use prepared local audio at original game volume")
-    parser.add_argument("--verify", choices=("idle", "exit", "disconnect"),
+    parser.add_argument("--verify", choices=("idle", "exit", "disconnect", "motion"),
                         help="run an automated, muted check instead of interactive play")
     play(**vars(parser.parse_args()))

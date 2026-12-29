@@ -1,0 +1,53 @@
+package io.github.nanamimanatsu.fieldprobe;
+
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayDeque;
+
+/** Render the confirmed path in scene time. Never advance beyond the newest server position. */
+final class ManualViewTrack {
+    private record Point(long time, Vec3 feet) {}
+    private static final long MS = 1_000_000L, STEP = 50 * MS;
+    private final ArrayDeque<Point> path = new ArrayDeque<>(5);
+    private long expected, received, drawn = Long.MIN_VALUE;
+
+    void clear() {
+        path.clear();
+        drawn = Long.MIN_VALUE;
+    }
+
+    void accept(long sceneMs, long now, Vec3 feet) {
+        long time = sceneMs * MS;
+        var prior = path.peekLast();
+        if (prior != null) {
+            long interval = time - prior.time;
+            if (interval <= 0) return;
+            // Do not draw a chord across a missing corner, a correction or a stalled session.
+            if (interval != STEP || now - received > 3 * STEP || feet.distanceToSqr(prior.feet) > 1)
+                clear();
+            else {
+                // Track slow server drift, not the individual jitter of network/render dispatch.
+                expected += interval;
+                expected += Math.clamp((now - expected) / 8, -MS, MS);
+            }
+        }
+        if (path.isEmpty()) expected = now;
+        received = now;
+        if (path.size() == 5) path.removeFirst();
+        path.addLast(new Point(time, feet));
+    }
+
+    Vec3 sample(long now) {
+        var end = path.peekLast();
+        if (end == null) return null;
+        long target = end.time + (now - expected) - STEP;
+        drawn = Math.clamp(target, Math.max(drawn, path.getFirst().time), end.time);
+        var from = path.getFirst();
+        for (var to : path) {
+            if (to.time > drawn)
+                return from.feet.lerp(to.feet, (double) (drawn - from.time) / (to.time - from.time));
+            from = to;
+        }
+        return end.feet;
+    }
+}

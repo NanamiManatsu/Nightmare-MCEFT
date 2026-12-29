@@ -44,6 +44,23 @@ class ManualLauncherTest(unittest.TestCase):
                 manual.manual_options(self.source, self.options, True)
             self.assertEqual(self.options.read_text("utf-8"), OPTIONS)
 
+    def test_motion_comparison_rejects_late_input_or_stop_drift(self):
+        target = self.root / "manual-motion.tsv"
+        lines = ["ns\tevent\tms\tx\tz\trawX\trawZ"]
+        for event, sign in zip(("start", "release", "restart", "reverse", "turn", "stop"), (1, 0, 1, -1, -1, 0)):
+            for name, x in ((event, 0), ("steer", 0), ("frame", 0), ("tick", 0), ("receive", sign),
+                            ("frame", sign), ("frame", sign)):
+                lines.append(f"{len(lines)}\t{name}\t0\t{x}\t{x}\t{x}\t{x}")
+        valid = "\n".join(lines)
+        target.write_text(valid, encoding="utf-8")
+        with patch("builtins.print"):
+            manual.verify_motion(self.root)
+            for broken in (valid.replace("steer", "tick", 1),
+                           valid.rsplit("\n", 1)[0] + "\n100\tframe\t0\t1\t0\t0\t0"):
+                target.write_text(broken, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    manual.verify_motion(self.root)
+
     def test_manual_guest_has_no_replay_timeout(self):
         child = Mock(returncode=0)
         child.poll.side_effect = [None, None, 0, 0]

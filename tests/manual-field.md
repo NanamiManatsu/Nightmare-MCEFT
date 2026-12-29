@@ -29,16 +29,25 @@ py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE walk31 --size 19
 
 ## 自动复核
 
-只有显式传入 `--verify` 才会注入试验按键、留截图并自动退出。保持游戏获得焦点，依次运行，三次不会共用世界。自动检查始终静音。
+只有显式传入 `--verify` 才会注入试验按键、留截图并自动退出。保持游戏获得焦点，依次运行，每次都使用独立世界。自动检查始终静音。
 
 ```powershell
 py -B -X utf8 tests/manual_field_test.py
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE still31 --verify idle --recordings
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE east31 --verify exit --recordings --size 1920x1080
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE quit31 --verify disconnect
+py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE steer31 --verify motion --recordings --size 1920x1080
 ```
 
 检查 `client/manual-check.tsv`、`client/manual-*.png`、`client.log`、`server.log` 和 `server/manual.ok`。关服后以只读方式检查账本完整性与外键、一次回收、两名参局者各一份结果和零活跃参局者。自动模式有外部超时保护。手动模式不会因偏离路线、脚本等待时间或按键顺序退出。
+
+### 起停和换向对照（#237）
+
+用 `--verify motion` 将副本帧率上限设为 120。用个人 P 方案走 W、松键、重新按 W、直接换 S、直接换 A、停稳。仅在这个自动模式中，`client/manual-motion.tsv` 记录客户端单调时钟（纳秒）、战局毫秒、方向边沿、帧内提交、常规提交、到包与逐帧脚底位置（格）。普通手动试玩不采集这份记录。两条轨迹共用同一组按键和服务端处理结果。第一人称视点高度、转头和侧倾另算。
+
+- `steer` 到同一阶段第一个 `tick` 的间隔是这次输入提早提交的时间。实际服务端仍按每刻一次处理。
+- `frame` 行的 `rawX/rawZ` 是旧的客户端刻插值，`x/z` 是场景时间插值经近眼碰撞检查后的结果。比较对应方向首次逐帧增量大于 0.00001 格的时刻。两次停止后均核对最终位置与已确认位置相差小于 0.001 格。
+- 在直行匀速段比较相邻帧走过的距离与帧间隔。比较的是同一趟运行的两种显示方式，不能把提前发包和显示差值相加当作端到端收益。方向的身体反应、真实键盘与显示设备延迟、现场手感分开验收。
 
 ## 本地记录
 

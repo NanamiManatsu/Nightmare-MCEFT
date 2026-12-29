@@ -27,10 +27,10 @@ abstract class ManualCameraMixin {
         var look = ManualClient.look();
         if (look == null) return;
         var camera = (Camera) (Object) this;
-        var eye = camera.getPosition();
+        var eye = ManualClient.eye(p, camera.getPosition(), partial);
         float yaw = camera.getYRot();
         var offset = Avatar.shift(yaw, Avatar.limit(p, eye, yaw, ManualClient.lean(partial)));
-        if (offset.lengthSqr() > 0) setPosition(eye.add(offset));
+        if (eye != camera.getPosition() || offset.lengthSqr() > 0) setPosition(eye.add(offset));
         double rad = Math.toRadians(yaw);
         double lateral = -Math.cos(rad) * offset.x - Math.sin(rad) * offset.z;
         if (lateral != 0 || look.yaw() != 0 || look.pitch() != 0)

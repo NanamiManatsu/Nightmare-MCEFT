@@ -19,6 +19,22 @@ class ManualFramesTest {
             assertEquals(List.of(sample), ManualFrames.split(sample));
     }
 
+    @Test void earlyChangesOnlyReplaceDirectionAndCannotEvadeInterruption() {
+        var inbox = new MotionMailbox(0);
+        var step = new MotionInput(1, 0, false, List.of(Action.CROUCH));
+        var back = new MotionInput(-1, 0, false, List.of());
+        inbox.offer(step, 0, 0);
+        inbox.offer(IDLE, 0, 0);
+        inbox.offer(back, 1, 0);
+        assertEquals(new MotionInput(-1, 0, false, List.of(Action.CROUCH)), inbox.take().keys());
+        assertEquals(back, inbox.take().keys());
+        inbox.offer(step, 0, 0);
+        inbox.offer(STOP, 0, 0);
+        inbox.offer(back, 0, 0);
+        assertEquals(STOP, inbox.take().keys());
+        assertEquals(back, inbox.take().keys());
+    }
+
     @Test void wheelBurstKeepsBothSpaceEdgesAcrossPacketBoundaries() {
         for (int count = 0; count <= 32; count++) {
             var space = IntStream.range(0, 32).mapToObj(i -> new Space(i / 2 + 1,

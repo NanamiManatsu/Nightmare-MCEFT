@@ -18,7 +18,8 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Opt-in check of the real manual dispatcher. Does not invoke server movement or change coordinates. */
 final class ManualCheck {
-    private enum Mode { IDLE, EXIT, DISCONNECT }
+    private enum Mode { IDLE, EXIT, DISCONNECT, MOTION }
+    final ManualMotionCheck motion;
     private final Path dir;
     private final Mode mode;
     private int tick, stage, home;
@@ -28,6 +29,7 @@ final class ManualCheck {
     private ManualCheck(Path dir, Mode mode) {
         this.dir = dir;
         this.mode = mode;
+        motion = mode == Mode.MOTION ? new ManualMotionCheck() : null;
     }
 
     static ManualCheck requested(Path dir) {
@@ -93,6 +95,15 @@ final class ManualCheck {
         } else if (tick > 44) {
             if (mode == Mode.IDLE) idle(mc, view);
             else if (mode == Mode.EXIT) walk(mc, view);
+            else if (motion != null && stage == 0 && motion.advance(view)) {
+                mark(mc, "motion", false);
+                tap(GLFW_KEY_F8);
+                stage++;
+            } else if (motion != null && stage == 1) {
+                decide(mc, "结束试走");
+                mark(mc, "leave", false);
+                stopped = true;
+            }
         }
     }
 
@@ -170,6 +181,7 @@ final class ManualCheck {
         check(stopped && mode != Mode.DISCONNECT && !FieldInput.owns() && !FieldNavigation.inField()
                 && mc.screen == null && mc.player.getMainHandItem().is(Items.DIAMOND)
                 && mc.player.getMainHandItem().getCount() == 11, "manual home restoration");
+        if (motion != null) motion.save(dir);
         mark(mc, "home", true);
         PeerClient.leave(mc);
     }

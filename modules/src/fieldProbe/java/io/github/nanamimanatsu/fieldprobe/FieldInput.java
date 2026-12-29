@@ -67,6 +67,8 @@ public final class FieldInput implements AutoCloseable {
 
     boolean paused() { return paused; }
 
+    boolean canSteer() { return !paused && !interrupted && !bag && owns(); }
+
     // Rapid focus changes must reach the server even when both edges occur between ticks.
     // Real keys remain quarantined until a fresh release and press.
     boolean takeInterruption() {
