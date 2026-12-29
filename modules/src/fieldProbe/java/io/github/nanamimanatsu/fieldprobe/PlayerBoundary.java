@@ -98,6 +98,11 @@ public final class PlayerBoundary {
         return !target.equals(entry.movingTo);
     }
 
+    public static boolean deferSave(Player player) {
+        var entry = owner(player);
+        return entry != null && entry.host.destination() == null;
+    }
+
     public static CompoundTag saving(Player player, CompoundTag file) {
         var entry = owner(player);
         if (entry != null) entry.host.preserve(file);
@@ -145,20 +150,22 @@ public final class PlayerBoundary {
         if (owner(player) != this) return false;
         var live = await(store.fields().presence(session));
         if (live.isPresent() && live.get().controls()) return false;
-        returnHome();
-        return true;
+        return returnHome();
     }
 
-    private void returnHome() {
+    private boolean returnHome() {
+        var at = host.destination();
+        if (at == null) return false;
         movingTo = Level.OVERWORLD;
         try {
             FieldPilot.detach(player);
-            host.restore(player);
+            host.restore(player, at);
         } finally {
             movingTo = null;
         }
         check(active.remove(player.getUUID(), this), "unexpected controller change");
         restoreBody();
+        return true;
     }
 
     /** PlayerList.remove has saved the host and removed the real entity before this callback. */

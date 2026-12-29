@@ -5,6 +5,8 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.food.FoodData;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -28,6 +30,7 @@ final class HostState {
     private final CompoundTag host = new CompoundTag();
     private final List<MobEffectInstance> effects;
     private final ServerLevel level;
+    private final EntityDimensions standing;
     private final Vec3 point;
     private final float yaw, pitch;
     private boolean restoringEnder;
@@ -43,6 +46,7 @@ final class HostState {
                 && player.containerMenu == player.inventoryMenu && player.inventoryMenu.getCarried().isEmpty()
                 && player.inventoryMenu.getCraftSlots().isEmpty(), "unsafe host state");
         point = player.position();
+        standing = player.getDimensions(Pose.STANDING);
         yaw = player.getYRot();
         pitch = player.getXRot();
         check(safe(point), "unsafe host position");
@@ -53,19 +57,31 @@ final class HostState {
 
     private boolean safe(Vec3 v) {
         var pos = net.minecraft.core.BlockPos.containing(v);
-        return level.getWorldBorder().isWithinBounds(pos) && level.isEmptyBlock(pos)
-                && level.isEmptyBlock(pos.above()) && level.getBlockState(pos.below()).isSolidRender(level, pos.below());
+        var box = standing.makeBoundingBox(v);
+        var border = level.getWorldBorder();
+        return box.minX >= border.getMinX() && box.maxX <= border.getMaxX()
+                && box.minZ >= border.getMinZ() && box.maxZ <= border.getMaxZ()
+                && box.minY >= level.getMinBuildHeight() && box.maxY <= level.getMaxBuildHeight()
+                && level.isEmptyBlock(pos) && level.isEmptyBlock(pos.above())
+                && level.getBlockState(pos.below()).isSolidRender(level, pos.below())
+                && !level.getBlockCollisions(null, box).iterator().hasNext() && !level.containsAnyLiquid(box);
+    }
+
+    // Only the original position and the host's designated waiting point are authorized.
+    Vec3 destination() {
+        if (safe(point)) return point;
+        var waiting = Vec3.atBottomCenterOf(WaitingArea.FEET);
+        return safe(waiting) ? waiting : null;
     }
 
     void preserve(CompoundTag outgoing) {
+        var at = destination();
+        check(at != null, "no safe login point");
         for (String k : KEYS) {
             if (host.contains(k)) outgoing.put(k, host.get(k).copy());
             else outgoing.remove(k);
         }
-        if (!safe(point)) {
-            check(safe(Vec3.atBottomCenterOf(WaitingArea.FEET)), "no safe login point");
-            outgoing.put("Pos", WaitingArea.position());
-        }
+        if (!at.equals(point)) WaitingArea.place(outgoing);
     }
 
     private static void clear(ServerPlayer p) {
@@ -96,8 +112,7 @@ final class HostState {
         player.inventoryMenu.broadcastFullState();
     }
 
-    void restore(ServerPlayer p) {
-        var at = safe(point) ? point : Vec3.atBottomCenterOf(WaitingArea.FEET);
+    void restore(ServerPlayer p, Vec3 at) {
         check(safe(at), "no authorized host position");
         p.teleportTo(level, at.x, at.y, at.z, yaw, pitch);
         check(p.serverLevel() == level && p.position().distanceToSqr(at) < 1e-6, "return blocked");

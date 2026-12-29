@@ -5,12 +5,18 @@ import io.github.nanamimanatsu.mceft.storage.*;
 import io.github.nanamimanatsu.mceft.storage.Admission.*;
 import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 
@@ -230,6 +236,21 @@ final class BoundaryScenario {
             var next = teams.enter(second, east);
             east.project(next);
             var earlier = HostTransfers.capture(b.player);
+            b.player.teleportTo(server.overworld(), 1.85, 80, 0.5, 90, 0);
+            var wall = new BlockPos(2, 81, 0);
+            var lobby = server.overworld();
+            check(lobby.isEmptyBlock(wall) && lobby.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState()),
+                    "shoulder wall fixture");
+            try {
+                PlayerBoundary.enter(b.player, store, second.leader(), east, next.key());
+                throw new AssertionError("accepted obstructed entry");
+            } catch (IllegalStateException expected) {
+                check(expected.getMessage().equals("M3 unsafe host position"), "wrong entry refusal " + expected);
+            }
+            checkHome(b.player, 3, false, 1.85, id(3));
+            earlier.exercise(false);
+            lobby.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+            b.player.setDeltaMovement(0.25, -0.1, 0);
             var alt = PlayerBoundary.enter(b.player, store, second.leader(), east, next.key());
             earlier.exercise(true);
             if (HostExtension.ENABLED) HostExtension.allowed(a.player);
@@ -238,13 +259,22 @@ final class BoundaryScenario {
             allowed(a.player, east);
             blocked(b.player, east);
             home(a.player, 1, true);
-            server.overworld().setBlockAndUpdate(net.minecraft.core.BlockPos.containing(1.5, 80, 0.5),
-                    net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            lobby.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
             server.getPlayerList().saveAll();
-            check(host.saved(3).get("Pos").equals(WaitingArea.position()), "unsafe persisted return");
+            var file = host.saved(3);
+            var savedReturn = file.get("Pos");
+            var motion = file.getList("Motion", Tag.TAG_DOUBLE);
+            check(savedReturn.equals(WaitingArea.position()) && motion.size() == 3 && motion.getDouble(0) == 0
+                    && motion.getDouble(1) == 0 && motion.getDouble(2) == 0 && file.getBoolean("OnGround")
+                    && file.getFloat("FallDistance") == 0 && !file.getBoolean("FallFlying"), "unsafe persisted return");
             var target = next.scene().bodies().getFirst();
             next = await(fields.sample(next.stamp(), target.participation(), target.position(), 20));
-            check(next.scene().body(target.participation()).outcome() == DEAD && alt.finish(), "death handoff");
+            check(next.scene().body(target.participation()).outcome() == DEAD, "outcome before handoff");
+            noReturnYet(a.player, b.player, alt);
+            check(alt.finish() && !alt.finish() && b.player.getDeltaMovement().lengthSqr() == 0, "death handoff");
+            boolean blocked = lobby.getBlockCollisions(b.player, b.player.getBoundingBox()).iterator().hasNext();
+            LogUtils.getLogger().info("C7 shoulder wall: saved={}, online={}, intersects={}", savedReturn, b.player.position(), blocked);
+            check(!blocked && lobby.getBlockState(wall).is(Blocks.STONE), "unsafe online return");
             atFallback(b.player);
             earlier.exercise(false);
             if (HostExtension.ENABLED) HostExtension.allowed(b.player);
@@ -259,6 +289,31 @@ final class BoundaryScenario {
         }
         LogUtils.getLogger().info("{} returned from {}, other account dies, vanilla items survive, new progress saved",
                 interrupted ? "C26" : "C7", firstBody.outcome());
+    }
+
+    private void noReturnYet(ServerPlayer a, ServerPlayer b, PlayerBoundary alt) throws IOException {
+        var lobby = server.overworld();
+        var head = WaitingArea.FEET.above();
+        var folder = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        var primary = folder.resolve(id(3) + ".dat");
+        var backup = folder.resolve(id(3) + ".dat_old");
+        byte[] good = Files.readAllBytes(primary), old = Files.readAllBytes(backup);
+        check(lobby.setBlockAndUpdate(head, Blocks.STONE.defaultBlockState()), "backup obstruction");
+        a.getInventory().setItem(9, ItemStack.EMPTY);
+        server.getPlayerList().saveAll();
+        host.saved(1);
+        check(!alt.finish() && !alt.finish() && b.serverLevel() == east.level && PlayerBoundary.inside(b)
+                && lobby.getBlockState(head).is(Blocks.STONE), "early or unauthorized return");
+        HostTransfers.capture(b).exercise(true);
+        check(Arrays.equals(good, Files.readAllBytes(primary)) && Arrays.equals(old, Files.readAllBytes(backup)),
+                "changed host files without an authorized point");
+        a.getInventory().setItem(9, new ItemStack(Items.APPLE, 2));
+        lobby.setBlockAndUpdate(head, Blocks.AIR.defaultBlockState());
+        server.getPlayerList().saveAll();
+        host.saved(1, id(1), true);
+        check(host.saved(3).get("Pos").equals(WaitingArea.position())
+                && Arrays.equals(good, Files.readAllBytes(backup)), "save retry did not rotate the last good file");
+        LogUtils.getLogger().info("C7 both blocked: main and backup unchanged, peer saved, handoff deferred twice");
     }
 
     private void verifyPack(Session session, boolean died) {
