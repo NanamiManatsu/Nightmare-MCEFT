@@ -21,6 +21,41 @@ class StepCadenceTest {
 
     private final StepCadence cadence = new StepCadence();
 
+    private Gait crawl(int tick, double x, boolean ground) {
+        return cadence.advance(50L * tick, new Sample(x, 0, 0, tick * 110f, ground, true,
+                StepCadence.Posture.PRONE));
+    }
+
+    @Test void crawlDependsOnTravelAndNeverOnIdleTicksSprintOrTurning() {
+        for (int i = 0; i <= 40; i++) {
+            var gait = crawl(i, .05 * i, true);
+            assertEquals(i == 20 || i == 40 ? CRAWL : null, gait);
+        }
+        for (int i = 41; i <= 65; i++) assertNull(crawl(i, 2, true));
+    }
+
+    @Test void postureChangesClearDistanceOnBothSidesAndDoNotInheritSprintStops() {
+        for (int i = 0; i < 5; i++)
+            assertNull(cadence.advance(i * 50L, new Sample(.3 * i, 0, 0, 0, true, true, false, false)));
+        for (int i = 5; i <= 10; i++) assertNull(crawl(i, 1.2, true));
+        assertNull(crawl(11, 2, true));
+        assertNull(at(600, 2.1, 0, true));
+        assertNull(at(650, 3.1, 0, true));
+        assertEquals(WALK, at(700, 3.5, 0, true));
+    }
+
+    @Test void airborneTravelRollsAndExcludedSamplesBreakThePull() {
+        assertNull(crawl(0, 0, true));
+        assertNull(crawl(1, .9, true));
+        assertNull(crawl(2, 1.2, false));
+        assertNull(crawl(3, 1.6, true));
+        assertNull(crawl(4, 2.3, true));
+        assertNull(cadence.advance(250, new Sample(2.8, 0, 0, 0, true, false, StepCadence.Posture.EXCLUDED)));
+        assertNull(crawl(6, 3.3, true));
+        assertNull(crawl(7, 4, true));
+        assertEquals(CRAWL, crawl(8, 4.4, true));
+    }
+
     private Gait at(long ms, double x, double y, boolean ground) {
         return cadence.advance(ms, new Sample(x, y, 0, 0, ground, false, false, false));
     }
@@ -64,6 +99,34 @@ class StepCadenceTest {
 
     @Test void frictionAfterReleasingSprintProducesOneStopAndNoWalkingStep() {
         assertEquals(List.of(STOP), afterSprint(.15, .08, .045, .023, .013, 0, 0, 0, 0, 0, 0));
+    }
+
+    @Test void firstReleasedTickCanStillBeFasterThanTheRunningThreshold() {
+        double x = 0;
+        for (int i = 0; i < 15; i++) {
+            x += Math.min(i * .095, .36);
+            cadence.advance(50L * i, new Sample(x, 0, 0, 0, true, true, false, false));
+        }
+        var hits = new ArrayList<Gait>();
+        long ms = 750;
+        for (double dx : new double[]{.265, .17, .075, 0, 0, 0, 0, 0, 0}) {
+            x += dx;
+            var gait = at(ms, x, 0, true);
+            if (gait != null) hits.add(gait);
+            ms += 50;
+        }
+        assertEquals(List.of(STOP), hits);
+    }
+
+    @Test void heldInputCancelsARealBrakeEvenWhenVelocityKeepsFalling() {
+        double x = 0;
+        for (int i = 0; i <= 5; i++)
+            cadence.advance(50L * i, new Sample(x = .33 * i, 0, 0, 0, true, true, false, false));
+        assertNull(cadence.advance(300, new Sample(x += .30, 0, 0, 0, true, false,
+                StepCadence.Posture.UPRIGHT, StepCadence.Drive.RELEASED)));
+        assertNull(cadence.advance(350, new Sample(x += .20, 0, 0, 0, true, false,
+                StepCadence.Posture.UPRIGHT, StepCadence.Drive.HELD)));
+        for (int i = 8; i <= 18; i++) assertNull(at(50L * i, x, 0, true));
     }
 
     @Test void switchingToAWalkBeforeStoppingCancelsTheSprintStop() {

@@ -6,8 +6,26 @@ public final class StepCadence {
     private static final long STOP_WINDOW_MS = 500;
     private static final double RUN_SPEED = 3.5;
 
+    public enum Posture { UPRIGHT, CROUCHED, PRONE, EXCLUDED }
+    public enum Drive { UNKNOWN, HELD, RELEASED }
+
     public record Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
-                         boolean crouch, boolean excluded) {}
+                         Posture posture, Drive drive) {
+        public Sample {
+            java.util.Objects.requireNonNull(posture);
+            java.util.Objects.requireNonNull(drive);
+        }
+
+        public Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint, Posture posture) {
+            this(x, y, z, yaw, grounded, sprint, posture, Drive.UNKNOWN);
+        }
+
+        public Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
+                      boolean crouch, boolean excluded) {
+            this(x, y, z, yaw, grounded, sprint,
+                    excluded ? Posture.EXCLUDED : crouch ? Posture.CROUCHED : Posture.UPRIGHT);
+        }
+    }
 
     private Sample previous;
     private long lastMs = -1, lastContact = -1000, lastMovement, lastTurn = -1000, lastRun = -1000;
@@ -24,7 +42,10 @@ public final class StepCadence {
         long dt = ms - lastMs;
         previous = sample;
         lastMs = ms;
-        if (sample.excluded || old == null || old.excluded || dt > 350
+        boolean prone = sample.posture == Posture.PRONE;
+        boolean upright = sample.posture == Posture.UPRIGHT;
+        if (sample.posture == Posture.EXCLUDED || old == null || old.posture == Posture.EXCLUDED
+                || prone != (old.posture == Posture.PRONE) || dt > 350
                 || Math.abs(sample.y - old.y) > 2 || Math.hypot(sample.x - old.x, sample.z - old.z) > 1.25) {
             clear(sample.y);
             return null;
@@ -44,14 +65,14 @@ public final class StepCadence {
         double horizontal = Math.hypot(sample.x - old.x, sample.z - old.z);
         if (horizontal < .012) {
             if (ms - lastMovement >= 140) {
-                boolean stop = running && !sample.crouch && ms - lastRun <= STOP_WINDOW_MS;
+                boolean stop = running && upright && ms - lastRun <= STOP_WINDOW_MS;
                 running = false;
                 travel = 0;
                 if (stop) return contact(ms, Gait.STOP);
                 turn += Math.IEEEremainder(sample.yaw - old.yaw, 360);
                 if (Math.abs(turn) >= 100) {
                     turn = 0;
-                    if (!sample.crouch && ms - lastTurn >= 500) {
+                    if (upright && ms - lastTurn >= 500) {
                         lastTurn = ms;
                         return contact(ms, Gait.TURN);
                     }
@@ -60,19 +81,25 @@ public final class StepCadence {
             return null;
         }
         lastMovement = ms;
-        boolean sprinting = sample.sprint && !sample.crouch && horizontal * 1000 / dt > RUN_SPEED;
+        boolean sprinting = sample.sprint && upright && horizontal * 1000 / dt > RUN_SPEED;
         if (sprinting) lastRun = ms;
-        // Retain the stop only through a slowing glide. A walking pace or renewed input cancels it.
-        running = sprinting || running && !sample.crouch && ms - lastRun <= STOP_WINDOW_MS
-                && horizontal * 1000 / Math.max(50, dt) <= RUN_SPEED && horizontal < lastDistance * .85;
+        // The first braking tick can still exceed the running threshold. Prefer the actual
+        // movement intent where available. Vanilla trials can only estimate it from friction.
+        boolean slowing = switch (sample.drive) {
+            case HELD -> false;
+            case RELEASED -> horizontal < lastDistance;
+            case UNKNOWN -> horizontal < lastDistance * .85;
+        };
+        running = sprinting || running && upright && ms - lastRun <= STOP_WINDOW_MS && slowing;
         lastDistance = horizontal;
         turn = 0;
         if (running && !sprinting) return null;
         travel += horizontal;
-        double stride = sample.crouch ? .95 : sprinting ? 1.6 : 1.35;
+        // One metre per pull is a trial value until a crawl animation supplies contacts.
+        double stride = prone ? 1 : !upright ? .95 : sprinting ? 1.6 : 1.35;
         if (travel < stride || ms - lastContact < 135) return null;
         travel %= stride;
-        return contact(ms, sample.crouch ? Gait.CROUCH : sprinting ? Gait.RUN : Gait.WALK);
+        return contact(ms, prone ? Gait.CRAWL : !upright ? Gait.CROUCH : sprinting ? Gait.RUN : Gait.WALK);
     }
 
     private void clear(double y) {

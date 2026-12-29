@@ -1,6 +1,8 @@
 package io.github.nanamimanatsu.mceft.motion;
 
 import io.github.nanamimanatsu.mceft.MotionGround;
+import io.github.nanamimanatsu.mceft.audio.step.StepCadence;
+import io.github.nanamimanatsu.mceft.audio.step.StepCadence.Posture;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
@@ -20,7 +22,18 @@ public final class MotionDriver {
     public record Frame(int tick, Vec3 feet, boolean ground, double distance, double horizontalSpeed,
                  double eye, double collider,
                  boolean inWall, float baseYaw, float bodyYaw, boolean turnBlocked, Carry carry, MotionInput input, MotionBody.State body, Traversal.State traversal,
-                 Lateral.State lateral) {}
+                 Lateral.State lateral) {
+        /** Both the integrated trial and the dedicated host sample the committed body, never the camera. */
+        public StepCadence.Sample contact() {
+            Posture posture;
+            if (lateral.phase() != Lateral.Phase.FREE) posture = Posture.EXCLUDED;
+            else if (body.prone()) posture = Posture.PRONE;
+            else posture = body.height() < .99 ? Posture.CROUCHED : Posture.UPRIGHT;
+            var drive = input.forward() == 0 && input.right() == 0
+                    ? StepCadence.Drive.RELEASED : StepCadence.Drive.HELD;
+            return new StepCadence.Sample(feet.x, feet.y, feet.z, bodyYaw, ground, body.sprint(), posture, drive);
+        }
+    }
 
     private final ServerPlayer player;
     private final MotionBody body;

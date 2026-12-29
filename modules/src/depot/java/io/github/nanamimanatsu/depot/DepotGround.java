@@ -39,7 +39,8 @@ final class DepotGround {
             for (int z = -4; z <= 4; z++) {
                 for (int h = 0; h <= 4; h++) put(x, h, z, AIR);
                 boolean gate = (x >= 12 && x <= 14 || x >= -1 && x <= 1) && Math.abs(z) <= 1;
-                put(x, -1, z, hall && x >= 3 && x <= 10 ? OAK_PLANKS : gate ? GREEN_CONCRETE : STONE);
+                boolean wood = (hall || route == DepotRoute.WEST) && x >= 3 && x <= 10;
+                put(x, -1, z, wood ? OAK_PLANKS : gate ? GREEN_CONCRETE : STONE);
                 if (Math.abs(z) == 4 || x == -4 || x == 18) {
                     var wall = STONE_BRICK_WALL.defaultBlockState();
                     if (Math.abs(z) == 4) wall = wall.setValue(WallBlock.EAST_WALL, WallSide.LOW)

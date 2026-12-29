@@ -326,7 +326,7 @@ def verify_editors(root, size, recordings):
     log = (root / "client.log").read_bytes()
     start = log.index(b"C9 client 1 ENTER time=")
     end = log.index(b"C9 client 1 CLOSED time=", start)
-    expected = [498, 106, 120, 14] if recordings else [0, 0, 120, 0]
+    expected = [612, 124, 140, 14] if recordings else [0, 0, 140, 0]
     for part in (log[:start], log[start:end]):
         records = [line.split(b"]: MCEFT ", 1)[1] for line in part.splitlines()
                    if b".AudioPreviewCommands/]: MCEFT " in line]
@@ -402,7 +402,8 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
 
 def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False,
         editors=False, recordings=False, jump=False, observe=False):
-    require(not recordings or editors and (RECORDINGS / "sounds.tsv").is_file(),
+    require(not recordings or editors and (RECORDINGS / "sounds.tsv").is_file()
+            and (RECORDINGS.parent / "index.tsv").is_file() and (RECORDINGS.parent / "reserve").is_dir(),
             "Reloading local recordings needs --editors and the prepared sound library")
     require(not observe or pair in ("rounds", "apart"), "Observation needs two seats in rounds or apart")
     require(not jump or navigation, "Jump checks require a navigation exercise")

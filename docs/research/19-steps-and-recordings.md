@@ -12,7 +12,7 @@
 
 | 类别 | 约定 |
 | --- | --- |
-| 脚步 | `steps/<地表>/<动作>`，动作取 walk、run、crouch、land、stop、turn |
+| 脚步 | `steps/<地表>/<动作>`，动作取 walk、run、crouch、land、stop、turn、crawl |
 | 地表 | concrete、metal、wood、soil、grass、asphalt、glass、gravel、metal_thin、puddle、slate、tile、wood_thick、swamp、garbage、garbage_metal、plastic、whole_glass、wood_thin、snow |
 | 未分类承重面 | generic 单独记日志，可单独提供录音 |
 | 环境 | 键前缀为 `weather/`。昼夜 day、night。风力 breeze、wind、gust |
@@ -26,6 +26,7 @@
 
 下列参数用于开发验证。服务端在每个参与者实际移动后更新接触，暂用位移代替动画落脚帧。
 
+- [爬行与平地刹停](../../tests/crawl-audio.md)新增 18 组卧姿录音，合计 124/140 组。爬行每 1 格，进入和离开卧姿清空残余步距。侧滚、滑步等由侧向动作接管的位移不累计普通步距。以实际动作输入区分松键和仍在移动，缺少输入时以连续减速近似。
 - 地图 `surface` 标注优先，其次检查覆盖层、`mceft:steps/<地表>` 方块标签和方块材质。没有承重接触就不发声。地图选择方法见[标注](../../modules/map-editor.md#标注接触面)。
 - 步行每 1.35 格，蹲行每 0.95 格，冲刺状态且超过 3.5 格每秒时每 1.6 格。最短间隔 135 毫秒。单次水平跳变超过 1.25 格、垂直超过 2 格或采样中断超过 350 毫秒时重置。游泳、乘骑、飞行等状态不累计步距。
 - 下降至少 0.65 格后接地触发落地。冲刺后连续减速，在 500 毫秒内停稳可触发急停。静止转身累计 100 度且距上次转身至少 500 毫秒时触发。

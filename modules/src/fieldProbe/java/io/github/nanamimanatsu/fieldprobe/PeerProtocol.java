@@ -26,7 +26,8 @@ final class PeerProtocol {
         wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
-        wire.playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
+        // Only the contact payload acquired a new gait. Reject peers that cannot decode it.
+        event.registrar("8").playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
         wire.playToClient(CarriedGear.TYPE, CarriedGear.CODEC, (msg, context) -> gear.accept(msg));
     }
 

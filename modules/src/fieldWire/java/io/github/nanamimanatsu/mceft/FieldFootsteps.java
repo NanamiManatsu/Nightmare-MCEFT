@@ -36,9 +36,7 @@ public final class FieldFootsteps {
         private Gait hit(long ms, FieldRun.Point at) {
             if (player.distanceToSqr(at.x(), at.y(), at.z()) > 1e-6 || player.position().distanceToSqr(frame.feet()) > 1e-6)
                 throw new IllegalStateException("Uncommitted contact");
-            var body = frame.body();
-            return cadence.advance(ms, new StepCadence.Sample(at.x(), at.y(), at.z(), frame.bodyYaw(),
-                    frame.ground(), body.sprint(), body.height() < .99, body.prone()));
+            return cadence.advance(ms, frame.contact());
         }
     }
 

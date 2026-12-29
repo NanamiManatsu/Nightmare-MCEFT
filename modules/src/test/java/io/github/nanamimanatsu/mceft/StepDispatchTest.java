@@ -43,7 +43,7 @@ class StepDispatchTest implements MapTrial.Players {
     private final Map<Listener, MapTrial.Feet> positions = new HashMap<>();
     private final Map<Listener, List<StepChannel>> sent = new HashMap<>();
     private MapTrials trials;
-    private boolean closed, missingFloor;
+    private boolean closed, missingFloor, prone;
     private int surfaceQueries;
 
     private static Listener player() {
@@ -69,6 +69,8 @@ class StepDispatchTest implements MapTrial.Players {
     @Override public void send(Listener listener, MapChannel.State state) {}
 
     @Override public StepCadence.Sample motion(Listener listener, MapTrial.Feet feet) {
+        if (prone && listener.equals(a)) return new StepCadence.Sample(feet.x(), feet.y(), feet.z(), 0,
+                true, false, StepCadence.Posture.PRONE);
         return new StepCadence.Sample(feet.x(), feet.y(), feet.z(), 0, true, false, false, false);
     }
 
@@ -95,6 +97,20 @@ class StepDispatchTest implements MapTrial.Players {
         for (int i = 0; i <= 2; i++) {
             at(source, -1.5 + i * .75);
             trials.tick(start + i * 150L, this);
+        }
+    }
+
+    @Test void listenersReceiveTheSameCrawlWithSeparateGainsAndNoDuplicateStep() {
+        prone = true;
+        walk(a, 0);
+        trials.tick(300, this);
+        for (var listener : List.of(a, b)) {
+            assertEquals(1, heard(listener).size());
+            var step = heard(listener).getFirst();
+            assertEquals(Gait.CRAWL, step.gait());
+            assertEquals(Surface.WOOD, step.surface());
+            assertEquals(listener == a, step.own());
+            assertEquals(listener == a ? 1 : Math.sqrt(.5), step.gain(), 1e-6);
         }
     }
 
