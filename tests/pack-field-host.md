@@ -61,6 +61,8 @@ py -B -X utf8 tools/check_field_host.py $env:MCEFT_PACK_INSTANCE death28 --cut d
 
 普通 `isolate` 分支还覆盖 [C30 双点受阻时注销与再次登录](raid-player-boundary.md#c30--双点受阻时注销与再次登录)。在 `isolate.log` 核对 `C30 withheld write`、`joined=false, position=none, book=Latest` 和 `ordinary save kept After`，再读两次重启结果。保留真实模组物品和末影箱核对，未启动图形客户端。
 
+[C32 受阻时中断](raid-blocked-restart.md)通过 `--blocked` 与三个停服时机组合，检查双点堵塞时只拒绝受影响的玩家。
+
 ## 未覆盖
 
 整合包的 YSM 仍报告与基线一致的原生库错误 54，外部版本服务有时连接失败。运行时注册了模组 ID，并不证明模型已经同步。标准物品接口和原版容器之外，直接改写内部列表、模组私有能力、额外装备页、经济插件、实际使用自定义传送物品和模组特有存档都需另测。此组不能替代公网联机、真人操作与写盘期间断电。主服仍受[接入条件](../docs/architecture/raid-runtime.md#入口断线与返回)约束。
