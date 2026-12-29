@@ -2,6 +2,8 @@
 
 存放集成测试与多人验收场景。使用合成数据，避免提交真实玩家档案。
 
+**M3 试玩**　从[单人转运仓](manual-field.md)开始。双人换包、重连与重启验证另见[连续两局](raid-field-peers.md)与[联机重接](raid-field-rejoin.md)。[联合复测](m3-combined.md)和[本轮复核](manual-field.md#本轮复核)区分已验证结果与待确认项。
+
 **人物操作测试**　[手动与自动回归](action-interactions.md)均使用维护者的个人按键方案。仅在首次使用、恢复默认和方案对照时切换，完成后回到个人方案。未接入的绑定单列未测。除联机验收外只开一个客户端。
 
 [第六轮验收路线](../docs/architecture/raid-verification.md)列出新增的空场、两局换手和故障恢复场景。[独立存储试验](../docs/research/35-shared-storage.md)未接入模组，不能作为下列联机用例的通过记录。
