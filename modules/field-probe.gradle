@@ -35,6 +35,11 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
             !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut']))) {
         throw new GradleException('Invalid host trial step')
     }
+    def effects = providers.gradleProperty('fieldEffects').getOrNull()
+    if (effects != null) {
+        if (effects != 'true' || host != 'true') throw new GradleException('Invalid host effects trial')
+        systemProperty 'mceft.field.effects', 'true'
+    }
     if (step == 'depart') {
         def order = providers.gradleProperty('fieldOrder').orElse('first').get()
         if (!(order in ['first', 'second', 'separate', 'offline', 'late_logout'])) {

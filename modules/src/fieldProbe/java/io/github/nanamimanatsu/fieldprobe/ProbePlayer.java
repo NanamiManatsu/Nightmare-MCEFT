@@ -63,6 +63,10 @@ final class ProbePlayer extends Connection implements AutoCloseable {
                 .flatMap(packet -> packet.entries().stream()).anyMatch(e -> e.profileId().equals(other.getId()));
     }
 
+    <T> T last(Class<T> type) {
+        return sent.reversed().stream().filter(type::isInstance).map(type::cast).findFirst().orElseThrow();
+    }
+
     <T> T first(Class<T> type) {
         return sent.stream().filter(type::isInstance).map(type::cast).findFirst().orElseThrow();
     }

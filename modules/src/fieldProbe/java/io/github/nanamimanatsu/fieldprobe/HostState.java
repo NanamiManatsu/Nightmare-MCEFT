@@ -152,8 +152,19 @@ final class HostState {
         p.setAirSupply(p.getMaxAirSupply());
     }
 
+    // The installed host mod grants vanilla mayfly directly, independently of the NeoForge attribute.
+    @SuppressWarnings("deprecation")
+    private static void flight(ServerPlayer player, boolean mayFly, boolean flying) {
+        var abilities = player.getAbilities();
+        if (abilities.mayfly == mayFly && abilities.flying == flying) return;
+        abilities.mayfly = mayFly;
+        abilities.flying = flying;
+        player.onUpdateAbilities();
+    }
+
     static void hide(ServerPlayer player, int health) {
         clear(player);
+        flight(player, false, false);
         player.getInventory().selected = 0;
         player.setScore(0);
         player.experienceLevel = 0;
@@ -171,6 +182,8 @@ final class HostState {
         p.teleportTo(level, at.x, at.y, at.z, yaw, pitch);
         check(p.serverLevel() == level && p.position().distanceToSqr(at) < 1e-6, "return blocked");
         clear(p);
+        var abilities = host.getCompound("abilities");
+        flight(p, abilities.getBoolean("mayfly"), abilities.getBoolean("flying"));
         p.getInventory().load(host.getList("Inventory", Tag.TAG_COMPOUND));
         p.getInventory().selected = host.getInt("SelectedItemSlot");
         // fromTag uses the same setItem path as a foreign slot write. Only allow this particular load.

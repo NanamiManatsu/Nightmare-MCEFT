@@ -63,6 +63,8 @@ py -B -X utf8 tools/check_field_host.py $env:MCEFT_PACK_INSTANCE death28 --cut d
 
 [C32 受阻时中断](raid-blocked-restart.md)通过 `--blocked` 与三个停服时机组合，检查双点堵塞时只拒绝受影响的玩家。
 
+[C33 魔法状态和回程点](pack-field-effects.md)使用 `--effects` 加入魔法身份与动作限制，分别核对主世界和在局角色的访问记录、飞行状态、光环与回程数据。
+
 ## 未覆盖
 
 整合包的 YSM 仍报告与基线一致的原生库错误 54，外部版本服务有时连接失败。运行时注册了模组 ID，并不证明模型已经同步。标准物品接口和原版容器之外，直接改写内部列表、模组私有能力、额外装备页、经济插件、实际使用自定义传送物品和模组特有存档都需另测。此组不能替代公网联机、真人操作与写盘期间断电。主服仍受[接入条件](../docs/architecture/raid-runtime.md#入口断线与返回)约束。
