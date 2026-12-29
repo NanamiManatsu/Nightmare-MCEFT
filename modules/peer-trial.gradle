@@ -95,6 +95,16 @@ runs {
 
 tasks.matching { it.name == 'runPeerServer' }.configureEach {
     standardInput = System.in
+    def traffic = providers.gradleProperty('trialTraffic').getOrElse('false')
+    if (!(traffic in ['true', 'false']) || (traffic == 'true' && (phase != 'controls' || label == 'unset'
+            || providers.gradleProperty('peerPack').orNull != 'true'
+            || providers.gradleProperty('trialNavigation').orNull != 'DEPOT'
+            || providers.gradleProperty('trialJump').orNull != 'true'
+            || providers.gradleProperty('trialObserve').orNull != 'false'
+            || providers.gradleProperty('trialHostEffects').orNull != 'false'
+            || providers.gradleProperty('trialMaintenance').orNull != 'off')))
+        throw new GradleException('Traffic counters require the local controls route')
+    systemProperty 'mceft.trial.traffic', traffic
     def effects = providers.gradleProperty('trialHostEffects').getOrElse('false')
     if (!(effects in ['true', 'false']) || (effects == 'true' && phase != 'controls'))
         throw new GradleException('Host effects require the single controls route')

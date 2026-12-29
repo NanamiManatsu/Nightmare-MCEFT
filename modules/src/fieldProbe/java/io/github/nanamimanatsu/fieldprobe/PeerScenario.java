@@ -35,6 +35,7 @@ final class PeerScenario implements PeerHost.Live {
     private final Path directory;
     private final JumpAudit jump;
     private final MaintenanceExercise maintenance;
+    private final LoopbackVolume volume;
     private final ObserverAudit observation;
     private final AdmissionStore store;
     private final FieldStore fields;
@@ -65,6 +66,8 @@ final class PeerScenario implements PeerHost.Live {
         b = new Seat(2, apart ? 3 : 2);
         solo = phase.equals("controls");
         check(!HostEffects.LINKED || solo, "C34 single controls only");
+        volume = Boolean.getBoolean("mceft.trial.traffic") ? new LoopbackVolume() : null;
+        check(volume == null || solo && server.getMaxPlayers() == 1, "C38 single controls only");
         jump = solo && Boolean.getBoolean("mceft.trial.jump") ? new JumpAudit() : null;
         maintenance = solo && MaintenanceExercise.enabled() ? new MaintenanceExercise(server, store) : null;
         observation = !solo && Boolean.getBoolean("mceft.trial.observe") ? new ObserverAudit() : null;
@@ -270,6 +273,7 @@ final class PeerScenario implements PeerHost.Live {
                 else check(home.equipment().entries().isEmpty(), "pack duplicated");
                 if (this == b) check(home.stash().entries().size() == 6, "stash changed");
             }
+            if (volume != null) volume.mark("HOME");
             if (HostEffects.LINKED) HostEffects.linked(player, "field");
             check(lease.finish() && !FieldPilot.drives(player), "movement still active");
             FieldPilot.checkContact(player, false);
@@ -347,6 +351,7 @@ final class PeerScenario implements PeerHost.Live {
     }
 
     private void enter() {
+        if (volume != null) volume.mark("ENTER");
         if (!second) {
             west.initialize();
             east.initialize();
@@ -406,6 +411,10 @@ final class PeerScenario implements PeerHost.Live {
     private void mark(Cue next) {
         LOG.info("C9 {} -> {} t={} x={}/{}", cue, next, one == null ? 0 : one.run.scene().elapsedMs(),
                 a.pilot == null ? 0 : a.x(), b.pilot == null ? 0 : b.x());
+        if (volume != null) {
+            if (next == DONE) volume.finish(directory);
+            else volume.mark(next.name());
+        }
         cue = next;
         for (var p : peers) p.ready = false;
         age = 0;
@@ -437,6 +446,7 @@ final class PeerScenario implements PeerHost.Live {
         if (cue == DONE) return age > 30;
         boolean joined = a.joined() & (solo || b.joined());
         if (!joined) return false;
+        if (volume != null) volume.attach(a.player.connection.getConnection().channel(), server.getCompressionThreshold());
         for (var p : peers) check(server.getPlayerList().getPlayer(p.profile) == p.player, "lost peer");
         int limit = cue == LOBBY ? 4800 : cue == CROSS && maintenance != null ? 660 : 490;
         check(age < limit, "peer checkpoint timeout " + cue);
@@ -478,6 +488,7 @@ final class PeerScenario implements PeerHost.Live {
                 if (giver.claim != null && receiver.claim != null) contest();
             }
             case CROSS -> {
+                if (volume != null && !a.exited && a.body().enteredMs() >= 0) volume.mark("EXTRACT");
                 if (a.exited && (solo || b.exited)) home();
             }
             case HOME -> {

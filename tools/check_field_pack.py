@@ -484,12 +484,15 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
 
 
 def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False,
-        editors=False, recordings=False, jump=False, observe=False, maintenance=None, host_effects=False, frames=None):
+        editors=False, recordings=False, jump=False, observe=False, maintenance=None, host_effects=False, frames=None, traffic=False):
     if frames:
         require(frames in ("empty", "muted", "mix") and navigation == "depot" and editors and jump
                 and not any((pair, observe, maintenance, host_effects, without_host_ui, without_maps, revisit))
                 and not (frames == "empty" and recordings), "Use --frames with the full single depot/editor/jump route")
         recordings = frames != "empty"
+    require(not traffic or (not pair and navigation == "depot" and jump and editors and recordings
+                            and not any((without_maps, revisit, without_host_ui, host_effects, observe, maintenance, frames))),
+            "Use --traffic with only the recorded single depot/editor/jump route")
     require(not host_effects or (not pair and not without_host_ui and not maintenance),
             "Host effects require single controls, the host mods and normal extraction")
     require(not maintenance or not pair or (pair == "rejoin" and maintenance == "short"),
@@ -534,6 +537,8 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
     if pair:
         guests[root / "other"] = prepare_partner(root, player)
         phases = ["first", "second"] if pair == "rounds" else [pair]
+    if traffic:
+        task = [*task, "-PtrialTraffic=true"]
     print("Prepared field", case, flush=True)
     for phase in phases:
         play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors,
@@ -566,6 +571,12 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
             with (client / "frames.json").open("x", encoding="utf-8") as result:
                 json.dump(report, result, ensure_ascii=False, indent=2)
             print(frames, report["stages"]["WALK"]["clean"], report["audio"], flush=True)
+        if traffic:
+            from verify_field_traffic import verify_traffic
+            volume = verify_traffic(root / "server")
+            with (root / "server" / "traffic.json").open("x", encoding="utf-8") as destination:
+                json.dump(volume, destination, indent=2)
+            print("Loopback", volume["session"], flush=True)
         print(case, phase, "verified", flush=True)
     print(case, "PASS")
 
@@ -585,6 +596,7 @@ if __name__ == "__main__":
                         help="120 FPS cap, no recordings / muted bank / mixed bank with device source gain locked to 0")
     parser.add_argument("--recordings", action="store_true", help="load the prepared local recording bank, still muted")
     parser.add_argument("--editors", action="store_true", help="check editor inputs and resource reload on the bag page")
+    parser.add_argument("--traffic", action="store_true", help="local server byte totals on the solo route")
     parser.add_argument("--host-effects", action="store_true",
                         help="test a transformed host with flight permission using one temporary account")
     parser.add_argument("--without-host-ui", action="store_true", help="omit magic, core and trial in this copy")
