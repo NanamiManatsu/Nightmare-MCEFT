@@ -39,7 +39,7 @@ final class MaintenanceCommands {
     }
 
     private int handle(CommandSourceStack source, UUID notice, boolean reopen) {
-        if (peers.get() == null || store.get() == null || !source.getServer().isSameThread()) {
+        if (!(peers.get() instanceof PeerHost.Live host) || store.get() == null || !source.getServer().isSameThread()) {
             source.sendFailure(Component.literal("战局服务尚未就绪"));
             return 0;
         }
@@ -51,12 +51,12 @@ final class MaintenanceCommands {
                         .orElse("当前没有维护公告")), false);
                 return 1;
             }
-            if (!reopen && !peers.get().running()) {
+            if (!reopen && !host.running()) {
                 source.sendFailure(Component.literal("试验场需要在战局运行期间发布维护公告"));
                 return 0;
             }
             var window = await(reopen ? service.reopen(notice) : service.announce(notice));
-            if (!window.lifted()) peers.get().refreshMaintenance();
+            if (!window.lifted()) host.refreshMaintenance();
             source.sendSuccess(() -> Component.literal(summary(window)), false);
             return 1;
         } catch (CompletionException ex) {

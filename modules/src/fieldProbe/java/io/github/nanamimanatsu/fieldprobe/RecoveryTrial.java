@@ -27,7 +27,7 @@ import static io.github.nanamimanatsu.fieldprobe.PeerProtocol.Cue.*;
 import static io.github.nanamimanatsu.mceft.storage.FieldRun.Outcome.*;
 
 /** Actual socket loss. The active seat changes once, so both clients get a turn in the host world. */
-final class RecoveryTrial implements PeerHost {
+final class RecoveryTrial implements PeerHost.Live {
     private static final Logger LOG = LogUtils.getLogger();
     private final MinecraftServer server;
     private final AdmissionStore store;

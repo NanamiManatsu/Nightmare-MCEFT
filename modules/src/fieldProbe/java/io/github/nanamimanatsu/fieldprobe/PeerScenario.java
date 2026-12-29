@@ -29,7 +29,7 @@ import static io.github.nanamimanatsu.fieldprobe.PeerProtocol.Cue.*;
 
 /** Two independent game connections. The loopback harness can ask a client to perform a task,
  * but it never supplies the actor's input, pickup request or arrival position on its behalf. */
-final class PeerScenario implements PeerHost {
+final class PeerScenario implements PeerHost.Live {
     private static final Logger LOG = LogUtils.getLogger();
     private final MinecraftServer server;
     private final Path directory;

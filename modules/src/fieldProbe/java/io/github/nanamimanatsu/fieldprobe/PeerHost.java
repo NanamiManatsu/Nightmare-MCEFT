@@ -17,8 +17,12 @@ import static io.github.nanamimanatsu.fieldprobe.TrialTeams.id;
 
 interface PeerHost {
     boolean test(String name);
-    boolean running();
-    void refreshMaintenance();
+    // Transfer and return hosts do not have a live field to notify.
+    interface Live extends PeerHost {
+        boolean running();
+        void refreshMaintenance();
+    }
+
     void intent(ServerPlayer player, PeerProtocol.Intent message);
 
     static CampaignTeams accounts(AdmissionStore store, String phase) {
