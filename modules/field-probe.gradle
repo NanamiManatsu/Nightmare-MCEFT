@@ -42,17 +42,26 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
         }
         systemProperty 'mceft.field.order', order.toUpperCase(Locale.ROOT)
     }
+    def writePoint = providers.gradleProperty('fieldWrite').getOrNull()
+    if (writePoint != null && (step != 'cut' || !(writePoint in ['partial', 'ready', 'backup']))) {
+        throw new GradleException('Use fieldWrite=partial, ready or backup only during cut')
+    }
     if (step == 'cut') {
         def point = providers.gradleProperty('fieldCut').getOrNull()
         if (!(point in ['active', 'settled', 'death']) || label == 'local') {
             throw new GradleException('Use a fresh named fieldCase and -PfieldCut=active, settled or death')
         }
         systemProperty 'mceft.field.cut', point
+        if (writePoint != null) systemProperty 'mceft.field.write', writePoint
         ignoreExitValue = true
         doLast {
             def ready = new File(work, 'cut.ready')
+            def proof = new File(work, 'cut.write')
+            def matched = writePoint == null ? !proof.exists() :
+                    proof.isFile() && proof.readLines().size() == 2 && proof.readLines().first() == writePoint &&
+                    new File(work, 'cut.main').isFile() && new File(work, 'cut.old').isFile()
             if (executionResult.get().exitValue != 73 || !ready.isFile() || ready.text != point ||
-                    !new File(work, 'cut.witness').isFile() || !passed.createNewFile()) {
+                    !matched || !new File(work, 'cut.witness').isFile() || !passed.createNewFile()) {
                 throw new GradleException('Expected an interrupted development child at the requested boundary')
             }
             passed.text = step
