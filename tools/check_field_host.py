@@ -37,7 +37,8 @@ def stage(instance, case):
     return root, expected
 
 
-def run(instance, case, cut):
+def run(instance, case, cut, writing=None):
+    require(not writing or cut, "--writing requires --cut")
     require(os.name == "nt", "Windows distribution only")
     home = Path(os.environ["JAVA_HOME"]).resolve(strict=True)
     require('JAVA_VERSION="21.' in (home / "release").read_text("utf-8"), "Select JDK 21")
@@ -51,6 +52,8 @@ def run(instance, case, cut):
         args = ["-PfieldStep=" + step]
         if step == "cut":
             args.append("-PfieldCut=" + cut)
+            if writing:
+                args.append("-PfieldWrite=" + writing)
         with (root / (step + ".log")).open("xb") as log:
             result = subprocess.run([*task, *args], cwd=MODULES, stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT, timeout=240)
@@ -59,6 +62,9 @@ def run(instance, case, cut):
         require("C28 loaded 12 server mods and pastdimension:past" in
                 (root / (step + ".log")).read_text(encoding="utf-8", errors="replace"),
                 "Missing in-server host checks")
+        if writing and step == "resumeCut":
+            message = (root / "resumeCut.log").read_text(encoding="utf-8", errors="replace")
+            require(f"C29 {writing}:" in message, "Missing player file checks")
         print(case, step, "verified", flush=True)
     require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED, "Source distribution changed")
     print(case, "PASS", flush=True)
@@ -70,5 +76,7 @@ if __name__ == "__main__":
     parser.add_argument("case")
     parser.add_argument("--cut", choices=("active", "death", "settled"),
                         help="explicitly interrupt only the new test child after a synchronous save")
+    parser.add_argument("--writing", choices=("partial", "ready", "backup"),
+                        help="interrupt a second player save, or model the gap after renaming the main file")
     options = parser.parse_args()
-    run(options.instance, options.case, options.cut)
+    run(options.instance, options.case, options.cut, options.writing)

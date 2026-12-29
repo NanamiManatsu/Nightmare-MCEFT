@@ -193,6 +193,8 @@ final class BoundaryScenario {
         try (var a = host.login(1); var b = host.login(3)) {
             home(a.player, 1, false);
             home(b.player, 3, false);
+            check(!a.player.getPersistentData().contains(PlayerWriteCut.MARKER)
+                    && !b.player.getPersistentData().contains(PlayerWriteCut.MARKER), "loaded uncommitted player file");
             if (firstBody.outcome() == ALIVE) {
                 var current = (InRaid) await(store.view(session));
                 check(current.receipt().raid().equals(run.key().raid()) && current.receipt().participation().equals(actor)
