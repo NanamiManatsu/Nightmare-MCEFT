@@ -21,7 +21,9 @@ runs {
 
 tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def step = providers.gradleProperty('fieldStep').orElse('prepare').get()
+    def latency = step in ['latencyWait', 'latencyPoll', 'auditWait', 'auditPoll']
     def previous = [prepare: null, recover: 'prepare', audit: 'recover',
+                    latencyWait: null, latencyPoll: null, auditWait: 'latencyWait', auditPoll: 'latencyPoll',
                     exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
                     depart: null, auditDeparture: 'depart',
@@ -31,7 +33,10 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
     def host = providers.gradleProperty('fieldHost').orElse('false').get()
-    if (!(host in ['true', 'false']) || (host == 'true' &&
+    if (latency && (label == 'local' || host != 'true' || providers.gradleProperty('fieldEffects').isPresent())) {
+        throw new GradleException('Use check_field_latency.py with a dedicated local case')
+    }
+    if (!(host in ['true', 'false']) || (host == 'true' && !latency &&
             !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut', 'pressure']))) {
         throw new GradleException('Invalid host trial step')
     }
@@ -45,10 +50,12 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
         }
         systemProperty 'mceft.field.load', load
         systemProperty 'mceft.field.sample', sample
-        // Set on the dedicated child only. NeoGradle rebuilds the argument list during execution.
-        environment 'JDK_JAVA_OPTIONS', '-XX:ActiveProcessorCount=4 -Xms1G -Xmx2G'
     } else if (load != null || sample != null) {
         throw new GradleException('Load options require the pressure step')
+    }
+    if (step == 'pressure' || latency) {
+        // Set on the dedicated child only. NeoGradle rebuilds the argument list during execution.
+        environment 'JDK_JAVA_OPTIONS', '-XX:ActiveProcessorCount=4 -Xms1G -Xmx2G'
     }
     def effects = providers.gradleProperty('fieldEffects').getOrNull()
     if (effects != null) {
@@ -138,7 +145,7 @@ simulation-distance=3
 view-distance=3
 generate-structures=false
 '''
-            if (step == 'pressure') config << 'level-seed=229035\n'
+            if (step == 'pressure' || latency) config << 'level-seed=229035\n'
         }
         def props = new Properties()
         config.withInputStream { props.load(it) }

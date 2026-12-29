@@ -36,7 +36,8 @@ public final class FieldProbe {
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean interrupted = java.util.Set.of("cut", "resumeCut", "auditCut").contains(step);
     private final boolean departure = java.util.Set.of("depart", "auditDeparture").contains(step);
-    private final boolean boundary = departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
+    private final boolean latency = java.util.Set.of("latencyWait", "latencyPoll", "auditWait", "auditPoll").contains(step);
+    private final boolean boundary = latency || departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
     private final boolean transfer = TransferWire.enabled(step);
     private final boolean network = PeerHost.single(step) || java.util.Set.of("first", "second", "apart", "rejoin").contains(step);
     private final boolean handoff = "handoff".equals(step);
@@ -111,7 +112,7 @@ public final class FieldProbe {
                 if (pressure) await(store.maintenance().configure(ManualTrial.DURATION_MS));
                 new CampaignTeams(store).seed(dir, catalog);
             } else if (boundary) {
-                boolean fresh = step.equals("isolate") || step.equals("cut") || step.equals("depart");
+                boolean fresh = step.startsWith("latency") || step.equals("isolate") || step.equals("cut") || step.equals("depart");
                 store = fresh ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
                 if (fresh) new CampaignTeams(store).seed(dir, catalog, 20);
@@ -154,6 +155,7 @@ public final class FieldProbe {
                 : handoff ? new HandoffScenario(server, store, west, east)::test
                 : motion ? new MotionScenario(server, store, west, east)::test
                 : departure ? new DepartureScenario(server, store, west, east)::test
+                : latency ? new WriterTrial(server, store, west, east, dir)::test
                 : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
                 : new FieldScenario(server, store, tickets, west, east)::test;
@@ -191,6 +193,7 @@ public final class FieldProbe {
         if (motion) return "C8";
         if (departure) return "C27";
         if (interrupted) return "C26";
+        if (latency) return "C37";
         if (boundary) return "C7";
         return campaign ? "C6" : "A2";
     }
