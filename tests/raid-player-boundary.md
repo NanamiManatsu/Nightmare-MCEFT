@@ -39,6 +39,25 @@ Get-Content "build/field-trials/case-$trial/*.ok"
 
 仅在隔离试验服执行。无安全点时由服务端阻止该次写入，调用方须在恢复净空后重试。本组在同一连接上清障，未验证双点受阻期间注销、再登录前环境再次变化或设备断电。不能据此开放主服入口。
 
+## C30 · 双点受阻时注销与再次登录
+
+2026-12-29 · [#215](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/215) · [#216](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/216)
+
+上面的 `isolate` 自动包含这一段。3 号留在主世界作为对照。1 号把副手的书改名为 `Latest`，立即接管战局。在下一次全体存盘前，夹具堵住原点和备用点的头部，1 号注销并重新连接。927c6fc 加夹具实测，首次位置仍发往 (−0.5, 80, 0.5)，副手已退回未改名的书。
+
+| 检查顺序 | 必须看到的结果 |
+| --- | --- |
+| 刻意省略本次玩家档写入 | 只有较早的同账号文件，读取验证必须失败。原版物品和末影箱仍可用，原场内角色仍在 |
+| 正常接管 | 隐藏主项目物品前，通过原版单人存盘路径写入本次凭据。读回账号、凭据、原位置和约定的冻结字段，全部吻合才接管 |
+| 双点堵塞后注销 | 主档和备份保持原样。原参局只有一名离线角色，另一人及其背包不受影响 |
+| 仍堵塞时再登录 | 在首次选择入世位置时复查，只收到拒绝连接提示，没有登录包、位置包、在线名册或世界实体。不通过登录后的传送补救 |
+| 仅移开备用点障碍 | 首条位置消息直达 (0.5, 80, 0.5)，书名为 `Latest`，视角、经验、效果和物品保持原值 |
+| 主项目正常存盘 | 改名为 `After`，主档不再含待交还标记。原点清障后仍从上次正常存档处登录。夹具移回原点并接回原参局，场内只剩一个控制者 |
+
+[试验服入口](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/PlayerBoundary.java)只保存目标账号。重连时只对带本次试验根标记的存档执行[入世检查](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/mixin/FieldLogoutMixin.java)。凭据只供核对存盘，不授予战局接管权。参局仍需验证账号、连接和场地批次。
+
+这是一条专服同步验证路径，会在接管前增加一次玩家档写入和读回。正式服的负载预算、保存失败后的界面、公网断线提示，以及外部模组在玩家加载事件中自行修改的数据仍待验证。[C26 的中断](raid-field-restart.md)与这里双点堵塞的注销分开执行。
+
 ## 分开核对资产
 
 [测试账号](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/BoundaryPlayers.java)以原版玩家计分模拟主项目的 100 币。MCEFT 使用[投保账本](raid-insurance.md)，只有此组夹具将电池基价指定为 23。一级 Prapor 按 21% 向上取整扣 5。价格由服务端提供，未修改常规试验定价。报价过期、旧请求重放和重开后历史费用另有[自动检查](../modules/src/admissionTest/java/io/github/nanamimanatsu/mceft/storage/InsurancePolicyTest.java)。金额和身份仅用于隔离验收。
@@ -57,4 +76,4 @@ Get-Content "build/field-trials/case-$trial/*.ok"
 
 - [人物交接](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/PlayerBoundary.java)按当前连接对象、账号、场地批次和参局进行。只在这组试验启用。校验进入条件，在控制期限制原版拾取、放入、扔出、交互、菜单、受伤及传送。动作用原版玩家和服务器方法触发，战局死亡由参局服务结算。
 - [主项目状态](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/HostState.java)只冻结指定字段。普通存盘仍走原版写入路径，回到主项目不覆盖整份旧档。禁止带骑乘、睡眠、正在使用的物品、未清空的合成格或光标进入。测试只覆盖主世界生存模式以及受控的平坦返回点。
-- Windows 11、Java 21.0.1、MC 1.21.1、NeoForge 21.1.265、Gradle 8.14。合成连接绑定内存通道，真实执行加入、刻更新、换维度、存盘与移除，出站包在序列化前截获。没有真实客户端确认、跨网延迟、主项目经济插件、第三方能力与直接改档实测。后续[整合包按键](pack-field-controls.md)、[专服进程中断](raid-field-restart.md)和[同刻撤离](raid-field-departure.md)已分开补测。[整合包专服](pack-field-host.md)补测标准存取、模组物品和第三方维度。模组私有能力、存盘未完成时的中断与双点受阻时的注销仍须验证，维持[主服接入停止条件](../docs/architecture/raid-runtime.md#入口断线与返回)。
+- Windows 11、Java 21.0.1、MC 1.21.1、NeoForge 21.1.265、Gradle 8.14。合成连接绑定内存通道，真实执行加入、刻更新、换维度、存盘与移除，出站包在序列化前截获。没有真实客户端确认、跨网延迟、主项目经济插件、第三方能力与直接改档实测。后续[整合包按键](pack-field-controls.md)、[专服进程中断](raid-field-restart.md)和[同刻撤离](raid-field-departure.md)已分开补测。[整合包专服](pack-field-host.md)补测标准存取、模组物品和第三方维度。模组私有能力、设备断电与双点受阻时的跨进程恢复仍须验证，维持[主服接入停止条件](../docs/architecture/raid-runtime.md#入口断线与返回)。

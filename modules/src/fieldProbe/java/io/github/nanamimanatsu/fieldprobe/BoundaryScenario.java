@@ -6,7 +6,12 @@ import io.github.nanamimanatsu.mceft.storage.Admission.*;
 import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.game.ClientboundLoginPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -60,7 +65,7 @@ final class BoundaryScenario {
             CampaignClock.bind(store, CampaignClock.START);
             await(TrialAccounts.fixedPrice(store));
             if (name.equals("isolate") || name.equals("cut")) {
-                isolate();
+                isolate(name.equals("isolate"));
                 ticks++;
                 return false;
             }
@@ -74,7 +79,7 @@ final class BoundaryScenario {
         return true;
     }
 
-    private void isolate() {
+    private void isolate(boolean testLogin) throws IOException {
         west.initialize();
         east.initialize();
         first = host.login(1);
@@ -96,6 +101,21 @@ final class BoundaryScenario {
         a.inventoryMenu.setCarried(ItemStack.EMPTY);
         var access = HostTransfers.capture(a);
         access.exercise(false);
+        if (testLogin) {
+            a.getOffhandItem().set(DataComponents.CUSTOM_NAME, Component.literal("Latest"));
+            try {
+                PlayerBoundary.enter(a, store, pair.leader(), west, run.key(), unused -> {});
+                throw new AssertionError("accepted an uncommitted handoff");
+            } catch (IllegalStateException expected) {
+                check(expected.getMessage().equals("M3 host checkpoint stale"), "unexpected checkpoint refusal " + expected);
+            }
+            home(a, 1, false);
+            check(a.getOffhandItem().getHoverName().getString().equals("Latest")
+                    && !PlayerBoundary.guarded(a.getEnderChestInventory()), "failed save changed host");
+            access.exercise(false);
+            west.verify(run);
+            LogUtils.getLogger().info("C30 withheld write: old file rejected, host unchanged");
+        }
         initial = PlayerBoundary.enter(a, store, pair.leader(), west, run.key());
         access.exercise(true);
         HostTransfers.capture(a).exercise(true);
@@ -107,7 +127,62 @@ final class BoundaryScenario {
         home(b, 3, false);
         intact(((InRaid) await(store.view(pair.leader()))).carried());
         west.verify(run);
+        if (testLogin) reconnectBlocked(run.key());
         server.getPlayerList().saveAll();
+    }
+
+    private void reconnectBlocked(Key key) throws IOException {
+        var lobby = server.overworld();
+        var original = WaitingArea.FEET.west().above();
+        var waiting = WaitingArea.FEET.above();
+        check(lobby.setBlockAndUpdate(original, Blocks.STONE.defaultBlockState())
+                && lobby.setBlockAndUpdate(waiting, Blocks.STONE.defaultBlockState()), "blocked login fixture");
+        var profile = first.player.getGameProfile();
+        var folder = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        var primary = folder.resolve(id(1) + ".dat");
+        var backup = folder.resolve(id(1) + ".dat_old");
+        byte[] latest = Files.readAllBytes(primary), old = Files.readAllBytes(backup);
+        first.close();
+        var disconnected = west.read();
+        var body = disconnected.scene().bodies().getFirst().participation();
+        check(!initial.finish() && west.actor(body).isAlive(), "failed to release first connection");
+        other.clearPackets();
+        try (var retry = new ProbePlayer(server, profile)) {
+            boolean joined = retry.saw(ClientboundLoginPacket.class);
+            var firstPosition = joined ? retry.first(ClientboundPlayerPositionPacket.class) : null;
+            LogUtils.getLogger().info("C30 both blocked: joined={}, position={}, book={}", joined,
+                    firstPosition == null ? "none" : List.of(firstPosition.getX(), firstPosition.getY(), firstPosition.getZ()),
+                    retry.player.getOffhandItem().getHoverName().getString());
+            check(!joined && !retry.saw(ClientboundPlayerPositionPacket.class)
+                    && retry.saw(ClientboundDisconnectPacket.class) && !retry.isConnected()
+                    && server.getPlayerList().getPlayer(id(1)) == null && lobby.getEntity(id(1)) == null
+                    && !other.listed(profile), "entered blocked host");
+        }
+        check(Arrays.equals(latest, Files.readAllBytes(primary)) && Arrays.equals(old, Files.readAllBytes(backup))
+                && west.read().equals(disconnected) && west.actor(body).isAlive(), "blocked login changed host or field");
+        home(other.player, 3, false);
+        lobby.setBlockAndUpdate(waiting, Blocks.AIR.defaultBlockState());
+        try (var fallback = host.login(1)) {
+            var p = fallback.player;
+            var packet = fallback.first(ClientboundPlayerPositionPacket.class);
+            check(packet.getX() == 0.5 && packet.getY() == 80 && packet.getZ() == 0.5
+                    && p.getOffhandItem().getHoverName().getString().equals("Latest"), "missed first safe return");
+            checkHome(p, 1, false, 0.5, id(1));
+            check(!new HostState(p).stored(host.saved(1), id(1)), "accepted an older host receipt");
+            p.getOffhandItem().set(DataComponents.CUSTOM_NAME, Component.literal("After"));
+            server.getPlayerList().saveAll();
+            check(!host.saved(1).contains(HostState.PENDING), "ordinary save retained a handoff");
+        }
+        lobby.setBlockAndUpdate(original, Blocks.AIR.defaultBlockState());
+        first = host.login(1);
+        checkHome(first.player, 1, false, 0.5, id(1));
+        check(first.player.getOffhandItem().getHoverName().getString().equals("After"), "replayed an old receipt");
+        first.player.teleportTo(lobby, -0.5, 80, 0.5, 30, 0);
+        pair = new TrialTeams.Pair(pair.plan(), people.login(1), pair.partner());
+        initial = PlayerBoundary.enter(first.player, store, pair.leader(), west, key);
+        check(PlayerBoundary.controller(key, body) == first.player && west.level.getEntity(body) == null,
+                "duplicate after cleared login");
+        LogUtils.getLogger().info("C30 first fallback at 0.5,80,0.5 with Latest, ordinary save kept After, resumed one actor");
     }
 
     private void refused(ServerPlayer player, Session session, Key key, String message) {
