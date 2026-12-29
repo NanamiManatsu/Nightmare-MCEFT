@@ -19,6 +19,11 @@ final class ManualMotionCheck {
 
     boolean advance(PeerProtocol.Update view) {
         if (since == 0) since = System.nanoTime();
+        if (phase < 6 && elapsed() > 6_000) {
+            // Exit via the usual confirmation so even a stalled route leaves a trace for diagnosis.
+            com.mojang.logging.LogUtils.getLogger().warn("Manual motion stalled phase={} x={} z={}", phase, view.x(), view.z());
+            return true;
+        }
         if (phase != 6 || elapsed() < 550) return false;
         check(view.x() > 2 && view.z() < 7, "motion check did not turn");
         return true;
@@ -42,7 +47,8 @@ final class ManualMotionCheck {
                 change(view, "restart", 0, GLFW_KEY_W);
             }
             case 3 -> {
-                if (view.x() < 6.8) return;
+                // Reverse before the body meets the low ceiling at x=7.
+                if (view.x() < 6.1) return;
                 change(view, "reverse", GLFW_KEY_W, GLFW_KEY_S);
             }
             case 4 -> {

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 from contextlib import closing
 import os
 from pathlib import Path
@@ -51,15 +52,27 @@ def run_client(root, args, host, verify):
                 child.wait(timeout=30)
 
 
+def straight_steps(mark, frames):
+    """Paired, signed fractions of the 4 blocks/s baseline, after the acceleration window."""
+    sign = -1 if mark[1] == "reverse" else 1
+    for first, second in zip(frames, frames[1:]):
+        ns = int(second[0]) - int(first[0])
+        if int(first[0]) - int(mark[0]) > 220_000_000 and ns > 200_000:
+            yield tuple(sign * (float(second[col]) - float(first[col])) * 1e9 / (4 * ns) for col in (5, 3))
+
+
 def verify_motion(client):
     """Use only the opt-in check trace. Both paths see the same input and server history."""
-    lines = table(client / "manual-motion.tsv")
-    require(lines[0] == "ns\tevent\tms\tx\tz\trawX\trawZ", "Motion trace header")
+    trace = client / "manual-motion.tsv"
+    require(trace.is_file(), "Motion check did not reach home. Read manual-check.tsv and client.log")
+    lines = table(trace)
+    require(lines and lines[0] == "ns\tevent\tms\tx\tz\trawX\trawZ", "Motion trace header")
     rows = [line.split("\t") for line in lines[1:]]
     actions = ("start", "release", "restart", "reverse", "turn", "stop")
     marks = [i for i, r in enumerate(rows) if r[1] in actions]
     require(tuple(rows[i][1] for i in marks) == actions, "Missing direction change")
     require(all(int(a[0]) <= int(b[0]) for a, b in zip(rows, rows[1:])), "Motion clock moved backwards")
+    steps = []
     for first, end in zip(marks, marks[1:] + [len(rows)]):
         mark, *samples = rows[first:end]
         name = mark[1]
@@ -68,21 +81,34 @@ def verify_motion(client):
         sends = [s for s in samples if s[1] in ("steer", "tick")]
         require(len(frames) >= 3 and updates and sends and sends[0][1] == "steer", "Late direction " + name)
         require(sum(s[1] == "steer" for s in sends) == 1, "Repeated direction " + name)
-        tick = next(s for s in sends if s[1] == "tick")
+        tick = next((s for s in sends if s[1] == "tick"), None)
+        require(tick is not None, "Missing periodic sample " + name)
         saved = (int(tick[0]) - int(sends[0][0])) / 1e6
         print(f"{name} sent {saved:.1f} ms before normal sample")
+        if name in ("start", "restart", "reverse"):
+            steps.extend(straight_steps(mark, frames))
         if name in ("release", "stop"):
-            for col in (3, 4):
-                require(abs(float(frames[-1][col]) - float(updates[-1][col])) < .001, "Stop drift")
+            distance = [math.hypot(float(f[3]) - float(updates[-1][3]), float(f[4]) - float(updates[-1][4]))
+                        for f in frames]
+            require(all(b <= a + .001 for a, b in zip(distance, distance[1:])), "Stop rebound " + name)
+            coast = math.hypot(float(updates[-1][3]) - float(mark[3]), float(updates[-1][4]) - float(mark[4]))
+            print(f"{name} confirmed travel after key up {coast:.5f} blocks")
+            require(distance[-1] < .001, "Stop drift " + name)
         if name in ("start", "restart", "reverse", "turn"):
             col = 4 if name == "turn" else 3
             sign = -1 if name in ("reverse", "turn") else 1
-            def onset(column):
-                for a, b in zip(frames, frames[1:]):
+            def onset(column, positions):
+                for a, b in zip(positions, positions[1:]):
                     if sign * (float(b[column]) - float(a[column])) > 1e-5:
                         return (int(b[0]) - int(mark[0])) / 1e6
                 raise ValueError("No motion " + name)
-            print(f"{name} first visible delta ms, tick {onset(col + 2):.1f} / scene {onset(col):.1f}")
+            print(f"{name} first delta ms, received {onset(col, [mark, *updates]):.1f} / "
+                  f"tick {onset(col + 2, frames):.1f} / scene {onset(col, frames):.1f}")
+
+    for label, ratios in zip(("tick", "scene"), zip(*steps)):
+        error = 100 * sum(abs(r - 1) for r in ratios) / len(ratios)
+        print(f"{label} steady frames {len(ratios)} slow {sum(r < .05 for r in ratios)} "
+              f"fast {sum(r > 1.8 for r in ratios)} mean relative error {error:.2f}%")
 
 
 def verify_result(root, mode, size, player, recordings):

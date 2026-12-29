@@ -95,7 +95,7 @@ final class ManualCheck {
         } else if (tick > 44) {
             if (mode == Mode.IDLE) idle(mc, view);
             else if (mode == Mode.EXIT) walk(mc, view);
-            else if (motion != null && stage == 0 && motion.advance(view)) {
+            else if (motion != null && stage == 0 && last >= 12_000 && motion.advance(view)) {
                 mark(mc, "motion", false);
                 tap(GLFW_KEY_F8);
                 stage++;
