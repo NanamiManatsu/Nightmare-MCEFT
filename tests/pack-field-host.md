@@ -53,6 +53,12 @@ py -B -X utf8 tools/check_field_host.py $env:MCEFT_PACK_INSTANCE death28 --cut d
 
 额外用整合包单客户端和个人键位复查 #150。第一次交还时主档校验通过，约 4 秒后再检查时水平角为 30.3°，预设为 30°，位置与计分一致。第二次在低顶通道停在 X 约 6.11 后超时。两次均未计作通过，日志不足以判断输入来源，保留原校验与手测项。这两次回放独立于上面的专服物品试验。
 
+## 交还时复查站立空间
+
+2026-12-29 · [#210](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/210) · [#211](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/211)
+
+上述四条路线在 3 号进东场时都会执行 [C7 的贴墙与备用点失效检查](raid-player-boundary.md#原点和备用点都要检查)。在 `swapRoles.log` 或 `resumeCut.log` 中核对 `C7 both blocked`、`C7 shoulder wall` 和 `intersects=false`。仅双点不可用时会有一次 `host save deferred` 警告。3 号停留期间，1 号还可修改苹果数量并保存。两份玩家档、备份与主项目模组物品在清障重试和第二次重启后复核。这里的双点阻塞和进程中断位于不同阶段。
+
 ## 未覆盖
 
 整合包的 YSM 仍报告与基线一致的原生库错误 54，外部版本服务有时连接失败。运行时注册了模组 ID，并不证明模型已经同步。标准物品接口和原版容器之外，直接改写内部列表、模组私有能力、额外装备页、经济插件、实际使用自定义传送物品和模组特有存档都需另测。此组不能替代公网联机、真人操作与写盘期间断电。主服仍受[接入条件](../docs/architecture/raid-runtime.md#入口断线与返回)约束。
