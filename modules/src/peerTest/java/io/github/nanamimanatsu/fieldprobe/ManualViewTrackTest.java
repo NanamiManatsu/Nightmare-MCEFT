@@ -56,6 +56,51 @@ class ManualViewTrackTest {
         assertEquals(.115, track.sample(3_000 * MS).x, 1e-8);
     }
 
+    @Test void steadyWalkAcrossDifferentRenderClocksAndReceiptPhases() {
+        for (int fps : new int[]{35, 60, 90, 120, 144}) {
+            for (int jitter : new int[]{3, 8}) {
+                double error = 0;
+                int frozen = 0, fast = 0, frames = 0;
+                for (int phase = 0; phase < 50; phase++) {
+                    track.clear();
+                    int next = 0;
+                    double previous = 0;
+                    for (int frame = 0; frame < fps * 9; frame++) {
+                        long now = Math.round(frame * 1_000_000_000.0 / fps);
+                        while ((phase + 50L * next + (next % 2 == 0 ? jitter : -jitter)) * MS <= now) {
+                            track.accept(50L * next, now, new Vec3(.2 * next, 0, 0));
+                            next++;
+                        }
+                        var feet = track.sample(now);
+                        if (feet == null) continue;
+                        if (frame >= fps) {
+                            double ratio = (feet.x - previous) * fps / 4;
+                            if (ratio < .05) frozen++;
+                            if (ratio > 1.8) fast++;
+                            error += Math.abs(1 - ratio);
+                            frames++;
+                        }
+                        previous = feet.x;
+                    }
+                }
+                assertEquals(fps * 8 * 50, frames);
+                assertEquals(0, frozen);
+                assertEquals(0, fast);
+                assertTrue(error / frames < .05, "mean relative step error at " + fps + " fps");
+            }
+        }
+    }
+
+    @Test void aBatchAfterAClientStallDoesNotLeaveAQueueOfOldFrames() {
+        track.accept(0, 0, Vec3.ZERO);
+        for (int i = 1; i <= 10; i++)
+            track.accept(50L * i, 500 * MS, new Vec3(.2 * i, 0, 0));
+        assertTrue(track.sample(500 * MS).x >= 1.799);
+        assertEquals(2, track.sample(550 * MS).x, 1e-8);
+        track.accept(550, 550 * MS, new Vec3(2.2, 0, 0));
+        assertEquals(2.1, track.sample(575 * MS).x, 1e-8);
+    }
+
     @Test void jumpFollowedByLossAndTeleportNeverBridgesAnUnknownSegment() {
         assertNull(track.sample(0));
         track.accept(0, 0, Vec3.ZERO);

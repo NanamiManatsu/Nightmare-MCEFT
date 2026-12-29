@@ -10,9 +10,11 @@ final class ManualViewTrack {
     private static final long MS = 1_000_000L, STEP = 50 * MS;
     private final ArrayDeque<Point> path = new ArrayDeque<>(5);
     private long expected, received, drawn = Long.MIN_VALUE;
+    private boolean together;
 
     void clear() {
         path.clear();
+        together = false;
         drawn = Long.MIN_VALUE;
     }
 
@@ -28,7 +30,12 @@ final class ManualViewTrack {
             else {
                 // Track slow server drift, not the individual jitter of network/render dispatch.
                 expected += interval;
-                expected += Math.clamp((now - expected) / 8, -MS, MS);
+                // Allow pairs that straddle a tick. Three rapid arrivals indicate a backlog;
+                // don't carry its clock offset into the next several seconds of movement.
+                boolean close = now - received < STEP / 2;
+                if (close && together && expected > now) expected = now;
+                else expected += Math.clamp((now - expected) / 8, -MS, MS);
+                together = close;
             }
         }
         if (path.isEmpty()) expected = now;
