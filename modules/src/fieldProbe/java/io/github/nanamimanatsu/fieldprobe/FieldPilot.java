@@ -27,6 +27,7 @@ public final class FieldPilot {
     private PeerPresses presses;
     private long last;
     private Listener listener;
+    private Listener notified;
     final Session session;
     final FieldFootsteps.Feet feet;
     MotionDriver.Frame frame;
@@ -59,6 +60,18 @@ public final class FieldPilot {
     }
 
     Listener listener() { return listener; }
+
+    // Send directly after a live view, including the first one after a reconnect.
+    void notifyMaintenance(FieldRun run) {
+        if (!run.maintenance() || listener.equals(notified)) return;
+        check(listener.key().equals(run.key()) && run.phase() == FieldRun.Phase.RUNNING
+                && run.scene().body(listener.actor()).outcome() == FieldRun.Outcome.ALIVE
+                && PlayerBoundary.controller(run.key(), listener.actor()) == player, "stale maintenance recipient");
+        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                new MaintenanceNotice(listener.connection(), listener.subscription(), run.key().raid(),
+                        run.clock().announcedMs(), run.deadlineMs()));
+        notified = listener;
+    }
 
     Listener subscribe(FieldRun run) {
         var presence = await(store.fields().presence(session)).orElseThrow();

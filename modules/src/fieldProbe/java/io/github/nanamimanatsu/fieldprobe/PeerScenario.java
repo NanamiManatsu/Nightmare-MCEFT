@@ -34,6 +34,7 @@ final class PeerScenario implements PeerHost {
     private final MinecraftServer server;
     private final Path directory;
     private final JumpAudit jump;
+    private final MaintenanceExercise maintenance;
     private final ObserverAudit observation;
     private final AdmissionStore store;
     private final FieldStore fields;
@@ -64,10 +65,20 @@ final class PeerScenario implements PeerHost {
         b = new Seat(2, apart ? 3 : 2);
         solo = phase.equals("controls");
         jump = solo && Boolean.getBoolean("mceft.trial.jump") ? new JumpAudit() : null;
+        maintenance = solo && MaintenanceExercise.enabled() ? new MaintenanceExercise(server, store) : null;
         observation = !solo && Boolean.getBoolean("mceft.trial.observe") ? new ObserverAudit() : null;
         peers = solo ? List.of(a) : List.of(a, b);
         giver = second ? b : a;
         receiver = second ? a : b;
+    }
+
+    @Override public boolean running() {
+        return one != null && one.run.phase() == FieldRun.Phase.RUNNING;
+    }
+
+    @Override public void refreshMaintenance() {
+        one.run = MaintenanceCommands.refresh(one.site, one.run);
+        if (two != null) two.run = MaintenanceCommands.refresh(two.site, two.run);
     }
 
     @Override public void intent(ServerPlayer p, Intent msg) {
@@ -238,14 +249,17 @@ final class PeerScenario implements PeerHost {
                     f.feet().z, f.baseYaw(), player.getXRot(), (float) f.body().height(),
                     (float) f.body().lean(), (float) f.body().stamina(), load.grams(), charge, version(),
                     s.open(), start, exit, observed(), navigation, Gauges.from(f)));
+            pilot.notifyMaintenance(room.run);
         }
 
         void returned() {
             if (exited || body().outcome() == Outcome.ALIVE) return;
             var s = room.run.scene();
             if (!apart) {
-                check(body().outcome() == Outcome.EXTRACTED && body().recorded() && s.elapsedMs() - body().enteredMs() == 10_000
-                        && passedRoof && slab, "incomplete traversal");
+                boolean timeout = body().outcome() == Outcome.MAINTENANCE_EXIT && room.run.maintenance()
+                        && room.run.remainingMs() == 0 && body().enteredMs() == -1;
+                boolean walkedOut = body().outcome() == Outcome.EXTRACTED && s.elapsedMs() - body().enteredMs() == 10_000;
+                check((timeout || walkedOut) && body().recorded() && passedRoof && slab, "incomplete traversal");
                 var home = (Preparation) await(store.view(pilot.session));
                 if (solo || this == receiver) intact(home.equipment());
                 else check(home.equipment().entries().isEmpty(), "pack duplicated");
@@ -279,6 +293,7 @@ final class PeerScenario implements PeerHost {
         }
 
         void step() {
+            if (run.maintenance() && run.remainingMs() <= 50) site.verify(run);
             var measured = new LinkedHashMap<Session, Point>();
             var sources = new LinkedHashMap<Listener, FieldFootsteps.Feet>();
             for (var peer : seats) {
@@ -292,6 +307,10 @@ final class PeerScenario implements PeerHost {
                 sources.put(pilot.listener(), pilot.feet);
             }
             run = site.drive(run, measured);
+            if (run.maintenance() && run.phase() == FieldRun.Phase.SEALED) {
+                seats.forEach(Seat::returned);
+                return;
+            }
             check(run.phase() == FieldRun.Phase.RUNNING, "route timed out");
             for (var step : footsteps.route(run, await(fields.listeners(run.key())), sources)) {
                 var peer = seats.stream().filter(p -> p.pilot.listener().equals(step.recipient())).findFirst().orElseThrow();
@@ -309,8 +328,10 @@ final class PeerScenario implements PeerHost {
         }
 
         void close() {
-            site.verify(run);
-            run = await(fields.advance(run.stamp(), FieldTemplate.DEPOT.durationMs()));
+            if (run.phase() == FieldRun.Phase.RUNNING) {
+                site.verify(run);
+                run = await(fields.advance(run.stamp(), run.deadlineMs()));
+            }
             seats.forEach(Seat::returned);
             var state = site.reset(await(fields.beginCleanup(run.stamp())));
             check(state.phase() == FieldRun.Phase.RETIRED && site.clean()
@@ -338,6 +359,7 @@ final class PeerScenario implements PeerHost {
             if (!solo) check(receiver.carried().entries().isEmpty(), "unexpected carried kit");
         }
         mark(ENTER);
+        if (maintenance != null) maintenance.begin(() -> one.run);
     }
 
     private void drop() {
@@ -394,6 +416,7 @@ final class PeerScenario implements PeerHost {
         if (jump != null) jump.finish(directory);
         if (observation != null) observation.finish(directory, phase);
         one.close();
+        if (maintenance != null) maintenance.finish(one.run);
         if (apart) two.close();
         mark(HOME);
     }
@@ -408,10 +431,12 @@ final class PeerScenario implements PeerHost {
         boolean joined = a.joined() & (solo || b.joined());
         if (!joined) return false;
         for (var p : peers) check(server.getPlayerList().getPlayer(p.profile) == p.player, "lost peer");
-        check(cue == LOBBY ? age < 4800 : age < 490, "peer checkpoint timeout " + cue);
+        int limit = cue == LOBBY ? 4800 : cue == CROSS && maintenance != null ? 660 : 490;
+        check(age < limit, "peer checkpoint timeout " + cue);
         boolean both = a.ready && (solo || b.ready);
         if (cue != LOBBY && cue != ENTER && cue != HOME) {
             one.step();
+            if (maintenance != null) maintenance.replay(() -> one.run);
             if (apart) two.step();
         }
         switch (cue) {

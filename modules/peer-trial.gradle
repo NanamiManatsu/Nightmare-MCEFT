@@ -95,6 +95,7 @@ tasks.matching { it.name == 'runPeerServer' }.configureEach {
     jvmArgs '-XX:ActiveProcessorCount=4', '-Xmx2G'
     systemProperty 'mceft.trial.observe', providers.gradleProperty('trialObserve').getOrElse('false')
     systemProperty 'mceft.trial.jump', providers.gradleProperty('trialJump').getOrElse('false')
+    systemProperty 'mceft.trial.maintenance', providers.gradleProperty('trialMaintenance').getOrElse('off')
     systemProperty 'mceft.trial.navigation', providers.gradleProperty('trialNavigation').getOrElse('OFF')
     def done = new File(server, phase + '.ok')
     doFirst {

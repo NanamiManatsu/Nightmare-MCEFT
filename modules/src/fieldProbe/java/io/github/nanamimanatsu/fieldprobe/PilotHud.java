@@ -1,6 +1,9 @@
 package io.github.nanamimanatsu.fieldprobe;
 
 import io.github.nanamimanatsu.mceft.TrailHud;
+import io.github.nanamimanatsu.mceft.MaintenanceHud;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.minecraft.client.Minecraft;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
@@ -21,10 +24,20 @@ final class PilotHud {
     private final Set<ResourceLocation> hidden = new HashSet<>(), restored = new HashSet<>();
     private boolean leaked;
     private final TrailHud gauges = new TrailHud();
+    private final MaintenanceHud warning = new MaintenanceHud();
+    private final MaintenanceNotice.Clock maintenance = new MaintenanceNotice.Clock();
+    private final Supplier<PeerProtocol.Bind> binding;
     private final Supplier<PeerProtocol.Update> updates;
+    private long first, last, resumed;
+    private int received;
 
-    PilotHud(Supplier<PeerProtocol.Update> updates) {
+    PilotHud(IEventBus bus, Supplier<PeerProtocol.Bind> binding, Supplier<PeerProtocol.Update> updates) {
+        this.binding = binding;
         this.updates = updates;
+        bus.addListener((RegisterPayloadHandlersEvent event) -> MaintenanceNotice.register(event, notice -> {
+            received++;
+            maintenance.receive(notice, binding.get(), updates.get());
+        }));
         NeoForge.EVENT_BUS.addListener(this::beforeLayer);
         NeoForge.EVENT_BUS.addListener(this::afterLayer);
         NeoForge.EVENT_BUS.addListener(this::draw);
@@ -52,7 +65,16 @@ final class PilotHud {
                 .collect(java.util.stream.Collectors.joining("\n")) + "\n";
     }
 
-    void clear() { gauges.clear(); }
+    void clear() {
+        gauges.clear();
+        maintenance.clear();
+        warning.clear();
+    }
+
+    String maintenanceEvidence() {
+        return first + "\t" + last + "\t" + maintenance.remaining(binding.get(), updates.get())
+                + "\t" + received + "\t" + resumed;
+    }
 
     private boolean active() {
         return FieldPilot.local != null && Minecraft.getInstance().player == FieldPilot.local && FieldNavigation.inField();
@@ -65,5 +87,13 @@ final class PilotHud {
         gauges.draw(event.getGuiGraphics(), view.height(), bars.prone(), bars.sprint(), bars.pace(),
                 view.stamina(), bars.capacity(), bars.hands(), bars.handsCapacity(),
                 view.exitMs() < 0 ? -1 : Math.max(0, 10_000 - view.exitMs()));
+        var bind = binding.get();
+        if (bind == null || !bind.dimension().equals(Minecraft.getInstance().level.dimension().location().toString())) return;
+        long left = maintenance.remaining(bind, view);
+        if (warning.draw(event.getGuiGraphics(), left)) {
+            if (view.cue() == PeerProtocol.Cue.RESUME && resumed == 0) resumed = left;
+            if (first == 0) first = left;
+            last = left;
+        }
     }
 }
