@@ -9,3 +9,5 @@
 在 `--navigation` 的单人流程上加 `--editors`，检查[工程模组按键、鼠标和资源重载](../tests/pack-editors.md)。可选 `--recordings` 从开发目录加载本地录音。副本保持静音。
 
 单人 `--navigation` 可加 `--jump`，通过[联机动作回放](../tests/pack-jump.md)核对起跳与开包。[逐刻核对工具](verify_field_jump.py)由回放脚本自动调用。
+
+[姿态计时](verify_pose.py)读取单人试验场的按键、服务端和渲染记录，分开核验长短按、滚轮与连续侧倾。输入和单位见[操作步骤](../tests/pose-timing.md)。

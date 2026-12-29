@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.depot;
 
 import io.github.nanamimanatsu.mceft.motion.MotionDriver;
+import io.github.nanamimanatsu.mceft.motion.MotionBody;
 import io.github.nanamimanatsu.mceft.motion.ControlRouter;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 
@@ -17,6 +18,7 @@ final class DepotTrace {
     private int omitted;
     private String lastControl;
     private String discardTarget;
+    private volatile int rejectedAt = -1;
 
     void probe(long ms, String target) {
         discardTarget = target;
@@ -43,9 +45,23 @@ final class DepotTrace {
         record(s.time(), "input", s.id() + " " + s.name() + " " + s.phase() + " held_ms=" + s.elapsed());
     }
 
+    // A render tick can skip the sole motion tick on which the ceiling rejects C.
+    void observeRise(int tick, MotionInput input, MotionBody.State body) {
+        if (body.obstructed() && body.height() == 0 && input.actions().contains(MotionInput.Action.CROUCH)) {
+            record(now(), "blocked-rise", Integer.toString(tick));
+            rejectedAt = tick;
+        }
+    }
+
+    boolean rejectedRise(int after, int through) {
+        int tick = rejectedAt;
+        return tick > after && tick <= through;
+    }
+
     void server(MotionDriver.Frame frame) {
         MotionInput input = frame.input();
         var body = frame.body();
+        observeRise(frame.tick(), input, body);
         record(now(), "tick", frame.tick() + " " + input.actions() + " blocked=" + input.blocked()
                 + " fine=" + input.fineLean() + " lean=" + body.lean() + " targetLean=" + body.targetLean()
                 + " aim=" + frame.baseYaw() + " prone=" + body.prone() + " denied=" + body.denied()

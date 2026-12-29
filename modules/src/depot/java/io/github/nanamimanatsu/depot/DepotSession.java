@@ -14,6 +14,7 @@ final class DepotSession {
     final Loadout expected;
     final MotionMailbox input;
     final DepotTrace trace;
+    final DepotPoseCheck pose;
     volatile boolean ready, active, cancelled, released;
     volatile MotionDriver.Frame frame;
     volatile String error;
@@ -25,6 +26,7 @@ final class DepotSession {
         this.expected = expected;
         this.name = "depot_" + attempt;
         this.trace = new DepotTrace(name);
+        this.pose = Depot.POSE_RATE == 0 ? null : new DepotPoseCheck(this);
         this.input = new MotionMailbox(route == DepotRoute.WEST ? 90 : -90);
     }
 }

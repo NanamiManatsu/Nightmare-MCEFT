@@ -58,6 +58,10 @@ final class DepotGround {
                 put(x, 2, z, SEA_LANTERN);
             }
         }
+        if (Depot.POSE_RATE > 0) {
+            put(0, 0, -1, STONE_BRICKS);
+            put(0, 1, -1, STONE_BRICKS);
+        }
         if (route == DepotRoute.SIDE) {
             for (int x = 4; x <= 8; x++) {
                 put(x, 0, -1, STONE_BRICKS);
