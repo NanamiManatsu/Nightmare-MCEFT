@@ -44,6 +44,7 @@ public final class EditorExercise {
     private List<String> selected;
     private Screen page;
     private int settled;
+    private long stableSince, lastFrame;
     private boolean restored;
 
     EditorExercise(Path dir) { this.dir = dir; }
@@ -178,7 +179,12 @@ public final class EditorExercise {
         if (!loading.isDone() || mc.getOverlay() != null) return false;
         loading.join();
         if (settled == 0) controls.frames.finishReload();
-        if (++settled < 8) return false;
+        // A follow-up translation reload can take keyboard focus during the very first held Space.
+        // Wait on the open chart instead. Samples stop while an overlay owns input.
+        long now = net.minecraft.Util.getMillis();
+        if (settled == 0 || now - lastFrame > 250) stableSince = now;
+        lastFrame = now;
+        if (++settled < 8 || now - stableSince < 2_000) return false;
         check(mc.screen == page && selected.equals(List.copyOf(mc.getResourcePackRepository().getSelectedIds())),
                 "Screen or selected resources changed");
         exercise(mc, controls, true);

@@ -26,7 +26,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public final class SoundBank {
     private static final int RATE = 48_000;
     private static final int MAX_FILES = 1024, MAX_FILE_BYTES = 24 << 20, MAX_BYTES = 256 << 20;
-    private static final int MAX_FRAMES = (208 << 20) / Float.BYTES, MAX_SECONDS = 96;
+    private static final int MAX_FRAMES = (256 << 20) / Float.BYTES, MAX_SECONDS = 96;
     private static final Pattern KEY = Pattern.compile("[a-z0-9_-]+(?:/[a-z0-9_-]+)*");
     private static final float[] SILENT = new float[0];
     private static final SoundBank EMPTY = new SoundBank(Map.of(), 0, List.of());
@@ -157,10 +157,12 @@ public final class SoundBank {
         }
 
         // Resolve TSV entries exclusively against the no-follow inventory, never as arbitrary filesystem paths.
-        private Map<String, Set<String>> bindings() throws IOException {
+        private Map<String, Set<String>> bindings(boolean indexed) throws IOException {
             var result = new HashMap<String, Set<String>>();
             if (manifest == null) return result;
-            String text = new String(read(manifest, 256 << 10), StandardCharsets.UTF_8);
+            byte[] raw = read(manifest, 256 << 10);
+            boolean migrate = indexed && MovementRecordings.historicalTable(digest(raw));
+            String text = new String(raw, StandardCharsets.UTF_8);
             if (text.startsWith("\ufeff")) text = text.substring(1);
             int number = 0;
             for (var lines = text.lines().iterator(); lines.hasNext();) {
@@ -183,15 +185,23 @@ public final class SoundBank {
                     warn("sounds.tsv 第 " + number + " 行录音增益无效或冲突");
                     continue;
                 }
+                // In the original pack, the height curve supplies the whole landing level.
+                if (migrate && fields[0].endsWith("/land")) gain = 1;
                 gains.put(fields[1], gain);
-                result.computeIfAbsent(fields[1], ignored -> new LinkedHashSet<>()).add(fields[0]);
+                var keys = result.computeIfAbsent(fields[1], ignored -> new LinkedHashSet<>());
+                if (!migrate || !fields[0].equals("steps/concrete/run") && !fields[0].equals("steps/asphalt/run"))
+                    keys.add(fields[0]);
             }
             return result;
         }
 
         SoundBank decode(boolean indexed) throws IOException {
             var groups = new TreeMap<String, List<float[]>>();
-            var bindings = bindings();
+            var selections = indexed ? movementIndex() : List.<MovementRecordings.Selection>of();
+            var bindings = bindings(!selections.isEmpty());
+            var shared = new HashMap<String, MovementRecordings.Selection>();
+            for (var item : selections) if (item.active() != null) shared.put(item.active(), item);
+            var prepared = new HashMap<String, Map<Float, float[]>>();
             int count = 0, attempts = 0, bytesLeft = MAX_BYTES, framesLeft = MAX_FRAMES;
             for (var file : files.entrySet()) {
                 String name = file.getKey();
@@ -226,6 +236,15 @@ public final class SoundBank {
                     }
                     framesLeft -= clip.length;
                     float gain = gains.getOrDefault(name, 1f);
+                    // Resolve shared WAVs once, before a UI-specific boost. Identical
+                    // levels share the same PCM, distinct gains count against the budget.
+                    var item = shared.get(name);
+                    if (item != null && digest(bytes).equals(item.hash())) {
+                        var variants = new HashMap<Float, float[]>();
+                        variants.put(gain, clip);
+                        framesLeft = variants(item, clip, variants, framesLeft, Set.of());
+                        prepared.put(name, variants);
+                    }
                     if (gain != 1) {
                         // Limit a recording's gain as a whole to keep transients intact.
                         if (gain > 1) {
@@ -243,60 +262,90 @@ public final class SoundBank {
                     warn("Vorbis 解码器不可用 " + name);
                 }
             }
-            if (indexed) {
-                try {
-                    count += movements(groups, MAX_FILES - attempts, bytesLeft, framesLeft);
-                } catch (IOException ex) {
-                    warn("无法读取动作录音索引");
-                }
-            }
+            if (!selections.isEmpty())
+                count += movements(groups, selections, prepared, MAX_FILES - attempts, bytesLeft, framesLeft);
             return new SoundBank(groups, count, warnings);
         }
 
-        private int movements(Map<String, List<float[]>> groups, int slots, int bytesLeft, int framesLeft) throws IOException {
+        private static String digest(byte[] bytes) {
+            try {
+                return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            } catch (NoSuchAlgorithmException ex) {
+                throw new IllegalStateException(ex);
+            }
+        }
+
+        private Collection<MovementRecordings.Selection> movementIndex() {
             Path index = root.resolveSibling("index.tsv");
-            Path reserve = root.resolveSibling("reserve");
-            if (!Files.isRegularFile(index, NOFOLLOW_LINKS) || !Files.isDirectory(reserve, NOFOLLOW_LINKS)) return 0;
-            String text = new String(read(index, 2 << 20), StandardCharsets.UTF_8);
-            if (text.startsWith("\ufeff")) text = text.substring(1);
-            int count = 0;
-            for (var item : MovementRecordings.select(text, groups.keySet(), this::warn)) {
-                if (slots-- <= 0 || bytesLeft == 0 || framesLeft == 0) {
-                    warn("动作录音超过音效库容量");
+            if (!Files.isRegularFile(index, NOFOLLOW_LINKS)) return List.of();
+            try {
+                String text = new String(read(index, 2 << 20), StandardCharsets.UTF_8);
+                if (text.startsWith("\ufeff")) text = text.substring(1);
+                return MovementRecordings.select(text, this::warn);
+            } catch (IOException ex) {
+                warn("无法读取动作录音索引");
+                return List.of();
+            }
+        }
+
+        private int variants(MovementRecordings.Selection item, float[] clip, Map<Float, float[]> variants,
+                             int framesLeft, Set<String> provided) {
+            for (var entry : item.gains().entrySet()) {
+                float gain = entry.getValue();
+                if (provided.contains(entry.getKey()) || variants.containsKey(gain)) continue;
+                if (clip.length > framesLeft) {
+                    warn("动作采样超过解码总量限制 " + item.name());
                     break;
                 }
-                // Only a validated digest becomes a path. Never resolve either path string from the TSV.
-                Path path = reserve.resolve(item.hash() + ".wav");
-                try {
-                    var attr = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
-                    if (!attr.isRegularFile() || attr.size() > Math.min(bytesLeft, MAX_FILE_BYTES))
-                        throw new IOException("无效录音文件");
-                    byte[] bytes = read(path, (int) attr.size());
-                    bytesLeft -= bytes.length;
-                    byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-                    if (!HexFormat.of().formatHex(digest).equals(item.hash())) throw new IOException("录音校验失败");
-                    var clip = wave(bytes, framesLeft);
-                    var variants = new HashMap<Float, float[]>();
-                    for (var entry : item.gains().entrySet()) {
-                        float gain = entry.getValue();
-                        float[] audio = variants.get(gain);
-                        if (audio == null) {
-                            if (clip.length > framesLeft) {
-                                warn("动作采样超过解码总量限制 " + item.name());
-                                break;
-                            }
-                            framesLeft -= clip.length;
-                            audio = gain == 1 ? clip : clip.clone();
-                            if (gain != 1) for (int i = 0; i < audio.length; i++) audio[i] *= gain;
-                            variants.put(gain, audio);
-                        }
-                        groups.computeIfAbsent(entry.getKey(), ignored -> new ArrayList<>()).add(audio);
+                framesLeft -= clip.length;
+                float[] audio = gain == 1 && variants.isEmpty() ? clip : clip.clone();
+                if (gain != 1) for (int i = 0; i < audio.length; i++) audio[i] *= gain;
+                variants.put(gain, audio);
+            }
+            return framesLeft;
+        }
+
+        private int movements(Map<String, List<float[]>> groups, Collection<MovementRecordings.Selection> selections,
+                              Map<String, Map<Float, float[]>> prepared, int slots, int bytesLeft, int framesLeft) {
+            Path reserve = root.resolveSibling("reserve");
+            boolean hasReserve = Files.isDirectory(reserve, NOFOLLOW_LINKS);
+            var provided = Set.copyOf(groups.keySet());
+            int count = 0;
+            for (var item : selections) {
+                if (provided.containsAll(item.gains().keySet())) continue;
+                Map<Float, float[]> variants;
+                if (item.active() != null) {
+                    variants = prepared.get(item.active());
+                    if (variants == null) {
+                        warn("无法核对启用目录内的动作录音 " + item.name());
+                        continue;
                     }
-                    count++;
-                } catch (IOException | IllegalArgumentException ex) {
-                    warn("无法载入动作录音 " + item.name());
-                } catch (NoSuchAlgorithmException ex) {
-                    throw new IllegalStateException(ex);
+                } else {
+                    if (!hasReserve) continue;
+                    if (slots-- <= 0 || bytesLeft == 0 || framesLeft == 0) {
+                        warn("动作录音超过音效库容量");
+                        break;
+                    }
+                    Path path = reserve.resolve(item.hash() + ".wav");
+                    try {
+                        var attr = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
+                        if (!attr.isRegularFile() || attr.size() > Math.min(bytesLeft, MAX_FILE_BYTES))
+                            throw new IOException("无效录音文件");
+                        byte[] bytes = read(path, (int) attr.size());
+                        bytesLeft -= bytes.length;
+                        if (!digest(bytes).equals(item.hash())) throw new IOException("录音校验失败");
+                        variants = new HashMap<>();
+                        framesLeft = variants(item, wave(bytes, framesLeft), variants, framesLeft, provided);
+                        count++;
+                    } catch (IOException | IllegalArgumentException ex) {
+                        warn("无法载入动作录音 " + item.name());
+                        continue;
+                    }
+                }
+                for (var entry : item.gains().entrySet()) {
+                    if (provided.contains(entry.getKey())) continue;
+                    var audio = variants.get(entry.getValue());
+                    if (audio != null) groups.computeIfAbsent(entry.getKey(), ignored -> new ArrayList<>()).add(audio);
                 }
             }
             return count;

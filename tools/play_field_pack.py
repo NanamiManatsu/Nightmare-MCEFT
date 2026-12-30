@@ -32,6 +32,19 @@ def manual_options(original, target, recordings):
     target.write_text("\n".join(options) + "\n", encoding="utf-8")
 
 
+def recording_vm(java):
+    """The opt-in local client runs a 60 ms output queue. Do not lengthen it to mask JVM stalls."""
+    flags = ["-XX:+UseZGC", "-XX:+ZGenerational"]
+    # Some JDK builds lack this collector. An existing JVM override can also select another one.
+    # Probe Java only, before starting the server. Never retry a failed game.
+    result = subprocess.run([str(java), *flags, "-Xmx128M", "-version"], timeout=15,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        print("本机 Java 无法使用分代 ZGC，沿用现有回收器。", flush=True)
+        return []
+    return flags
+
+
 def run_client(root, args, host, verify):
     """Normal play has no route or idle watchdog. Only an explicit smoke check has a time limit."""
     with (root / "client.log").open("xb") as out:
@@ -46,11 +59,18 @@ def run_client(root, args, host, verify):
                 if deadline and time.monotonic() >= deadline:
                     raise TimeoutError("Check window focus and client.log")
                 time.sleep(.5)
-            require(child.returncode == 0, "Read client.log")
         finally:
             if child.poll() is None:
                 child.terminate()
                 child.wait(timeout=30)
+    if child.returncode:
+        log = root / "client.log"
+        with log.open("rb") as source:
+            source.seek(max(0, log.stat().st_size - 65_536))
+            tail = source.read()
+        if b"imstb_truetype.h:1590" in tail and b"com.moulberry.axiom.editor.EditorUI.initFonts" in tail:
+            raise ValueError(f"Axiom 构建界面字体时退出，本次试玩未完成。详见 {log}")
+        raise ValueError(f"Client exited with code {child.returncode}. Read {log}")
 
 
 def straight_steps(mark, frames):
@@ -236,12 +256,20 @@ def verify_fine_lean(samples):
     require(values[-1] == 0, "Fine lean did not return to centre")
 
 
-def verify_actions(contacts, rows, samples, starts, ends, drops=()):
+def verify_sequences(contacts):
     require(all(int(r["seq"]) == i and r["own"] == "true" and float(r["gain"]) == 1
                 for i, r in enumerate(contacts, 1)), "Lost or duplicate contact")
+
+
+def verify_actions(contacts, rows, samples, starts, ends, drops=()):
+    verify_sequences(contacts)
     for gait, indices in (("JUMP", starts), ("LAND", sorted([*ends, *drops]))):
         require([r["ms"] for r in contacts if r["gait"] == gait] == [samples[i]["ms"] for i in indices],
                 "Missing or mistimed " + gait)
+    for r in contacts:
+        if r["gait"] in ("JUMP", "LAND", "TURN"):
+            levels = tuple(int(r[k]) for k in ("primary", "secondary", "gear"))
+            require(levels == (100, 0, 45 if r["gait"] == "TURN" else 0), "Wrong level on full jump or turn")
     turns = [int(r["ms"]) for r in contacts if r["gait"] == "TURN"]
     cues = [int(r["ms"]) for r in rows if r["event"] == "input" and r["stage"] in ("TURN", "REVERSE")]
     require(len(turns) == len(cues) == 2 and all(0 < t - c <= 250 for t, c in zip(turns, cues)),
@@ -251,7 +279,97 @@ def verify_actions(contacts, rows, samples, starts, ends, drops=()):
             "Expected a change of surface between takeoff and landing")
 
 
-def verify_jump_audio(client, accepted, missing, muted, queued, streams):
+def verify_sound_actions(rows, contacts):
+    """Match contacts to committed body frames, not to requests or the rendered camera."""
+    inputs = [r for r in rows if r["event"] == "input"]
+    require([r["stage"] for r in inputs] == (
+        "DOOR LANE QUIET SMALL LOOK RESET SLOW WALK BACK LOWER CROUCH WAIT TURN REVERSE CENTRE LIE "
+        "LOW_TURN CRAWL RISE STAND RETURN REST RUN DROP UP REWIND PAUSE SPRINT STOP APPROACH ASCEND ON_SLAB DESCEND DONE").split(),
+        "Incomplete sound route")
+    frames = [r for r in rows if r["event"] == "receive"]
+    at = {r["ms"]: r for r in frames}
+    require(len(at) == len(frames) and all(int(b["ms"]) - int(a["ms"]) == 50 for a, b in zip(frames, frames[1:])),
+            "Missing or repeated sound update")
+    states = {r["stage"]: r for r in frames}
+    require(states.keys() == {r["stage"] for r in inputs}, "No update after sound input")
+    require(float(states["SLOW"]["pace"]) < float(states["WALK"]["pace"])
+            and float(states["CROUCH"]["height"]) < .11 and states["CRAWL"]["prone"] == "true"
+            and all(states[s]["sprint"] == "true" for s in ("RUN", "SPRINT")), "Missing gait change")
+    for stage, yaw in (("SMALL", -75), ("LOOK", -90), ("TURN", 0), ("REVERSE", -150), ("LOW_TURN", 0)):
+        require(abs(float(states[stage]["yaw"]) - yaw) < .01, "Wrong heading " + stage)
+    verify_sequences(contacts)
+    require(all(c["ms"] in at for c in contacts), "Unknown sound update")
+    require(all(int(a["ms"]) < int(b["ms"]) for a, b in zip(contacts, contacts[1:])), "Repeated contact")
+    changes = [b["ms"] for a, b in zip(frames, frames[1:]) if a["prone"] != b["prone"]]
+    require(changes == [c["ms"] for c in contacts if c["gait"] in ("GEAR_SHIFT", "PRONE_DROP")],
+            "Missed or mistimed posture change")
+    # One lane, with unambiguous material and posture. Approach, return and braking can vary by a step.
+    require(abs(float(states["ON_SLAB"]["y"]) - 64.5) < .001 and abs(float(states["DESCEND"]["y"]) - 64) < .001,
+            "Did not walk off the half slab")
+    before = {b["ms"]: a for a, b in zip(frames, frames[1:])}
+    events = [(contact_stage(c["gait"], at[c["ms"]], before.get(c["ms"])), c) for c in contacts]
+    landings = [c for stage, c in events if c["gait"] == "LAND"]
+    require(len(landings) == 1 and at[landings[0]["ms"]]["stage"] == "DESCEND"
+            and landings[0]["surface"] == "WOOD" and int(landings[0]["primary"]) == 0
+            and int(landings[0]["secondary"]) == 81 and int(landings[0]["gear"]) == 0,
+            "Wrong contact or volume on a half-block drop")
+    verify_layers(events)
+
+
+def contact_stage(gait, frame, previous):
+    # The input marker precedes server acceptance. Require a real, continuing sprint
+    # for a last footfall after requesting a brake or a dive.
+    stage = frame["stage"]
+    if gait == "RUN":
+        require(previous is not None and frame["sprint"] == "true" and frame["prone"] == "false"
+                and (float(frame["x"]) - float(previous["x"])) / .05 > 3.5, "Run without forward sprint")
+        if stage in ("STOP", "DROP"):
+            require(previous["sprint"] == "true", "Restarted sprint after release")
+            return "SPRINT" if stage == "STOP" else "RUN"
+    elif gait == "STOP":
+        require(frame["sprint"] == "false" and frame["prone"] == "false", "Stop during sprint or dive")
+    elif gait == "PRONE_DROP":
+        require(frame["prone"] == "true" and previous is not None and previous["sprint"] == "true",
+                "Dive without prior sprint")
+    return stage
+
+
+def verify_layers(events):
+    gaits = {"SLOW": "WALK", "WALK": "WALK", "BACK": "WALK", "CROUCH": "CROUCH",
+             "TURN": "TURN", "REVERSE": "TURN", "CRAWL": "CRAWL", "LIE": "GEAR_SHIFT",
+             "RISE": "GEAR_SHIFT", "RUN": "RUN", "DROP": "PRONE_DROP", "UP": "GEAR_SHIFT",
+             "SPRINT": "RUN", "STOP": "STOP"}
+    hits = {stage: [] for stage in gaits}
+    for stage, c in events:
+        gait = c["gait"]
+        if stage == "DESCEND" and gait == "LAND":
+            continue
+        if stage in ("DOOR", "LANE", "QUIET", "RETURN", "REST", "REWIND", "PAUSE", "APPROACH", "ASCEND",
+                     "ON_SLAB", "DESCEND", "DONE"):
+            require(gait == "WALK", "Unexpected approach sound")
+            continue
+        require(gaits.get(stage) == gait and c["surface"] == "WOOD", "Unexpected sound at " + stage)
+        hits[stage].append(tuple(int(c[k]) for k in ("primary", "secondary", "gear")))
+    for stage, levels in hits.items():
+        require(levels and all(0 < p <= 100 and 0 <= b <= 100 - p and 0 <= g <= 100 for p, b, g in levels),
+                "Missing or invalid levels " + stage)
+        if gaits[stage] in ("GEAR_SHIFT", "PRONE_DROP"):
+            require(levels == [(70, 0, 0)], "Wrong posture layer " + stage)
+        elif stage in ("TURN", "REVERSE"):
+            require(len(levels) == 1 and levels[0] == (100, 0, 45), "Wrong turn layers")
+        elif stage == "STOP":
+            require(levels == [(100, 0, 0)], "Wrong braking layers")
+        elif stage == "SLOW":
+            require(all(p < 75 and b == 0 and g == 10 for p, b, g in levels), "Slow stride too loud")
+        elif stage in ("WALK", "BACK"):
+            require(any(p + b == 100 and b > 0 and g > 30 for p, b, g in levels), "No stride crossfade")
+        elif stage in ("CROUCH", "CRAWL"):
+            require(all(b == 0 and 0 < g <= 30 for p, b, g in levels), "Wrong low posture levels")
+        else:
+            require(all(p == 100 and b == 0 and g > 30 for p, b, g in levels), "Wrong sprint layers")
+
+
+def verify_contact_audio(client, accepted, missing, muted, queued, streams):
     outputs, drains = (read_tsv(client / name) for name in ("outputs.tsv", "drains.tsv"))
     require(accepted == queued == len(read_tsv(client / "manual-contacts.tsv")) == len(drains)
             and accepted >= 12 and missing == muted == 0, "Contact did not reach mixer")
@@ -270,7 +388,27 @@ def verify_jump_audio(client, accepted, missing, muted, queued, streams):
             require(all(int(out["startNs"]) <= int(d["ns"]) <= int(out["closeNs"]) and 0 <= int(d["ageNs"]) <= 180_000_000
                         for d in drains if d["stream"] == out["stream"]), "Delayed or stale audio")
         closed = int(out["closeNs"])
-    print(f"Started {queued} contacts. Peak {max(int(r['peak']) for r in outputs)}, device gain 0.")
+    stops = read_tsv(client / "interruptions.tsv")
+    verify_interruptions(outputs, drains, stops)
+    print(f"Started {queued} contacts. Peak {max(int(r['peak']) for r in outputs)}, device gain 0. "
+          f"Stopped polls outside actions: {len(stops)}.")
+
+
+def verify_interruptions(outputs, drains, stops):
+    # The source is prefilled with three 20 ms blocks. A stopped poll at initial load is
+    # different from one during the exercise or while the last nonzero blocks drain.
+    require(sum(int(o["stopped"]) for o in outputs) == len(stops), "Missing stopped poll")
+    first, last = min(int(d["ns"]) for d in drains), max(int(d["ns"]) for d in drains)
+    for out in outputs:
+        matching = [s for s in stops if s["stream"] == out["stream"]]
+        require(len(matching) == int(out["stopped"]), "Wrong stream for stopped poll")
+        for stop in matching:
+            when, before, audio = (int(stop[k]) for k in ("ns", "previousNs", "lastAudioNs"))
+            start = int(out["startNs"])
+            require(start <= before <= when <= int(out["closeNs"]) and (audio == -1 or start <= audio <= before),
+                    "Invalid stopped poll timing")
+            require(not first <= when <= last and (audio == -1 or before - audio >= 60_000_000),
+                    "Device stopped during action playback")
 
 
 def verify_drag(db, player):
@@ -298,6 +436,8 @@ def verify_result(root, mode, size, player, recordings):
         verify_motion(client)
     elif mode == "jump":
         verify_jump(client)
+    elif mode == "sound":
+        verify_sound_actions(read_tsv(client / "manual-sound.tsv"), read_tsv(client / "manual-contacts.tsv"))
     rows = [row.split("\t") for row in table(client / "manual-check.tsv")]
     events = ["start", "bag", "map"] + {
         "idle": ["compass", "jump", "crouch", "idle", "cancel", "leave", "home"],
@@ -306,6 +446,7 @@ def verify_result(root, mode, size, player, recordings):
         "disconnect": ["disconnect"],
         "motion": ["compass", "motion", "leave", "home"],
         "jump": ["compass", "jump", "leave", "home"],
+        "sound": ["compass", "sound", "leave", "home"],
     }[mode]
     require([event for event, _ in rows] == events, "Unexpected client events")
     times = [int(ms) for _, ms in rows]
@@ -318,11 +459,11 @@ def verify_result(root, mode, size, player, recordings):
     require(len(audio) == 1 and output.count("Manual field active, profile=PERSONAL, verification=true") == 1,
             "Expected one manual entry and one audio cleanup")
     loads, accepted, missing, muted, queued, streams = map(int, audio[0].split("\t"))
-    if mode == "jump" and recordings:
+    if mode in ("jump", "sound") and recordings:
         reports = [r.split("]: MCEFT ", 1)[1] for r in output.splitlines() if ".AudioPreviewCommands/]: MCEFT " in r]
-        require(loads == streams and reports and all(list(map(int, re.findall(r"\d+", r))) == [688, 142, 160, 14] for r in reports),
+        require(loads == streams and reports and all(list(map(int, re.findall(r"\d+", r))) == [980, 218, 218, 14] for r in reports),
                 "Missing or invalid local movement recordings")
-        verify_jump_audio(client, accepted, missing, muted, queued, streams)
+        verify_contact_audio(client, accepted, missing, muted, queued, streams)
     else:
         require(queued == streams == 0 and accepted == missing + muted, "Verification was not muted")
     if mode in ("exit", "drag") and recordings:
@@ -359,13 +500,14 @@ def play(instance, case, size, recordings=False, verify=None):
             and (RECORDINGS.parent / "index.tsv").is_file() and (RECORDINGS.parent / "reserve").is_dir(),
             "Prepare the local field recordings first")
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
+    vm = recording_vm(home / "bin/java.exe") if recordings else []
     controls = profiles()
     original = instance / "options.txt"
     before = digest(original)
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance, case, False, size, False, field=True)
     client = root / "client"
-    if not verify or verify in ("motion", "jump", "drag"):
+    if not verify or verify in ("motion", "jump", "drag", "sound"):
         manual_options(original, client / "options.txt", recordings and not verify)
     print("Starting one local trial", root.name, flush=True)
     with (root / "server.log").open("xb") as out:
@@ -384,9 +526,11 @@ def play(instance, case, size, recordings=False, verify=None):
                          "-Dmceft.motion.controls=" + str(controls), "-Dmceft.peer.pack=true",
                          "-Dmceft.peer.port=" + str(port)]
             if recordings:
-                args.insert(1, "-Dmceft.devAudio=" + str(RECORDINGS))
+                args[1:1] = [*vm, "-Dmceft.devAudio=" + str(RECORDINGS)]
             if verify:
                 args.insert(1, "-Dmceft.manual.verify=" + verify)
+                if verify in ("jump", "sound"):
+                    args.insert(1, "-Xlog:gc,safepoint:file=audio-gc.log:uptimemillis,tags")
             print("Check " + verify if verify else "Personal controls. Tab equipment, 4 compass, F8 end trial.",
                   flush=True)
             run_client(root, args, host, verify)
@@ -410,6 +554,6 @@ if __name__ == "__main__":
     parser.add_argument("case", help="fresh lower-case alphanumeric session name")
     parser.add_argument("--size", choices=("1280x720", "1280x800", "1920x1080"), default="1280x720")
     parser.add_argument("--recordings", action="store_true", help="use prepared local audio at original game volume")
-    parser.add_argument("--verify", choices=("idle", "exit", "disconnect", "motion", "jump", "drag"),
+    parser.add_argument("--verify", choices=("idle", "exit", "disconnect", "motion", "jump", "drag", "sound"),
                         help="run an automated, muted check instead of interactive play")
     play(**vars(parser.parse_args()))

@@ -73,6 +73,8 @@ Windows 11、JDK 21.0.1、MC 1.21.1、NeoForge 21.1.265。每组一份有效样�
 
 ## 落脚录音与听感跟踪
 
+以下为调整前的基线。后续地表、步速、姿态和设备耗尽时间的复测见[动作声音对照](manual-field.md#动作声音对照)。
+
 为回查 [#81](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/81)，[单客户端路线](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/PeerClient.java)在接收校验后只记录本人的事件序号、场内毫秒、地面、动作和授权增益。搜索客户端日志中的 `M3 self step`。这份记录来自 [C38](pack-field-traffic.md) 第二轮。该轮输出静音，仅用来重建触发和选样。上方 C36 独立混音的排队时间来自另一次运行，两组不按帧对齐。
 
 | 序号 | 场内毫秒 | 表面与动作 | 录音索引内的条目 |
@@ -87,6 +89,6 @@ Windows 11、JDK 21.0.1、MC 1.21.1、NeoForge 21.1.265。每组一份有效样�
 | 8 | 12450 | 木地板步行 | walk_wood_03 |
 
 - **实测。** 八次本人增益均为 1，录音索引中的增益为 0.68。木地板站走、蹲走共用相同的六个片段。统计本地活动库，18 种有步行录音的地面中有 15 种的站走与蹲走完全共用文件和基础增益。四次蹲行相隔 450 毫秒。中间跨段停顿包括观察动作。
-- **当前算法。** [步态](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/step/StepCadence.java)按真实位移、冲刺标志和姿态触发。只有直立冲刺且超过 3.5 格/秒才发送 RUN。因此木地板 RUN 使用冲刺素材本身不能说明映射有误。这段路线根本没有触发 RUN。普通站走没有进一步按速度分组。[录音库](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/SoundBank.java)按文件顺序以接收序号取余，[混音器](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/step/StepMixer.java)等速播放。本人直达声没有按姿态另外衰减。
+- **本次基线的算法。** [步态](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/step/StepCadence.java)按真实位移、冲刺标志和姿态触发。只有直立冲刺且超过 3.5 格/秒才发送 RUN。因此木地板 RUN 使用冲刺素材本身不能说明映射有误。这段路线根本没有触发 RUN。普通站走没有进一步按速度分组。[录音库](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/SoundBank.java)按文件顺序以接收序号取余，[混音器](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/step/StepMixer.java)等速播放。本人直达声没有按姿态另外衰减。
 - **材料边界。** 维护者提供的脚步事件清单中，有木地面蹲行事件与步行候选共用片段，也有分开的 walk、run、sprint 组。相应事件有基础增益 0.68 和音高变化字段 0.15。仅凭静态字段不能确定实际分档、随机范围、第一人称响度或装备与空间混音。
 - **后续核对。** 在同一段木地面连续走、蹲走、调整速度和冲刺，先对齐步点，再分别比较音色、响度、装备摩擦和空间感。物品负重、技能、听力装备和设备音量须一致。当前只记录差异，没有据此改动步距、音高或音量。

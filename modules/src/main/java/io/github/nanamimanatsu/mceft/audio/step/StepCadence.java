@@ -10,10 +10,17 @@ public final class StepCadence {
     public enum Drive { UNKNOWN, HELD, RELEASED }
 
     public record Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
-                         Posture posture, Drive drive, float aimYaw, boolean jumping) {
+                         Posture posture, Drive drive, float aimYaw, boolean jumping, double pace, double height) {
         public Sample {
             java.util.Objects.requireNonNull(posture);
             java.util.Objects.requireNonNull(drive);
+            if (!(pace == -1 || pace >= 0 && pace <= 1) || !(height >= 0 && height <= 1))
+                throw new IllegalArgumentException("Invalid contact posture or pace");
+        }
+
+        public Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
+                      Posture posture, Drive drive, float aimYaw, boolean jumping) {
+            this(x, y, z, yaw, grounded, sprint, posture, drive, aimYaw, jumping, -1, 1);
         }
 
         public Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
@@ -34,14 +41,20 @@ public final class StepCadence {
 
     private Sample previous;
     private long lastMs = -1, lastContact = -1000, lastMovement, lastTurn = -1000, lastRun = -1000;
-    private double travel, turn, peakY, lastDistance;
+    private long lastLanding = -1000;
+    private double travel, turn, peakY, launchY, lastDistance;
+    private boolean jumped;
     private boolean running;
+    private StepMix mix = StepMix.SINGLE;
+
+    public StepMix mix() { return mix; }
 
     public Gait advance(long ms, Sample sample) {
         if (ms < 0 || !Double.isFinite(sample.x) || !Double.isFinite(sample.y)
                 || !Double.isFinite(sample.z) || !Float.isFinite(sample.yaw) || !Float.isFinite(sample.aimYaw)) {
             throw new IllegalArgumentException("Invalid foot position");
         }
+        mix = StepMix.SINGLE;
         if (ms <= lastMs) return null;
         var old = previous;
         long dt = ms - lastMs;
@@ -50,22 +63,36 @@ public final class StepCadence {
         boolean prone = sample.posture == Posture.PRONE;
         boolean upright = sample.posture == Posture.UPRIGHT;
         if (sample.posture == Posture.EXCLUDED || old == null || old.posture == Posture.EXCLUDED
-                || prone != (old.posture == Posture.PRONE) || dt > 350
+                || dt > 350
                 || Math.abs(sample.y - old.y) > 2 || Math.hypot(sample.x - old.x, sample.z - old.z) > 1.25) {
             clear(sample.y);
             return null;
         }
+        if (prone != (old.posture == Posture.PRONE)) {
+            clear(sample.y);
+            if (!old.grounded || !sample.grounded || old.pace < 0 || sample.pace < 0) return null;
+            mix = StepMix.POSTURE;
+            return impact(ms, prone && old.sprint ? Gait.PRONE_DROP : Gait.GEAR_SHIFT);
+        }
         if (!sample.grounded) {
+            if (old.grounded) {
+                launchY = old.y;
+                jumped = sample.jumping && sample.y > old.y;
+            }
             peakY = Math.max(peakY, sample.y);
             travel = turn = 0;
             running = false;
             // Only a committed, rising takeoff. A windup, vault or step off a ledge is silent.
-            return old.grounded && sample.jumping && sample.y > old.y ? impact(ms, Gait.JUMP) : null;
+            return old.grounded && jumped ? impact(ms, Gait.JUMP) : null;
         }
         if (!old.grounded) {
-            double drop = peakY - sample.y;
+            boolean jump = jumped;
+            double height = Math.max(peakY - sample.y, jump ? peakY - launchY : 0);
             clear(sample.y);
-            return old.jumping || drop + 1e-6 >= .30 ? impact(ms, Gait.LAND) : null;
+            if (!jump && height + 1e-6 < .30 || ms - lastLanding < 500) return null;
+            lastLanding = ms;
+            mix = StepMix.landing(height, jump);
+            return impact(ms, Gait.LAND);
         }
         peakY = sample.y;
         double horizontal = Math.hypot(sample.x - old.x, sample.z - old.z);
@@ -84,6 +111,7 @@ public final class StepCadence {
                     turn = 0;
                     if (ms - lastTurn >= 500 && ms - lastContact >= 135) {
                         lastTurn = ms;
+                        if (sample.pace >= 0) mix = StepMix.turn(Math.abs(change) * 1000 / dt, sample.height);
                         return contact(ms, Gait.TURN);
                     }
                 }
@@ -109,11 +137,14 @@ public final class StepCadence {
         double stride = prone ? 1 : !upright ? .95 : sprinting ? 1.6 : 1.35;
         if (travel < stride || ms - lastContact < 135) return null;
         travel %= stride;
-        return contact(ms, prone ? Gait.CRAWL : !upright ? Gait.CROUCH : sprinting ? Gait.RUN : Gait.WALK);
+        Gait gait = prone ? Gait.CRAWL : !upright ? Gait.CROUCH : sprinting ? Gait.RUN : Gait.WALK;
+        mix = StepMix.stride(gait, sample.pace, sample.height);
+        return contact(ms, gait);
     }
 
     private void clear(double y) {
         peakY = y;
+        jumped = false;
         travel = turn = 0;
         running = false;
     }

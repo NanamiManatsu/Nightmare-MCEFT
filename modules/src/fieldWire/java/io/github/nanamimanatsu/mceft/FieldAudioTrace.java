@@ -22,6 +22,7 @@ public final class FieldAudioTrace {
     private final boolean mix;
     private final List<SilentStream> outputs = new ArrayList<>();
     private final StringBuffer drains = new StringBuffer("ns\tstream\town\tbatch\tageNs\toutcome\n");
+    private final StringBuffer interruptions = new StringBuffer("ns\tstream\tpreviousNs\tlastAudioNs\n");
     final PreviewPlayer player;
 
     public FieldAudioTrace(long origin, boolean mix) { this(origin, mix, OpenAlOutput::new); }
@@ -31,7 +32,7 @@ public final class FieldAudioTrace {
         this.mix = mix;
         player = new PreviewPlayer(device -> {
             if (!mix) throw new IllegalStateException("Unexpected field output");
-            var out = new SilentStream(open.apply(device));
+            var out = new SilentStream(open.apply(device), outputs.size() + 1);
             outputs.add(out);
             return out;
         });
@@ -58,16 +59,21 @@ public final class FieldAudioTrace {
         for (var out : outputs) rows.append(++stream).append('\t').append(out.row());
         Files.writeString(dir.resolve("outputs.tsv"), rows, CREATE_NEW);
         Files.writeString(dir.resolve("drains.tsv"), drains, CREATE_NEW);
+        Files.writeString(dir.resolve("interruptions.tsv"), interruptions, CREATE_NEW);
     }
 
     private final class SilentStream implements AudioOutput {
         private final AudioOutput device;
         private final long open = now();
-        private long start, close, previous, maxGap;
+        private final int stream;
+        private long start, close, previous, maxGap, lastAudio = -1;
         private int polls, blocks, nonzero, peak, stopped, multi, triple;
         private boolean muted;
 
-        SilentStream(AudioOutput device) { this.device = device; }
+        SilentStream(AudioOutput device, int stream) {
+            this.device = device;
+            this.stream = stream;
+        }
 
         @Override public void gain(float ignored) {
             device.gain(0);
@@ -77,7 +83,11 @@ public final class FieldAudioTrace {
         @Override public void stream(Supplier<short[]> next, int rate) {
             if (!muted || rate != 48_000) throw new IllegalStateException("Unsafe trial output");
             int before = blocks;
-            if (polls > 0 && !device.playing()) stopped++;
+            if (polls > 0 && !device.playing()) {
+                // The poll detects a drained queue, not the exact instant playback ran out.
+                interruptions.append(now() + "\t" + stream + "\t" + previous + "\t" + lastAudio + "\n");
+                stopped++;
+            }
             device.stream(() -> {
                 long time = now();
                 if (blocks == 0) start = time;
@@ -88,7 +98,10 @@ public final class FieldAudioTrace {
                 int high = 0;
                 for (short value : pcm) high = Math.max(high, Math.abs((int) value));
                 peak = Math.max(peak, high);
-                if (high > 0) nonzero++;
+                if (high > 0) {
+                    lastAudio = time;
+                    nonzero++;
+                }
                 blocks++;
                 return pcm;
             }, rate);

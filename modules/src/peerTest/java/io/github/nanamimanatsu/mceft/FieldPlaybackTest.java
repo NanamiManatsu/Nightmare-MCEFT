@@ -5,6 +5,7 @@ import io.github.nanamimanatsu.mceft.audio.SoundBank;
 import io.github.nanamimanatsu.mceft.audio.output.AudioOutput;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
 import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
+import io.github.nanamimanatsu.mceft.audio.step.StepMix;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import io.github.nanamimanatsu.mceft.storage.FieldTemplate;
 import org.junit.jupiter.api.*;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -99,6 +101,33 @@ class FieldPlaybackTest {
         return out;
     }
 
+    @Test void partialBankKeepsRequestedLayersWithoutBorrowingOtherClips() throws Exception {
+        var queue = new LinkedBlockingQueue<Capture>();
+        var audio = new FieldPlayback(receiver(), new PreviewPlayer(device -> {
+            var out = new Capture(device);
+            queue.add(out);
+            return out;
+        }));
+        try (audio) {
+            var bank = SoundBank.of(Map.of("steps/wood/brisk", new float[]{.25f},
+                    "steps/wood/land_soft", new float[]{.5f}, StepMixer.GEAR, new float[]{.25f}));
+            audio.controls(bank, "a", 1, 1, false);
+            var output = next(queue);
+            checkRecording(audio, output, bank, new FieldFootsteps.Contact(new StepChannel(
+                    SESSION, TOKEN, RAID, 50, 1, Surface.WOOD, Gait.WALK, 1, true, new StepMix(75, 25, 0))));
+            checkRecording(audio, output, bank, new FieldFootsteps.Contact(new StepChannel(
+                    SESSION, TOKEN, RAID, 100, 2, Surface.WOOD, Gait.LAND, 1, true, new StepMix(50, 45, 0))));
+            assertTrue(audio.receive(new FieldFootsteps.Contact(new StepChannel(SESSION, TOKEN, RAID, 150, 3,
+                    Surface.WOOD, Gait.WALK, 1, true, new StepMix(50, 0, 10))), 150));
+            for (int n = 0; n < 6; n++) assertArrayEquals(new short[960], output.samples.get());
+            var shift = SoundBank.of(Map.of(StepMixer.SHIFT, new float[]{.25f}));
+            audio.controls(shift, "a", 1, 1, false);
+            checkRecording(audio, next(queue), shift, new FieldFootsteps.Contact(new StepChannel(
+                    SESSION, TOKEN, RAID, 200, 4, Surface.WOOD, Gait.GEAR_SHIFT, 1, true, StepMix.POSTURE)));
+        }
+        assertEquals("2\t4\t1\t0\t3\t2", audio.evidence());
+    }
+
     @Test void measuredPlaybackRefusesUnmutedGameAndStaysClosedWithoutSteps() {
         var trace = new FieldAudioTrace(System.nanoTime(), true, d -> {
             throw new IllegalStateException("Unexpected output");
@@ -113,12 +142,16 @@ class FieldPlaybackTest {
 
     private void measuredOutput(SoundBank bank, Path dir) throws Exception {
         var playing = new AtomicInteger();
+        var drops = new AtomicInteger();
         var trace = new FieldAudioTrace(System.nanoTime(), true, d -> new AudioOutput() {
             private boolean first = true;
             private float gain = 1;
             @Override public void play(short[] pcm, int rate) { fail(); }
             @Override public void gain(float value) { gain = value; }
-            @Override public boolean playing() { return true; }
+            @Override public boolean playing() {
+                // Simulate a single underrun immediately after rendering audible PCM.
+                return playing.get() != 1 || !drops.compareAndSet(0, 1);
+            }
             @Override public void pause(boolean paused) { assertFalse(paused); }
             @Override public void close() { playing.incrementAndGet(); }
             @Override public void stream(Supplier<short[]> next, int rate) {
@@ -132,7 +165,7 @@ class FieldPlaybackTest {
         try (audio) {
             audio.controls(bank, "", 0, 0, false);
             assertTrue(audio.receive(contact(1, true), 50));
-            until(() -> playing.get() == 1);
+            until(() -> drops.get() == 1);
             assertThrows(IllegalStateException.class, () -> trace.save(dir));
         }
         until(() -> !trace.player.active());
@@ -145,17 +178,72 @@ class FieldPlaybackTest {
         var stats = Files.readAllLines(dir.resolve("outputs.tsv"));
         assertEquals(2, stats.size());
         assertTrue(stats.getLast().endsWith("\t0"));
+        assertEquals("1", stats.getLast().split("\t")[9]);
+        var stops = Files.readAllLines(dir.resolve("interruptions.tsv"));
+        assertEquals(2, stops.size());
+        var stop = stops.getLast().split("\t");
+        assertEquals("1", stop[1]);
+        assertTrue(Long.parseLong(stop[0]) >= Long.parseLong(stop[2]));
+        assertTrue(Long.parseLong(stop[2]) >= Long.parseLong(stop[3]) && Long.parseLong(stop[3]) > 0);
     }
 
     // Local authored recordings are optional in a public checkout. Never synthesize a missing clip.
     @TestFactory Stream<DynamicTest> localRecordings(@TempDir Path dir) throws Exception {
         String folder = System.getenv("MCEFT_TEST_FIELD_AUDIO");
         if (folder == null) return Stream.empty();
-        var bank = SoundBank.load(Path.of(folder));
+        var bank = SoundBank.loadPack(Path.of(folder));
         assertTrue(bank.has("steps/concrete/walk") && bank.has("steps/wood/run"));
-        return Stream.of(DynamicTest.dynamicTest("PCM, gains, mute, reload and device handoff", () -> stream(bank)),
+        var scenarios = Stream.of(DynamicTest.dynamicTest("PCM, gains, mute, reload and device handoff", () -> stream(bank)),
                 DynamicTest.dynamicTest("measured buffers stay silent until shutdown", () -> measuredOutput(bank, dir)),
                 DynamicTest.dynamicTest("device failure stays quiet until a control change", () -> failure(bank)));
+        if (!java.nio.file.Files.isRegularFile(Path.of(folder).resolveSibling("index.tsv"))) return scenarios;
+        return Stream.concat(scenarios, Stream.of(DynamicTest.dynamicTest(
+                "indexed actions reach self and remote ear in one voice", () -> movementLayers(bank))));
+    }
+
+    private void movementLayers(SoundBank bank) throws Exception {
+        assertTrue(bank.warnings().isEmpty(), bank.warnings().toString());
+        assertTrue(bank.has(StepMixer.GEAR));
+        for (var surface : Surface.values()) {
+            if (surface == Surface.GENERIC) continue;
+            for (var gait : Gait.values()) {
+                String key = StepMixer.key(surface, gait);
+                assertTrue(bank.has(key), key);
+            }
+            assertEquals(surface != Surface.SWAMP, bank.has(StepMixer.briskKey(surface)), surface.key());
+            assertEquals(surface.softLanding(), bank.has(StepMixer.softKey(surface)), surface.key());
+        }
+        assertNotSame(bank.clip("steps/concrete/brisk", 0), bank.clip("steps/concrete/run", 0));
+        assertSame(bank.clip("steps/concrete/stop", 0), bank.clip("steps/asphalt/stop", 0));
+        assertSame(bank.clip("steps/swamp/walk", 0), bank.clip("steps/swamp/crouch", 0));
+        assertNotSame(bank.clip("steps/wood_thick/crouch", 0), bank.clip("steps/wood/crouch", 0));
+        var queue = new LinkedBlockingQueue<Capture>();
+        try (var audio = new FieldPlayback(receiver(), new PreviewPlayer(device -> {
+            var out = new Capture(device);
+            queue.add(out);
+            return out;
+        }))) {
+            audio.controls(bank, "a", 1, 1, false);
+            var output = next(queue);
+            int seq = 0;
+            for (var gait : Gait.values()) {
+                var mix = switch (gait) {
+                    case WALK -> new StepMix(94, 6, 47);
+                    case CROUCH, CRAWL -> new StepMix(100, 0, 20);
+                    case RUN -> new StepMix(100, 0, 50);
+                    case TURN -> new StepMix(70, 0, 32);
+                    case LAND -> new StepMix(0, 60, 0);
+                    case GEAR_SHIFT, PRONE_DROP -> StepMix.POSTURE;
+                    default -> StepMix.SINGLE;
+                };
+                for (boolean own : new boolean[]{true, false}) {
+                    seq++;
+                    var packet = new StepChannel(SESSION, TOKEN, RAID, seq * 50, seq,
+                            Surface.WOOD, gait, own ? 1 : .4f, own, mix);
+                    checkRecording(audio, output, bank, new FieldFootsteps.Contact(packet));
+                }
+            }
+        }
     }
 
     private void stream(SoundBank bank) throws Exception {
@@ -204,7 +292,16 @@ class FieldPlaybackTest {
 
     private void checkRecording(FieldPlayback audio, Capture output, SoundBank bank, FieldFootsteps.Contact contact) {
         var step = contact.step();
-        var clip = bank.clip(StepMixer.key(step.surface(), step.gait()), step.sequence());
+        var mix = step.mix();
+        var primary = mix.primary() == 0 ? new float[0] : bank.clip(StepMixer.key(step.surface(), step.gait()), step.sequence());
+        String layer = step.gait() == Gait.LAND ? "steps/wood/land_soft" : "steps/wood/brisk";
+        var secondary = mix.secondary() == 0 ? new float[0] : bank.clip(layer, step.sequence());
+        var gear = mix.gear() == 0 ? new float[0] : bank.clip(StepMixer.GEAR, step.sequence());
+        int delay = gear.length == 0 || step.gait() == Gait.TURN ? 0 : 4800;
+        float[] clip = new float[Math.max(primary.length, Math.max(secondary.length, delay + gear.length))];
+        for (int i = 0; i < primary.length; i++) clip[i] = primary[i] * (mix.primary() / 100f);
+        for (int i = 0; i < secondary.length; i++) clip[i] += secondary[i] * (mix.secondary() / 100f);
+        for (int i = 0; i < gear.length; i++) clip[i + delay] += gear[i] * (mix.gear() / 100f);
         assertTrue(audio.receive(contact, step.elapsedMs()));
         assertFalse(audio.receive(contact, step.elapsedMs()));
         int nonzero = 0;

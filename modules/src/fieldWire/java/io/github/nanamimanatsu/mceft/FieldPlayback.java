@@ -48,7 +48,7 @@ public final class FieldPlayback implements AutoCloseable {
             if (next != bank) generations++;
             bank = next;
             device = output;
-            hasSteps = bank.keys().stream().anyMatch(k -> k.startsWith("steps/"));
+            hasSteps = bank.has(StepMixer.SHIFT) || bank.keys().stream().anyMatch(k -> k.startsWith("steps/"));
             failed = false;
         }
         float gain = trace == null ? volume(master) * volume(players) : trace.bus(master);
@@ -80,13 +80,16 @@ public final class FieldPlayback implements AutoCloseable {
         if (closed || !receiver.receive(contact, now)) return false;
         accepted++;
         var step = contact.step();
-        String key = StepMixer.key(step.surface(), step.gait());
-        if (bank == null || !bank.has(key)) {
-            if (missing++ == 0) LogUtils.getLogger().info("MCEFT field has no recording for {}", key);
+        // A partial bank may still contain the requested fast stride or soft landing.
+        // Match StepMixer.offer: keep each available layer at its own level, never play gear alone.
+        boolean recorded = bank != null && (step.mix().primary() > 0 && bank.has(StepMixer.key(step.surface(), step.gait()))
+                || step.mix().secondary() > 0 && bank.has(StepMixer.secondaryKey(step.surface(), step.gait())));
+        if (!recorded) {
+            if (missing++ == 0) LogUtils.getLogger().info("MCEFT field has no recording for {} on {}", step.gait(), step.surface());
         } else if (mixer == null) {
             muted++;
         } else {
-            mixer.offer(step.surface(), step.gait(), step.sequence(), step.gain(), step.own());
+            mixer.offer(step.surface(), step.gait(), step.sequence(), step.gain(), step.own(), step.mix());
             queued++;
         }
         return true;

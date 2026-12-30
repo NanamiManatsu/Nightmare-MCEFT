@@ -387,7 +387,7 @@ def verify_editors(root, size, recordings, mixing=False):
     log = (root / "client.log").read_bytes()
     start = log.index(b"C9 client 1 ENTER time=")
     end = log.index(b"C9 client 1 CLOSED time=", start)
-    expected = [688, 142, 160, 14] if recordings else [0, 0, 160, 0]
+    expected = [980, 218, 218, 14] if recordings else [0, 0, 218, 0]
     for part in (log[:start], log[start:end]):
         records = [line.split(b"]: MCEFT ", 1)[1] for line in part.splitlines()
                    if b".AudioPreviewCommands/]: MCEFT " in line]

@@ -21,6 +21,57 @@ class StepCadenceTest {
 
     private final StepCadence cadence = new StepCadence();
 
+    private Gait body(int tick, double x, boolean sprint, StepCadence.Posture posture, double pace) {
+        return cadence.advance(tick * 50L, new Sample(x, 0, 0, 0, true, sprint, posture,
+                StepCadence.Drive.HELD, 0, false, pace, posture == StepCadence.Posture.UPRIGHT ? 1 : 0));
+    }
+
+    @Test void committedProneTransitionsDoNotRepeatOrAddLandingOrStop() {
+        var up = StepCadence.Posture.UPRIGHT;
+        var low = StepCadence.Posture.PRONE;
+        assertNull(body(0, 0, false, up, 0));
+        assertEquals(GEAR_SHIFT, body(1, 0, false, low, 0));
+        assertEquals(StepMix.POSTURE, cadence.mix());
+        assertNull(body(2, 0, false, low, 0));
+        assertEquals(GEAR_SHIFT, body(3, 0, false, up, 0));
+        assertNull(body(4, .3, true, up, 1));
+        assertEquals(PRONE_DROP, body(5, .3, false, low, 0));
+        assertEquals(StepMix.POSTURE, cadence.mix());
+        for (int n = 6; n < 16; n++) assertNull(body(n, .3, false, low, 0));
+        assertNull(body(16, .3, false, StepCadence.Posture.EXCLUDED, 0));
+        assertNull(body(17, .3, false, up, 0));
+        assertNull(body(25, .3, false, low, 0));
+        assertNull(body(26, 6, false, up, 0));
+        assertNull(body(27, 6, false, up, 0));
+    }
+
+    @Test void theSameWalkContactChangesLayersWithPaceWithoutChangingStride() {
+        for (int i = 0; i <= 14; i++) {
+            var gait = body(i, i * .2, false, StepCadence.Posture.UPRIGHT, i <= 7 ? .1 : .625);
+            if (i == 7 || i == 14) {
+                assertEquals(WALK, gait);
+                assertEquals(i == 7 ? new StepMix(50, 0, 10) : new StepMix(94, 6, 47), cadence.mix());
+            } else assertNull(gait);
+        }
+    }
+
+    @Test void speedRegionsAndMaterialExceptionsStayDistinct() {
+        assertEquals(new StepMix(100, 0, 30), StepMix.stride(WALK, .4, 1));
+        assertEquals(new StepMix(100, 0, 45), StepMix.stride(WALK, .6, 1));
+        assertEquals(new StepMix(50, 50, 50), StepMix.stride(WALK, .805, 1));
+        assertEquals(new StepMix(100, 0, 50), StepMix.stride(WALK, .805, 1).on(
+                Surface.SWAMP, WALK));
+        assertEquals(new StepMix(52, 0, 10), StepMix.stride(CROUCH, .1, 0));
+        assertEquals(new StepMix(100, 0, 30), StepMix.stride(CRAWL, .5, 0));
+        assertEquals(new StepMix(100, 0, 50), StepMix.stride(RUN, 1, 1));
+        assertEquals(new StepMix(100, 0, 10), StepMix.stride(CROUCH, .1, 0).on(Surface.SWAMP, CROUCH));
+        assertEquals(0, StepMix.turn(90, 1).gear());
+        assertEquals(45, StepMix.turn(500, 1).on(Surface.WOOD, TURN).gear());
+        assertEquals(60, StepMix.turn(500, 1).on(Surface.SNOW, TURN).gear());
+        assertEquals(100, StepMix.turn(500, 1).gear());
+        assertTrue(StepMix.turn(180, 0).primary() < StepMix.turn(180, 1).primary());
+    }
+
     private Gait crawl(int tick, double x, boolean ground) {
         return cadence.advance(50L * tick, new Sample(x, 0, 0, tick * 110f, ground, true,
                 StepCadence.Posture.PRONE));
@@ -153,6 +204,34 @@ class StepCadenceTest {
         assertNull(at(50, 0, 64.1, false));
         assertEquals(LAND, at(100, 0, 64, true));
         assertNull(at(150, 0, 64, true));
+    }
+
+    @Test void passiveLandingUsesTheHeightCurveAndAnIndependentCooldown() {
+        assertEquals(new StepMix(0, 60, 0), StepMix.landing(.35, false));
+        assertEquals(new StepMix(60, 0, 0), StepMix.landing(.35, true));
+        assertEquals(new StepMix(60, 0, 0), StepMix.landing(.35, false).on(Surface.SNOW, LAND));
+        assertEquals(StepMix.SINGLE, StepMix.landing(1, false));
+        assertEquals(StepMix.SINGLE, StepMix.landing(2, true));
+        var fade = StepMix.landing(.7, false);
+        assertTrue(fade.primary() > 0 && fade.secondary() > 0 && fade.primary() + fade.secondary() < 100);
+        assertNull(at(0, 0, 64.35, true));
+        assertNull(at(50, 0, 64.1, false));
+        assertEquals(LAND, at(100, 0, 64, true));
+        assertEquals(new StepMix(0, 60, 0), cadence.mix());
+        assertNull(at(150, 0, 63.8, false));
+        assertNull(at(200, 0, 63, true));
+        assertNull(at(450, 0, 63, true));
+        assertNull(at(550, 0, 62.8, false));
+        assertEquals(LAND, at(600, 0, 62, true));
+    }
+
+    @Test void jumpingOntoAFullBlockDoesNotUseOnlyTheLastFewCentimetres() {
+        assertNull(at(0, 0, 64, true));
+        assertEquals(JUMP, cadence.advance(50, new Sample(0, 65.1, 0, 0, false, false,
+                StepCadence.Posture.UPRIGHT, StepCadence.Drive.HELD, 0, true)));
+        assertNull(at(100, 0, 65.05, false));
+        assertEquals(LAND, at(150, 0, 65, true));
+        assertEquals(StepMix.SINGLE, cadence.mix());
     }
 
     @Test void takeoffAfterAStrideAndLowJumpLandingAreDistinctContacts() {

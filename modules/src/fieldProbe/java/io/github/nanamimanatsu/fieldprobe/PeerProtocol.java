@@ -31,8 +31,8 @@ final class PeerProtocol {
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
         // The two movement flag bytes now also carry the owner's confirmed jump stage.
         event.registrar("10").playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
-        // Only the contact payload acquired a new gait. Reject peers that cannot decode it.
-        event.registrar("11").playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
+        // Only the contact payload carries the additional primary, secondary and equipment levels.
+        event.registrar("12").playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
         event.registrar("1").playToServer(GridMove.TYPE, GridMove.CODEC,
                 (msg, context) -> FieldPilot.rearrange((ServerPlayer) context.player(), msg));
         wire.playToClient(CarriedGear.TYPE, CarriedGear.CODEC, (msg, context) -> gear.accept(msg));

@@ -12,6 +12,10 @@ public enum Surface {
 
     public String key() { return key; }
 
+    public boolean softLanding() {
+        return this != GARBAGE && this != WHOLE_GLASS && this != SNOW && this != GENERIC;
+    }
+
     public static Surface parse(String key) {
         for (var item : values()) if (item.key.equals(key)) return item;
         throw new IllegalArgumentException("未知脚步地表 " + key);

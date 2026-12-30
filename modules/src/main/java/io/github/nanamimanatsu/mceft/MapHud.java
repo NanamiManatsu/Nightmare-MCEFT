@@ -1,5 +1,7 @@
 package io.github.nanamimanatsu.mceft;
 
+import io.github.nanamimanatsu.mceft.audio.SoundBank;
+import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
 import io.github.nanamimanatsu.mceft.environment.RouteLayout;
 import io.github.nanamimanatsu.mceft.environment.MapCourse.Gate;
 import io.github.nanamimanatsu.mceft.environment.MapCourse.Phase;
@@ -11,6 +13,21 @@ record MapHud(String room, String title, String detail, String value, int accent
     private static final int CYAN = 0xff80d6e4;
     private static final int GREEN = 0xffa5ed8b;
     private static final int AMBER = 0xffffbd69;
+
+    static String contact(StepChannel step, SoundBank bank) {
+        var layers = new java.util.StringJoiner(" + ");
+        var mix = step.mix();
+        if (mix.primary() > 0)
+            layers.add(layer(StepMixer.key(step.surface(), step.gait()), mix.primary(), bank));
+        if (mix.secondary() > 0)
+            layers.add(layer(StepMixer.secondaryKey(step.surface(), step.gait()), mix.secondary(), bank));
+        if (mix.gear() > 0) layers.add(layer(StepMixer.GEAR, mix.gear(), bank));
+        return layers.toString();
+    }
+
+    private static String layer(String key, int level, SoundBank bank) {
+        return key + " " + level + "%" + (bank.has(key) ? "" : "（缺少采样）");
+    }
 
     static MapHud describe(MapChannel.State state, String room, boolean cancelled, double x, double y, double z) {
         return describe(RouteLayout.demo(), state, room, cancelled, x, y, z);
