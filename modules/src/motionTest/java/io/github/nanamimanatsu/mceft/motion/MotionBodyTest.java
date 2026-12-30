@@ -146,12 +146,15 @@ class MotionBodyTest {
     @Test void heavierReversalWaitsLongerAndReleasingCancelsIt() {
         carry = new Carry(73000, 0, 0);
         act(1);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             act(-1);
             assertEquals(0, movement.forward());
         }
+        // 125 ms leaves only 25 ms of travel in the third tick.
         act(-1);
-        assertTrue(movement.forward() < 0);
+        assertEquals(-.001108348207477, movement.forward(), 1e-10);
+        act(-1);
+        assertTrue(movement.forward() < -.001108348207477);
         act(1);
         act(0);
         assertEquals(0, movement.forward());

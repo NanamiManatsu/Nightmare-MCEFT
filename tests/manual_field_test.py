@@ -44,6 +44,37 @@ class ManualLauncherTest(unittest.TestCase):
                 manual.manual_options(self.source, self.options, True)
             self.assertEqual(self.options.read_text("utf-8"), OPTIONS)
 
+    def test_straight_steps_use_elapsed_time_and_direction(self):
+        def frame(ms, raw, position):
+            return [ms * 1_000_000, "frame", 0, position, 0, raw, 0]
+        frames = [frame(220, 2, 2), frame(230, 1, 1), frame(240, 1, .96), frame(260, .84, .88)]
+        old, new = zip(*manual.straight_steps([0, "reverse"], frames))
+        self.assertAlmostEqual(old[0], 0)
+        self.assertAlmostEqual(old[1], 2)
+        for ratio in new:
+            self.assertAlmostEqual(ratio, 1)
+
+    def test_motion_comparison_rejects_late_input_or_stop_drift(self):
+        target = self.root / "manual-motion.tsv"
+        lines = ["ns\tevent\tms\tx\tz\trawX\trawZ"]
+        for event, sign in zip(("start", "release", "restart", "reverse", "turn", "stop"), (1, 0, 1, -1, -1, 0)):
+            for name, x in ((event, 0), ("steer", 0), ("frame", 0), ("tick", 0), ("receive", sign),
+                            ("frame", sign), ("frame", sign)):
+                lines.append(f"{len(lines)}\t{name}\t0\t{x}\t{x}\t{x}\t{x}")
+        valid = "\n".join(lines)
+        target.write_text(valid, encoding="utf-8")
+        with patch("builtins.print"):
+            manual.verify_motion(self.root)
+            bounced = lines.copy()
+            index = next(i for i, line in enumerate(bounced) if "\trelease\t" in line) + 5
+            bounced[index] = f"{index}\tframe\t0\t.04\t0\t0\t0"
+            for broken in (valid.replace("steer", "tick", 1), valid.replace("tick", "frame", 1),
+                           "\n".join(bounced),
+                           valid.rsplit("\n", 1)[0] + "\n100\tframe\t0\t1\t0\t0\t0"):
+                target.write_text(broken, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    manual.verify_motion(self.root)
+
     def test_manual_guest_has_no_replay_timeout(self):
         child = Mock(returncode=0)
         child.poll.side_effect = [None, None, 0, 0]

@@ -10,6 +10,32 @@ import static org.junit.jupiter.api.Assertions.*;
 class MotionKeysTest {
     private final MotionKeys keys = new MotionKeys(TrialProfiles.TEST, signal -> {});
 
+    @Test void earlyDirectionReadsKeepEdgesAndFocusBarriers() {
+        var k = new MotionKeys(ControlProfile.defaults(), s -> {});
+        k.press("W", 1);
+        k.press("Space", 5);
+        k.release("Space", 43);
+        assertEquals(new MotionInput(1, 0, false, List.of()), k.direction());
+        k.release("W", 44);
+        k.press("S", 45);
+        assertEquals(new MotionInput(-1, 0, false, List.of()), k.direction());
+        var full = k.sample(50);
+        assertEquals(2, full.space().size());
+        assertEquals(k.direction(), full.held());
+        assertEquals(k.direction(), k.sample(51));
+        k.focus(MotionKeys.Focus.BAG);
+        assertEquals(MotionInput.STOP, k.direction());
+        k.focus(MotionKeys.Focus.OTHER);
+        assertEquals(MotionInput.STOP, k.direction());
+        k.focus(MotionKeys.Focus.FIELD);
+        assertEquals(MotionInput.IDLE, k.direction());
+        k.release("S", 60);
+        k.press("A", 61);
+        assertEquals(-1, k.direction().right());
+        k.release("A", 63);
+        assertEquals(MotionInput.IDLE, k.direction());
+    }
+
     @Test void utilitySlotFiresOnReleaseOutsideMenus() {
         var defaults = new MotionKeys(ControlProfile.defaults(), s -> {});
         long clock = 1;
