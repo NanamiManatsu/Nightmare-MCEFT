@@ -167,10 +167,64 @@ class TraversalTest {
         assertEquals(t.state().handsCapacity(), t.state().hands());
     }
 
+    @Test void aShortPressAtAFullBlockIsOneJumpAndNeverBillsTheHands() {
+        var block = new CrossingTest.Scene(1, 1);
+        for (int ticks = 0; ticks <= 4; ticks++) {
+            var actor = new MotionBody(LIGHT, 70);
+            var controller = new Traversal();
+            for (int i = 0; i < ticks; i++) {
+                var keys = i == 0 ? key(PRESS) : WALK;
+                assertEquals(FREE, controller.advance(keys, actor, LIGHT, NORMAL, true, 4, block).phase());
+            }
+            var keys = ticks == 0 ? key(PRESS, release(0)) : key(release(50L * ticks));
+            assertEquals(JUMP, controller.advance(keys, actor, LIGHT, NORMAL, true, 4, block).phase());
+            assertEquals(56, actor.stamina());
+            assertEquals(80, controller.state().hands());
+            assertEquals(1, controller.state().jumps());
+            assertEquals(0, controller.state().climbs());
+        }
+    }
+
+    @Test void heldSpaceStillClimbsAndLosingFocusClearsThePendingTap() {
+        var block = new CrossingTest.Scene(1, 1);
+        for (int i = 0; i < 4; i++)
+            assertEquals(FREE, step(i == 0 ? key(PRESS) : WALK, true, 0, block).phase());
+        assertEquals(CLIMB, step(WALK, true, 0, block).phase());
+        assertEquals(72, t.state().hands());
+        assertEquals(70, b.stamina());
+        assertEquals(0, t.state().jumps());
+        assertEquals(1, t.state().climbs());
+        var interrupted = new Traversal();
+        for (var key : List.of(key(PRESS), STOP, key(release(100)), WALK, WALK, WALK, WALK))
+            assertEquals(FREE, interrupted.advance(key, b, LIGHT, NORMAL, true, 4, block).phase());
+        assertEquals(80, interrupted.state().hands());
+        assertEquals(0, interrupted.state().prepared());
+    }
+
+    @Test void aLongWireTapOrAnUnjumpableLedgeStillUsesClimbRules() {
+        var block = new CrossingTest.Scene(1, 1);
+        assertEquals(CLIMB, step(key(PRESS, release(201)), true, 1, block).phase());
+        var noJump = new Traversal.Health(false, false, true, false, 0, 2);
+        assertEquals(CLIMB, new Traversal().advance(key(PRESS), b, LIGHT, noJump, true, 1, block).phase());
+        var high = new CrossingTest.Scene(1.25, 1);
+        assertEquals(CLIMB, new Traversal().advance(key(PRESS), b, LIGHT, NORMAL, true, 1, high).phase());
+    }
+
+    @Test void aLateObstacleCannotReopenTheTapWindowWithAShortReportedDuration() {
+        for (int i = 0; i < 5; i++)
+            assertEquals(FREE, step(i == 0 ? key(PRESS) : WALK, true, 2, Crossing.EMPTY).phase());
+        var block = new CrossingTest.Scene(1, 1);
+        assertEquals(CLIMB, step(key(release(100)), true, 2, block).phase());
+        assertEquals(0, t.state().jumps());
+    }
+
     @Test void beforeConfirmationTheSpaceIsCheckedEveryTick() {
         var platform = new CrossingTest.Scene(1, 1);
+        // Hold through the tap window. An unavailable top must still be checked afterwards.
+        for (int i = 0; i < 4; i++)
+            assertEquals(FREE, step(i == 0 ? key(PRESS) : WALK, true, 2, platform).phase());
         platform.top = false;
-        assertEquals(FREE, step(key(PRESS), true, 2, platform).phase());
+        assertEquals(FREE, step(WALK, true, 2, platform).phase());
         assertEquals(80, t.state().hands());
         platform.top = true;
         assertEquals(CLIMB, step(WALK, true, 2, platform).phase());

@@ -26,7 +26,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public final class SoundBank {
     private static final int RATE = 48_000;
     private static final int MAX_FILES = 1024, MAX_FILE_BYTES = 24 << 20, MAX_BYTES = 256 << 20;
-    private static final int MAX_FRAMES = (192 << 20) / Float.BYTES, MAX_SECONDS = 96;
+    private static final int MAX_FRAMES = (208 << 20) / Float.BYTES, MAX_SECONDS = 96;
     private static final Pattern KEY = Pattern.compile("[a-z0-9_-]+(?:/[a-z0-9_-]+)*");
     private static final float[] SILENT = new float[0];
     private static final SoundBank EMPTY = new SoundBank(Map.of(), 0, List.of());
@@ -245,24 +245,24 @@ public final class SoundBank {
             }
             if (indexed) {
                 try {
-                    count += crawls(groups, MAX_FILES - attempts, bytesLeft, framesLeft);
+                    count += movements(groups, MAX_FILES - attempts, bytesLeft, framesLeft);
                 } catch (IOException ex) {
-                    warn("无法读取爬行录音索引");
+                    warn("无法读取动作录音索引");
                 }
             }
             return new SoundBank(groups, count, warnings);
         }
 
-        private int crawls(Map<String, List<float[]>> groups, int slots, int bytesLeft, int framesLeft) throws IOException {
+        private int movements(Map<String, List<float[]>> groups, int slots, int bytesLeft, int framesLeft) throws IOException {
             Path index = root.resolveSibling("index.tsv");
             Path reserve = root.resolveSibling("reserve");
             if (!Files.isRegularFile(index, NOFOLLOW_LINKS) || !Files.isDirectory(reserve, NOFOLLOW_LINKS)) return 0;
             String text = new String(read(index, 2 << 20), StandardCharsets.UTF_8);
             if (text.startsWith("\ufeff")) text = text.substring(1);
             int count = 0;
-            for (var item : CrawlRecordings.select(text, groups.keySet(), this::warn)) {
+            for (var item : MovementRecordings.select(text, groups.keySet(), this::warn)) {
                 if (slots-- <= 0 || bytesLeft == 0 || framesLeft == 0) {
-                    warn("爬行录音超过音效库容量");
+                    warn("动作录音超过音效库容量");
                     break;
                 }
                 // Only a validated digest becomes a path. Never resolve either path string from the TSV.
@@ -282,7 +282,7 @@ public final class SoundBank {
                         float[] audio = variants.get(gain);
                         if (audio == null) {
                             if (clip.length > framesLeft) {
-                                warn("爬行采样超过解码总量限制 " + item.name());
+                                warn("动作采样超过解码总量限制 " + item.name());
                                 break;
                             }
                             framesLeft -= clip.length;
@@ -294,7 +294,7 @@ public final class SoundBank {
                     }
                     count++;
                 } catch (IOException | IllegalArgumentException ex) {
-                    warn("无法载入爬行录音 " + item.name());
+                    warn("无法载入动作录音 " + item.name());
                 } catch (NoSuchAlgorithmException ex) {
                     throw new IllegalStateException(ex);
                 }

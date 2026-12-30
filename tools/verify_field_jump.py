@@ -87,7 +87,7 @@ def verify_samples(ticks, views):
     require(tabs[2].y > 64 and all(v.y == 64 for v in views if v.stage == "AIR")
             and tabs[4].y == 64 and all(v.y > 64 for v in views if v.stage == "LAND"),
             "Tab missed the first observed flight or landing")
-    windup, flight = 300, 550
+    windup, flight = 300, 450
     touchdown = second.ms + windup + flight
     sampled = clock[tabs[4].ms]
     require(sampled.landings == 2 and 0 <= sampled.ms - touchdown < 400
@@ -98,24 +98,21 @@ def verify_samples(ticks, views):
             and early.cuts == 1 and resume.ms < first.ms, "Bag did not cancel the uncommitted jump")
     require(air.phase == "JUMP" and ground.landings == 1 and ground.ms < second.ms and landed.landings == 2
             and 0 < landed.slow < 8 and recover.slow == 0, "Missed the airborne or landing interruption")
-    require(all(r.x == 1.12 and r.contacts == 0 and r.floor == (r.y == 64) for r in stationary),
-            "Unexpected movement, support or footstep below the landing threshold")
+    require(all(r.x == 1.12 and r.contacts == r.jumps + r.landings and r.floor == (r.y == 64) for r in stationary),
+            "Unexpected movement, support or jump contact count")
     # Strength 0, endurance 10, below 26 kg. Check the sampled path independently of the client's frame rate.
     cost = 14 * (1 - .006 * 10)
     for n, press in enumerate((first, second), 1):
         launch = press.ms + windup
         landing = launch + flight
-        y = 64.0
-        for i in range(12):
+        apex_time = 2.7 / 9.81
+        for i in range(10):
             r = clock[launch + i * 50]
-            t = (i + 1) / 20
-            dy = (2.7 - 9.81 * (t - .025)) / 20
-            # Entity.move ignores displacements with squared length <= 1e-7, including the apex tick.
-            if dy * dy > 1e-7:
-                y = max(64, y + dy)
+            t = (i + 1) * .06
+            y = 64 + max(0, 1.10 * (1 - (t / apex_time - 1) ** 2))
             require(isclose(r.y, y, rel_tol=0, abs_tol=1e-7)
-                    and r.action == press.action and r.jumps == n and r.landings == n - int(i < 11)
-                    and r.phase == ("JUMP" if i < 11 else "FREE"), "Wrong launch, gravity or landing")
+                    and r.action == press.action and r.jumps == n and r.landings == n - int(i < 9)
+                    and r.phase == ("JUMP" if i < 9 else "FREE"), "Wrong launch, gravity or landing")
             require(isclose(clock[launch - 50].stamina - r.stamina, cost), "Jump paid incorrectly")
         require([clock[landing + i * 50].slow for i in range(9)] == list(range(8, -1, -1)), "Landing limit changed")
     for prev, r in zip(stationary, stationary[1:]):

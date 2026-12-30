@@ -6,6 +6,7 @@
 
 ## 本轮已核对的数据
 
+- [x] [个人方案持续侧倾与冲刺跳](manual-field.md)复测保持前进、松键、开包、视点与实际接触音。整格短跳、长按攀爬、冲刺越障、斜撞、低顶和正撞见 [C25](raid-field-landings.md)。物理按键、耳机听感和同负重真人对照仍待验收。
 - [x] [K4 下蹲与侧倾计时](pose-timing.md)对比 20、60、120 帧上限和两组携行条件，分别量到服务端消费、实际身体和首个镜头变化。物理输入与参考录像仍待手测。
 
 - [x] [C25 落点占用](raid-field-landings.md)复核 N1 的攀爬终点和断线占位，正反处理顺序结果相同。普通跳跃仍有重叠，见 [#175](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/175)。

@@ -144,8 +144,59 @@ class StepCadenceTest {
         assertNull(at(150, 1, .4, false));
         assertEquals(LAND, at(200, 1.5, 0, true));
         assertNull(at(250, 1.5, 0, true));
-        assertNull(at(300, 1.5, .3, false));
+        assertNull(at(300, 1.5, .29, false));
         assertNull(at(350, 1.5, 0, true));
+    }
+
+    @Test void ordinaryDropHasASeparateThirtyCentimetreThreshold() {
+        assertNull(at(0, 0, 64.3, true));
+        assertNull(at(50, 0, 64.1, false));
+        assertEquals(LAND, at(100, 0, 64, true));
+        assertNull(at(150, 0, 64, true));
+    }
+
+    @Test void takeoffAfterAStrideAndLowJumpLandingAreDistinctContacts() {
+        assertNull(at(0, 0, 0, true));
+        assertNull(at(50, 1, 0, true));
+        assertEquals(WALK, at(100, 1.4, 0, true));
+        var air = new Sample(1.5, .08, 0, 0, false, true, StepCadence.Posture.UPRIGHT,
+                StepCadence.Drive.HELD, 0, true);
+        assertEquals(JUMP, cadence.advance(150, air));
+        assertNull(cadence.advance(150, air));
+        assertNull(cadence.advance(200, air));
+        assertEquals(LAND, at(250, 1.6, 0, true));
+        assertNull(at(300, 1.6, 0, true));
+    }
+
+    private Gait face(long ms, float body, float aim) {
+        return cadence.advance(ms, new Sample(1, 64, 1, body, true, false, StepCadence.Posture.UPRIGHT,
+                StepCadence.Drive.RELEASED, aim, false));
+    }
+
+    @Test void stationaryTurnUsesAimBeforeTheBodyFollowsAndDoesNotRepeatAtRest() {
+        assertNull(face(100, 160, 160));
+        assertNull(face(150, 160, -155));  // exactly 45 across the seam
+        assertEquals(TURN, face(200, 165, -150));
+        assertNull(face(250, -155, -110));
+        for (int ms = 300; ms <= 800; ms += 50) assertNull(face(ms, -155, -110));
+        assertEquals(TURN, face(850, 150, 105));
+        assertNull(face(900, 150, 105));
+    }
+
+    @Test void turningInASlowCrouchNeedsBodyMotionAndFreeLookDoesNotCount() {
+        for (int i = 0; i <= 24; i++) {
+            float aim = i < 16 ? i * 3 : 48;
+            var p = new Sample(1, 64, 1, Math.max(0, aim - 45), true, false,
+                    StepCadence.Posture.CROUCHED, StepCadence.Drive.RELEASED, aim, false);
+            assertEquals(i == 16 ? TURN : null, cadence.advance(i * 50L, p));
+        }
+        // A blocked direction or an unchanged aim never emits another pivot.
+        assertNull(face(1300, 3, 160));
+        assertNull(face(1400, 3, 48));
+        assertEquals(TURN, face(1450, 115, 160));
+        assertNull(face(1500, 5, -40)); // a second pivot during the 500 ms cooldown
+        assertNull(face(1750, 5, -40));
+        assertEquals(TURN, face(1950, 115, 160));
     }
 
     @Test void noFootfallsOnExcludedMovementTeleportOrLongGap() {

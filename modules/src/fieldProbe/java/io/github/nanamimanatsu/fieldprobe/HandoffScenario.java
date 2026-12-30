@@ -199,28 +199,28 @@ final class HandoffScenario {
         cut.advance(input);
         control.advance(input);
         compare();
-        if (tick >= 108 && tick <= 117) {
-            double time = (tick - 107) / 20.;
+        if (tick >= 108 && tick <= 115) {
+            double time = (tick - 107) * .06;
             double y = Math.max(64, 65 - .5 * 9.81 * time * time);
             var f = control.pilot.frame;
-            check(Math.abs(cut.point().y() - y) < 1e-7 && f.ground() == (tick == 117)
+            check(Math.abs(cut.point().y() - y) < 1e-7 && f.ground() == (tick == 115)
                     && f.traversal().landings() == 3 && f.traversal().jumps() == 3,
                     "C23 passive drop tick=" + tick + " actual=" + cut.point().y() + " expected=" + y);
         }
         switch (tick) {
             case 10, 81, 131 -> stopAt(Traversal.Phase.JUMP, 0);
-            case 14, 39, 64, 106, 114 -> cut.join(people.login(cut.n));
+            case 14, 39, 62, 106, 112 -> cut.join(people.login(cut.n));
             case 34 -> stopAt(Traversal.Phase.WINDUP, 0);
-            case 61 -> stopAt(Traversal.Phase.FREE, 8);
+            case 59 -> stopAt(Traversal.Phase.FREE, 8);
             case 110 -> stopAt(Traversal.Phase.FREE, 0);
-            case 15, 40, 65, 107, 115 -> {
+            case 15, 40, 63, 107, 113 -> {
                 var frame = cut.pilot.frame;
                 var state = frame.traversal();
                 check(frame.input().blocked() && switch (tick) {
                     case 15 -> !frame.ground() && state.jumps() == 1;
                     case 40 -> frame.ground() && state.jumps() == 1 && state.interrupted() == 1;
-                    case 65 -> state.slowTicks() == 4 && state.landings() == 2;
-                    case 115 -> !frame.ground() && state.phase() == Traversal.Phase.FREE;
+                    case 63 -> state.slowTicks() == 4 && state.landings() == 2;
+                    case 113 -> !frame.ground() && state.phase() == Traversal.Phase.FREE;
                     default -> state.jumps() == 3 && state.landings() == 3
                             && frame.feet().x > 2.65 && frame.feet().x < 2.71;
                 }, "C23 wrong resumed state " + state + " " + frame.feet());

@@ -126,10 +126,10 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\artifacts\mceft-0.1.0-SNAPSHOT-pri
 
 **本地构建**　在仓库根目录的 `dev-assets/audio/active/` 放入已准备好的采样。该目录存在时，正常执行 `gradlew build` 会额外生成 `build/private/mceft-0.1.0-SNAPSHOT-private.jar`。常规包 `build/libs/` 始终不含音效。两个文件的模组 ID 相同，客户端只装一个。开发服可以使用同版常规包，服务器只同步事件。构建不会覆盖 `artifacts/` 中的测试包。素材源目录和独立映射表继续留在本机。
 
-- `active/` 下的 WAV、OGG 和 `sounds.tsv` 进入私用包。可选的 `reserve/` 和 `index.tsv` 也随包保存。开发目录与内置包会对照[爬行映射](../tests/crawl-audio.md)，按校验值从备用目录补充缺失的爬行组。其余备用录音不解码。不要把完整音效库放入 active。
+- `active/` 下的 WAV、OGG 和 `sounds.tsv` 进入私用包。可选的 `reserve/` 和 `index.tsv` 也随包保存。开发目录与内置包会对照[爬行映射](../tests/crawl-audio.md)和[起跳映射](../docs/research/19-steps-and-recordings.md)，按校验值从备用目录补充缺失组。本次完整测试库共 688 段，含脚步 142/160 组和环境 14 组。接触事件使用 `step_v3`，客户端与服务端应同步更新并重启。其余备用录音不解码。不要把完整音效库放入 active。
 - `runClient` 优先加载开发目录。安装后的客户端可用实例内的 `config/mceft/audio/` 整套替换内置采样。删除该覆盖目录后恢复内置库。按 F3+T 重新加载后，用 `/mceft map listen` 恢复地图输出。换包需重启。
 - 例如将多条录音放到 `steps/wood/walk/`，或只放一个 `steps/wood/walk.wav`。也可以在库根目录用 UTF-8 的 `sounds.tsv` 逐行填写键名、相对路径、可选录音增益，用制表符分隔。路径用正斜杠，同键多行提供变体。同文件被多个键引用时增益需一致，默认 1，范围 0 至 32，放大时按整段峰值限制。缺失音层静音，异常文件见日志。
-- 支持 PCM16 WAV 和 Ogg Vorbis，单声道或双声道，8 至 96 kHz。启动和资源重载时异步解码为 48 kHz 单声道，单文件上限 24 MiB 和 96 秒，最多 1024 个启用文件，输入 256 MiB、解码结果 192 MiB。键名见[接触面与录音](../docs/research/19-steps-and-recordings.md)。
+- 支持 PCM16 WAV 和 Ogg Vorbis，单声道或双声道，8 至 96 kHz。启动和资源重载时异步解码为 48 kHz 单声道，单文件上限 24 MiB 和 96 秒，最多 1024 个启用文件，输入 256 MiB、解码结果 208 MiB。键名见[接触面与录音](../docs/research/19-steps-and-recordings.md)。
 
 ## 战局声音试听
 

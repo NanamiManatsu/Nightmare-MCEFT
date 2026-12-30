@@ -10,10 +10,15 @@ public final class StepCadence {
     public enum Drive { UNKNOWN, HELD, RELEASED }
 
     public record Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
-                         Posture posture, Drive drive) {
+                         Posture posture, Drive drive, float aimYaw, boolean jumping) {
         public Sample {
             java.util.Objects.requireNonNull(posture);
             java.util.Objects.requireNonNull(drive);
+        }
+
+        public Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
+                      Posture posture, Drive drive) {
+            this(x, y, z, yaw, grounded, sprint, posture, drive, yaw, false);
         }
 
         public Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint, Posture posture) {
@@ -34,7 +39,7 @@ public final class StepCadence {
 
     public Gait advance(long ms, Sample sample) {
         if (ms < 0 || !Double.isFinite(sample.x) || !Double.isFinite(sample.y)
-                || !Double.isFinite(sample.z) || !Float.isFinite(sample.yaw)) {
+                || !Double.isFinite(sample.z) || !Float.isFinite(sample.yaw) || !Float.isFinite(sample.aimYaw)) {
             throw new IllegalArgumentException("Invalid foot position");
         }
         if (ms <= lastMs) return null;
@@ -54,12 +59,13 @@ public final class StepCadence {
             peakY = Math.max(peakY, sample.y);
             travel = turn = 0;
             running = false;
-            return null;
+            // Only a committed, rising takeoff. A windup, vault or step off a ledge is silent.
+            return old.grounded && sample.jumping && sample.y > old.y ? impact(ms, Gait.JUMP) : null;
         }
         if (!old.grounded) {
             double drop = peakY - sample.y;
             clear(sample.y);
-            return drop >= .65 ? contact(ms, Gait.LAND) : null;
+            return old.jumping || drop + 1e-6 >= .30 ? impact(ms, Gait.LAND) : null;
         }
         peakY = sample.y;
         double horizontal = Math.hypot(sample.x - old.x, sample.z - old.z);
@@ -69,10 +75,14 @@ public final class StepCadence {
                 running = false;
                 travel = 0;
                 if (stop) return contact(ms, Gait.STOP);
-                turn += Math.IEEEremainder(sample.yaw - old.yaw, 360);
-                if (Math.abs(turn) >= 100) {
+                // The controlled body has already followed the aim by the excess over 45°.
+                // Compare against its previous heading. Free look never changes aimYaw.
+                double change = Math.IEEEremainder(sample.yaw - old.yaw, 360);
+                turn = sample.drive == Drive.UNKNOWN ? turn + change
+                        : Math.IEEEremainder(sample.aimYaw - old.yaw, 360);
+                if (!prone && Math.abs(turn) > 45.0001 && Math.abs(change) > .0001) {
                     turn = 0;
-                    if (upright && ms - lastTurn >= 500) {
+                    if (ms - lastTurn >= 500 && ms - lastContact >= 135) {
                         lastTurn = ms;
                         return contact(ms, Gait.TURN);
                     }
@@ -110,6 +120,11 @@ public final class StepCadence {
 
     private Gait contact(long ms, Gait gait) {
         if (ms - lastContact < 135) return null;
+        return impact(ms, gait);
+    }
+
+    // A step immediately before a jump must not swallow takeoff or a low-ceiling landing.
+    private Gait impact(long ms, Gait gait) {
         lastContact = ms;
         return gait;
     }
