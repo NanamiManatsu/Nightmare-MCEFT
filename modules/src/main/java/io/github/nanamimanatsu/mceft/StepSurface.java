@@ -76,12 +76,27 @@ final class StepSurface {
             if (label != null) return label;
         }
 
+        return classify(p, support, floor);
+    }
+
+    // A hand on a ledge must not sample water, snow or flooring under the player's feet.
+    static Surface obstacle(net.minecraft.world.entity.Entity p, BlockPos pos) {
+        if (!(p.level() instanceof net.minecraft.server.level.ServerLevel level)) return GENERIC;
+        var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        if (chunk == null) return GENERIC;
+        var block = chunk.getBlockState(pos);
+        var label = tagged(block::is);
+        return label == null ? classify(p, pos, block) : label;
+    }
+
+    private static Surface classify(net.minecraft.world.entity.Entity p, BlockPos support,
+                                    net.minecraft.world.level.block.state.BlockState floor) {
         var id = BuiltInRegistries.BLOCK.getKey(floor.getBlock());
         boolean open = floor.hasProperty(BlockStateProperties.OPEN) && floor.getValue(BlockStateProperties.OPEN);
         var surface = material(id, open, floor::is);
         if (surface != null) return surface;
         if (id.getNamespace().equals(ResourceLocation.DEFAULT_NAMESPACE)) {
-            var type = floor.getSoundType(level, support, p);
+            var type = floor.getSoundType(p.level(), support, p);
             if (type == SoundType.STONE || type == SoundType.TUFF || type == SoundType.BASALT) return CONCRETE;
             if (type == SoundType.METAL || type == SoundType.COPPER || type == SoundType.ANVIL) return METAL;
             if (type == SoundType.WOOD || type == SoundType.CHERRY_WOOD

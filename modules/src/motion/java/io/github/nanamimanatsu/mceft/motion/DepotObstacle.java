@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.mceft.motion;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -15,6 +16,9 @@ final class DepotObstacle implements Crossing.Space {
     private Entity player;
     final Vec3 heading;
     private final Vec3 feet;
+    private BlockPos contact;
+
+    BlockPos contact() { return contact; }
     private final AABB bounds;
 
     private Predicate<AABB> occupied;
@@ -68,6 +72,8 @@ final class DepotObstacle implements Crossing.Space {
             if (h.enter <= first.enter + EPS) height = Math.max(height, h.height);
             if (Math.abs(h.height - height) < EPS) back = Math.max(back, h.exit);
         }
+        // Probe just inside the leading lip, including panes and open trapdoors.
+        contact = BlockPos.containing(feet.add(heading.scale(first.enter + EPS)).add(0, height - EPS, 0));
         return new Crossing.Face(Math.max(0, first.enter - radius), radius, height, back - first.enter);
     }
 

@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import io.github.nanamimanatsu.mceft.audio.PreviewPlayer;
 import io.github.nanamimanatsu.mceft.audio.SoundBank;
 import io.github.nanamimanatsu.mceft.audio.output.OpenAlOutput;
+import io.github.nanamimanatsu.mceft.audio.step.Gait;
 import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.sounds.SoundSource;
@@ -48,7 +49,8 @@ public final class FieldPlayback implements AutoCloseable {
             if (next != bank) generations++;
             bank = next;
             device = output;
-            hasSteps = bank.has(StepMixer.SHIFT) || bank.keys().stream().anyMatch(k -> k.startsWith("steps/"));
+            hasSteps = bank.has(StepMixer.SHIFT) || bank.keys().stream().anyMatch(k -> k.startsWith("steps/"))
+                    || java.util.Arrays.stream(Gait.values()).anyMatch(g -> g.crossingGear() != null && bank.has(g.crossingGear()));
             failed = false;
         }
         float gain = trace == null ? volume(master) * volume(players) : trace.bus(master);
@@ -80,10 +82,7 @@ public final class FieldPlayback implements AutoCloseable {
         if (closed || !receiver.receive(contact, now)) return false;
         accepted++;
         var step = contact.step();
-        // A partial bank may still contain the requested fast stride or soft landing.
-        // Match StepMixer.offer: keep each available layer at its own level, never play gear alone.
-        boolean recorded = bank != null && (step.mix().primary() > 0 && bank.has(StepMixer.key(step.surface(), step.gait()))
-                || step.mix().secondary() > 0 && bank.has(StepMixer.secondaryKey(step.surface(), step.gait())));
+        boolean recorded = bank != null && StepMixer.recorded(bank, step.surface(), step.gait(), step.mix());
         if (!recorded) {
             if (missing++ == 0) LogUtils.getLogger().info("MCEFT field has no recording for {} on {}", step.gait(), step.surface());
         } else if (mixer == null) {

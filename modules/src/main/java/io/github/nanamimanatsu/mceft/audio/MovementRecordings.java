@@ -8,12 +8,15 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
+import static io.github.nanamimanatsu.mceft.audio.step.Gait.*;
 import static io.github.nanamimanatsu.mceft.audio.step.Surface.*;
 
 /** Only named variants from the local index. Ambiguous material bindings stay inactive. */
 final class MovementRecordings {
     private static final Pattern HASH = Pattern.compile("[a-f0-9]{64}");
     private static final Map<String, Map<String, Float>> SOURCES = new HashMap<>();
+    private static final Map<String, String> SHARED = new HashMap<>();
+    private static final Set<String> CROSSINGS = new HashSet<>();
 
     static {
         crawl(CONCRETE, "prone_concrete", 6, .7f);
@@ -144,6 +147,71 @@ final class MovementRecordings {
         soft(WOOD_THIN, "wood_thin");
         add(StepMixer.GEAR, "sounds", "gear_stereo", 34, 1);
         add(StepMixer.SHIFT, "sounds", "gear_fast_stereo", 11, 1);
+        crossings();
+    }
+
+    private static void crossings() {
+        equipment(VAULT_GRAB, "vault", 10, .4f);
+        equipment(SPRINT_VAULT_GRAB, "sprintvault", 15, .5f);
+        equipment(CLIMB_GRAB, "climb", 15, .3f);
+
+        // Surface sets explicitly reuse these banks. Missing slots have no implicit material fallback.
+        for (Surface s : EnumSet.complementOf(EnumSet.of(GLASS, GARBAGE, WHOLE_GLASS, SNOW, GENERIC))) {
+            if (s != ASPHALT) {
+                share(s, VAULT_START, StepMixer.key(s, JUMP));
+                share(s, SPRINT_VAULT_START, StepMixer.key(s, JUMP));
+                if (s != WOOD) share(s, CLIMB_START, StepMixer.key(s, JUMP));
+            }
+            share(s, VAULT_END, StepMixer.softKey(s));
+            share(s, SPRINT_VAULT_END, StepMixer.key(s, LAND));
+            if (s != WOOD) share(s, CLIMB_END, StepMixer.key(s, WALK));
+        }
+        for (Surface s : List.of(CONCRETE, METAL, METAL_THIN, PLASTIC, WOOD, WOOD_THICK, WOOD_THIN)) {
+            String material = s == WOOD_THICK ? "wood" : s.key();
+            String vault = "vault_" + material;
+            String sprint = "sprintvault_" + material;
+            float grab = s == METAL || s == METAL_THIN || s == WOOD_THIN ? .5f : .8f;
+            hand(s, VAULT_GRAB, "grap_" + (s == CONCRETE ? sprint : vault), grab);
+            hand(s, VAULT_SLIDE, "slide_" + vault, .8f);
+            // Thick wood's sprint set really uses the ordinary grab and slide.
+            hand(s, SPRINT_VAULT_GRAB, "grap_" + (s == WOOD_THICK ? vault : sprint), .8f);
+            // The two concrete slide events share all five takes.
+            hand(s, SPRINT_VAULT_SLIDE, "slide_" + (s == WOOD_THICK || s == CONCRETE ? vault : sprint), .8f);
+            if (s == WOOD) continue;
+            hand(s, CLIMB_GRAB, "grap_climb_" + (s == WOOD_THICK ? "wood_thin" : material),
+                    s == METAL ? .3f : .5f);
+            if (s != METAL) hand(s, CLIMB_SLIDE, "slide_climb_" + material, .8f);
+        }
+    }
+
+    private static void share(Surface surface, Gait gait, String source) {
+        String key = StepMixer.key(surface, gait);
+        CROSSINGS.add(key);
+        SHARED.put(key, source);
+    }
+
+    private static void equipment(Gait grab, String name, int count, float gain) {
+        CROSSINGS.add(grab.crossingGear());
+        add(grab.crossingGear(), "sounds", "gear_" + name + "_stereo", count, gain);
+    }
+
+    private static void hand(Surface surface, Gait gait, String stem, float gain) {
+        String key = StepMixer.key(surface, gait);
+        CROSSINGS.add(key);
+        // There is no second concrete climb grab in the event table.
+        if (surface == CONCRETE && gait == CLIMB_GRAB) {
+            add(key, "sounds", stem, 1, gain);
+            range(key, "sounds", stem, 3, 5, gain);
+        } else add(key, "sounds", stem, 5, gain);
+    }
+
+    static Set<String> crossingKeys() { return Collections.unmodifiableSet(CROSSINGS); }
+
+    static void linkCrossings(Map<String, List<float[]>> groups) {
+        SHARED.forEach((key, source) -> {
+            var clips = groups.get(source);
+            if (clips != null) groups.putIfAbsent(key, clips);
+        });
     }
 
     private static void crawl(Surface surface, String stem, int count, float gain) {

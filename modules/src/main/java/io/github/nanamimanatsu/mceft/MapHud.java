@@ -21,7 +21,7 @@ record MapHud(String room, String title, String detail, String value, int accent
             layers.add(layer(StepMixer.key(step.surface(), step.gait()), mix.primary(), bank));
         if (mix.secondary() > 0)
             layers.add(layer(StepMixer.secondaryKey(step.surface(), step.gait()), mix.secondary(), bank));
-        if (mix.gear() > 0) layers.add(layer(StepMixer.GEAR, mix.gear(), bank));
+        if (mix.gear() > 0) layers.add(layer(StepMixer.gearKey(step.gait()), mix.gear(), bank));
         return layers.toString();
     }
 

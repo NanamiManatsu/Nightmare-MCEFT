@@ -21,7 +21,7 @@ record StepChannel(UUID session, UUID subscription, UUID raid, long elapsedMs, l
     }
 
     // Optional peers without dynamic layers keep vanilla audio via the hasChannel checks.
-    static final Type<StepChannel> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Mceft.ID, "step_v4"));
+    static final Type<StepChannel> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Mceft.ID, "step_v5"));
     static final StreamCodec<FriendlyByteBuf, StepChannel> CODEC = StreamCodec.of((buf, step) -> {
         buf.writeUUID(step.session);
         buf.writeUUID(step.subscription);
@@ -46,7 +46,7 @@ record StepChannel(UUID session, UUID subscription, UUID raid, long elapsedMs, l
         if (mix.secondary() != 0 && !(gait == Gait.WALK && surface != Surface.SWAMP
                 || gait == Gait.LAND && surface.softLanding()))
             throw new IllegalArgumentException("Unexpected secondary layer");
-        if (mix.gear() != 0 && switch (gait) {
+        if (mix.gear() != 0 && gait.crossingGear() == null && switch (gait) {
             case WALK, RUN, CROUCH, CRAWL, TURN -> false;
             default -> true;
         }) throw new IllegalArgumentException("Unexpected equipment layer");

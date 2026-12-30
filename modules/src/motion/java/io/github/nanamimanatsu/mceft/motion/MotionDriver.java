@@ -22,7 +22,7 @@ public final class MotionDriver {
     public record Frame(int tick, Vec3 feet, boolean ground, double distance, double horizontalSpeed,
                  double eye, double collider,
                  boolean inWall, float baseYaw, float bodyYaw, boolean turnBlocked, Carry carry, MotionInput input, MotionBody.State body, Traversal.State traversal,
-                 Lateral.State lateral) {
+                 Lateral.State lateral, StepCadence.Crossing crossing) {
         /** Both the integrated trial and the dedicated host sample the committed body, never the camera. */
         public StepCadence.Sample contact() {
             Posture posture;
@@ -34,7 +34,7 @@ public final class MotionDriver {
             return new StepCadence.Sample(feet.x, feet.y, feet.z, bodyYaw, ground, body.sprint(), posture,
                     drive, baseYaw, traversal.phase() == Traversal.Phase.JUMP,
                     Math.clamp(horizontalSpeed / MotionBody.PACE_SCALE, 0, body.sprint() ? 1 : body.walkSpeed()),
-                    body.height());
+                    body.height(), crossing);
         }
     }
 
@@ -195,8 +195,10 @@ public final class MotionDriver {
         distance += travelled;
         double lean = avatar.lean(move.lean(), player.getYRot());
         var state = body.finish(carry, travelled, lean, action.crossing() || action.phase() == Traversal.Phase.JUMP);
+        var cue = physics.traversal.crossingCue();
+        var contact = cue == null ? null : new StepCadence.Crossing(cue, physics.obstacleSurface);
         return new Frame(++tick, player.position(), MotionGround.grounded(player), distance, travelled * 20,
                 player.getEyeHeight(), player.getBoundingBox().getYsize(),
-                !player.level().noCollision(player, player.getBoundingBox().deflate(1e-6)), aim, bodyYaw, turnBlocked, carry, sample.keys(), state, physics.traversal.state(), lateral.state());
+                !player.level().noCollision(player, player.getBoundingBox().deflate(1e-6)), aim, bodyYaw, turnBlocked, carry, sample.keys(), state, physics.traversal.state(), lateral.state(), contact);
     }
 }

@@ -63,15 +63,16 @@ final class AudioPreviewCommands {
     static SoundBank loadedBank() { return bank; }
 
     static boolean hasStep(Surface surface, Gait gait) {
-        return bank.has(StepMixer.key(surface, gait));
+        return StepMixer.recorded(bank, surface, gait, gait.crossing() ? gait.crossingMix() : StepMix.SINGLE);
     }
 
     static String status() {
         var required = new HashSet<String>();
         required.add(StepMixer.GEAR);
+        required.addAll(SoundBank.crossingKeys());
         for (Surface surface : Surface.values()) {
             if (surface == Surface.GENERIC) continue;
-            for (Gait gait : Gait.values()) required.add(StepMixer.key(surface, gait));
+            for (Gait gait : Gait.values()) if (!gait.crossing()) required.add(StepMixer.key(surface, gait));
             if (surface != Surface.SWAMP) required.add(StepMixer.briskKey(surface));
             if (surface.softLanding()) required.add(StepMixer.softKey(surface));
         }
@@ -167,7 +168,7 @@ final class AudioPreviewCommands {
     }
 
     static boolean step(Surface surface, Gait gait, long sequence, double gain, boolean own) {
-        return step(surface, gait, sequence, gain, own, StepMix.SINGLE);
+        return step(surface, gait, sequence, gain, own, gait.crossing() ? gait.crossingMix() : StepMix.SINGLE);
     }
 
     static boolean step(Surface surface, Gait gait, long sequence, double gain, boolean own, StepMix mix) {

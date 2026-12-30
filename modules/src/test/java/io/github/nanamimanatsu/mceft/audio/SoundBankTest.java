@@ -195,7 +195,8 @@ class SoundBankTest {
         Files.writeString(root.resolve("index.tsv"), rows);
         var bank = SoundBank.loadPack(active);
         assertTrue(bank.warnings().isEmpty());
-        assertEquals(4, bank.count());
+        assertEquals(5, bank.count());
+        assertEquals(.0125f, bank.clip("gear/vault", 0)[0]);
         assertEquals(.34f, bank.clip("steps/wood/brisk", 1)[0]);
         assertEquals(.5f, bank.clip("gear/move", 0)[0]);
         assertEquals(.25f, bank.clip("gear/shift", 0)[0]);

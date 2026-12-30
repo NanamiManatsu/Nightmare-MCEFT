@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.mceft.motion;
 
 import io.github.nanamimanatsu.mceft.MotionGround;
+import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
@@ -17,6 +18,7 @@ final class MotionPhysics {
     private Vec3 airStep = Vec3.ZERO;
     private double ledgeY;
     private DepotObstacle route;
+    Surface obstacleSurface;
 
     Traversal.Step advance(Entity actor, MotionInput keys, MotionBody body, Carry carry, Vec3 previous,
                            float heading, Predicate<AABB> occupied) {
@@ -31,6 +33,8 @@ final class MotionPhysics {
         try {
             var action = traversal.advance(keys, body, carry, Traversal.Health.NORMAL, MotionGround.grounded(actor),
                     previous.horizontalDistance() * 20, obstacle);
+            if (action.crossing() && route == null)
+                obstacleSurface = MotionGround.obstacle(actor, obstacle.contact());
             route = action.crossing() ? obstacle : null;
             if (action.phase() == Traversal.Phase.JUMP) {
                 if (before.phase() != action.phase()) {
