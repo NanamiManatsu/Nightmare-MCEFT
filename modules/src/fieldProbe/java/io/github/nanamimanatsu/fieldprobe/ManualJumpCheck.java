@@ -16,7 +16,7 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Solo input replay on the flat lane on the window side of the hall. No teleport or terrain edits. */
 final class ManualJumpCheck {
-    private enum Stage { READY, STAND, DOOR, SIDE, WAIT, RUN, SPRINT, COAST, BACK, WALK, RETURN, REST,
+    private enum Stage { READY, STAND, DOOR, LANE, APPROACH, PRESS, BLOCK, TOP, DROP, SIDE, WAIT, RUN, SPRINT, COAST, BACK, WALK, RETURN, REST,
         REPEAT, RELEASE, HOLD, FINISH, RESET, PAUSE, AGAIN, INTERRUPT, BAG, CLOSE, STILL, LEFT, RIGHT, CENTER, TURN, REVERSE, DONE }
     private Stage stage = Stage.READY;
     private long since;
@@ -73,6 +73,39 @@ final class ManualJumpCheck {
             case DOOR -> {
                 if (v.x() < 4.1) break;
                 key(GLFW_KEY_W, GLFW_RELEASE);
+                key(GLFW_KEY_A, GLFW_PRESS);
+                next(v, Stage.LANE);
+            }
+            case LANE -> {
+                if (v.z() > 5.72) break;
+                key(GLFW_KEY_A, GLFW_RELEASE);
+                key(GLFW_KEY_W, GLFW_PRESS);
+                next(v, Stage.APPROACH);
+            }
+            case APPROACH -> {
+                // Existing barrel at (7, 64, 5), one solid block with no slope marker.
+                if (Math.abs(v.x() - 6.7) > .001 || confirmedSpeed > .001) break;
+                key(GLFW_KEY_SPACE, GLFW_PRESS);
+                next(v, Stage.PRESS);
+            }
+            case PRESS -> {
+                if (elapsed < 100) break;
+                key(GLFW_KEY_SPACE, GLFW_RELEASE);
+                next(v, Stage.BLOCK);
+            }
+            case BLOCK -> {
+                if (v.gauges().jump() != PeerProtocol.JumpStage.LAND) break;
+                key(GLFW_KEY_W, GLFW_RELEASE);
+                next(v, Stage.TOP);
+            }
+            case TOP -> {
+                if (elapsed < 600) break;
+                key(GLFW_KEY_S, GLFW_PRESS);
+                next(v, Stage.DROP);
+            }
+            case DROP -> {
+                if (v.x() > 4.85 || v.y() > 64.001) break;
+                key(GLFW_KEY_S, GLFW_RELEASE);
                 key(GLFW_KEY_D, GLFW_PRESS);
                 next(v, Stage.SIDE);
             }

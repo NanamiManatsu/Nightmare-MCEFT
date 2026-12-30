@@ -123,7 +123,7 @@ def verify_jump(client):
     require(trace.is_file(), "Jump check did not return home")
     rows = read_tsv(trace)
     keys = [r["stage"] for r in rows if r["event"] == "input"]
-    require(keys == ("STAND DOOR SIDE WAIT RUN SPRINT COAST BACK WALK RETURN REST REPEAT RELEASE HOLD FINISH "
+    require(keys == ("STAND DOOR LANE APPROACH PRESS BLOCK TOP DROP SIDE WAIT RUN SPRINT COAST BACK WALK RETURN REST REPEAT RELEASE HOLD FINISH "
                      "RESET PAUSE AGAIN INTERRUPT BAG CLOSE STILL LEFT RIGHT CENTER TURN REVERSE DONE").split(),
             "Jump route stalled or incomplete")
     samples = [r for r in rows if r["event"] == "receive"]
@@ -133,9 +133,11 @@ def verify_jump(client):
             "Missing or repeated jump update")
     starts = [i for i, r in enumerate(samples) if r["jump"] == "AIR" and (i == 0 or samples[i-1]["jump"] != "AIR")]
     ends = [i for i, r in enumerate(samples) if r["jump"] == "LAND"]
-    require(len(starts) == len(ends) == 5 and starts[0] >= 6, "Expected five complete flights")
-    require([i for i, r in enumerate(samples) if r["jump"] == "WINDUP"] == list(range(starts[0]-6, starts[0])),
-            "Expected 300 ms preparation on the standing jump only")
+    require(len(starts) == len(ends) == 6 and starts[0] >= 6, "Expected six complete flights")
+    windups = [i for i, r in enumerate(samples) if r["jump"] == "WINDUP"]
+    require(windups == [i for first in starts[:2] for i in range(first-6, first)],
+            "Expected 300 ms preparation on both stationary jumps")
+    drop = verify_barrel(samples, starts[1], ends[1])
 
     def compression(start, end):
         dips = [d for ms, d in frames if start <= ms <= end]
@@ -146,28 +148,30 @@ def verify_jump(client):
         dx, dz = (float(samples[i][axis]) - float(samples[i-1][axis]) for axis in ("x", "z"))
         return math.copysign(math.hypot(dx, dz) * 20, dx)
 
-    profiles = [("STAND", 10, .36855), ("SPRINT", 12, .62431), ("WALK", 14, .81476),
-                ("RELEASE", 12, .62431), ("INTERRUPT", 12, .62431)]
+    profiles = [("STAND", 10, 1.09109), ("BLOCK", 6, 1.09109), ("SPRINT", 12, 1.17990),
+                ("WALK", 14, 1.22889), ("RELEASE", 12, 1.17990), ("INTERRUPT", 12, 1.17990)]
     for (name, ticks, peak), first, last in zip(profiles, starts, ends):
         start, end = int(samples[first]["ms"]), int(samples[last]["ms"])
         flight = samples[first:last+1]
         origin = samples[first-1]
         require(samples[first]["stage"] == name and len(flight) == ticks and
                 all(s["jump"] == "AIR" for s in flight[:-1]), "Wrong air time " + name)
-        if name != "STAND":
+        if name not in ("STAND", "BLOCK"):
             launch = -4 if name == "WALK" else 7.2
             require(abs(speed(first - 1) - launch) < .01, "Jump before reaching test speed " + name)
-        require(abs(float(origin["y"]) - 64) < .001 and abs(float(samples[last]["y"]) - 64) < .001
+        floor = 65 if name == "BLOCK" else 64
+        require(abs(float(origin["y"]) - 64) < .001 and abs(float(samples[last]["y"]) - floor) < .001
                 and abs(max(float(s["y"]) for s in flight) - 64 - peak) < .002, "Wrong jump height " + name)
         require(all(abs(float(origin["stamina"]) - float(s["stamina"]) - 13.16) < .001 for s in flight),
                 "Jump cost or extra stamina drain " + name)
         dip = compression(end, end + 200)
-        require(.03 <= dip <= .101 and compression(end + 400, end + 500) < .005, "Landing response " + name)
+        small, large = (.010, .025) if name == "BLOCK" else (.07, .101)
+        require(small <= dip <= large and compression(end + 400, end + 500) < .005, "Landing response " + name)
         distance = sum(speed(i) for i in range(first, last+1)) / 20
         print(f"{name} {ticks*50} ms, {peak:.3f} high, {distance:.3f} travel, eye dip {dip:.3f}")
         if name == "STAND":
             require(.045 < compression(start-300, start+50) < .065 and abs(distance) < .001, "Standing preparation")
-        if name in ("STAND", "WALK"):
+        if name in ("STAND", "BLOCK", "WALK"):
             require(all(s["sprint"] == "false" for s in flight), "Acquired sprint " + name)
         if name in ("SPRINT", "WALK"):
             for i in range(first, last+1):
@@ -192,8 +196,31 @@ def verify_jump(client):
                     and all(s["sprint"] == "false" for s in samples[last:]), "Bag failed to interrupt sprint")
 
     verify_fine_lean(samples)
-    verify_actions(read_tsv(client / "manual-contacts.tsv"), rows, samples, starts, ends)
-    print("Fine lean 18/34 ticks. 5 takeoffs, 5 landings and 2 turns received.")
+    verify_actions(read_tsv(client / "manual-contacts.tsv"), rows, samples, starts, ends, [drop])
+    print("Fine lean 18/34 ticks. 6 takeoffs, 6 landings, 1 drop and 2 turns received.")
+
+
+def verify_barrel(samples, first, last):
+    origin = samples[first-1]
+    require(abs(float(origin["x"]) - 6.7) < .001 and 5 <= float(origin["z"]) < 6,
+            "Did not push against the barrel")
+    for i in range(first, last+1):
+        x, y = float(samples[i]["x"]), float(samples[i]["y"])
+        require(x <= 6.701 or y >= 64.999, "Cut through the solid face")
+        require(0 <= x - float(samples[i-1]["x"]) <= .241, "Snapped onto barrel")
+    top = [r for r in samples[last:] if r["stage"] == "TOP"]
+    require(len(top) >= 10 and all(7 <= float(r["x"]) < 8 and abs(float(r["y"]) - 65) < .001
+                                   and r["jump"] == "NONE" for r in top), "Did not stay on the block")
+    fall = [i for i, r in enumerate(samples) if r["jump"] == "FALL"]
+    require(len(fall) == 8 and fall == list(range(fall[0], fall[0]+8)) and fall[-1]+1 < len(samples),
+            "Missing or repeated step off the barrel")
+    require(fall[0] > last and all(samples[i]["stage"] == "DROP"
+                                    and abs(float(samples[i]["y"]) - (65 - .5 * 9.81 * (.06 * t) ** 2)) < .001
+                                    for t, i in enumerate(fall)), "Changed the passive fall or skipped a step")
+    landed = fall[-1]+1
+    require(samples[landed]["stage"] == "DROP" and abs(float(samples[landed]["y"]) - 64) < .001,
+            "Did not land on the original floor")
+    return landed
 
 
 def verify_fine_lean(samples):
@@ -209,19 +236,19 @@ def verify_fine_lean(samples):
     require(values[-1] == 0, "Fine lean did not return to centre")
 
 
-def verify_actions(contacts, rows, samples, starts, ends):
+def verify_actions(contacts, rows, samples, starts, ends, drops=()):
     require(all(int(r["seq"]) == i and r["own"] == "true" and float(r["gain"]) == 1
                 for i, r in enumerate(contacts, 1)), "Lost or duplicate contact")
-    for gait, indices in (("JUMP", starts), ("LAND", ends)):
+    for gait, indices in (("JUMP", starts), ("LAND", sorted([*ends, *drops]))):
         require([r["ms"] for r in contacts if r["gait"] == gait] == [samples[i]["ms"] for i in indices],
                 "Missing or mistimed " + gait)
     turns = [int(r["ms"]) for r in contacts if r["gait"] == "TURN"]
     cues = [int(r["ms"]) for r in rows if r["event"] == "input" and r["stage"] in ("TURN", "REVERSE")]
     require(len(turns) == len(cues) == 2 and all(0 < t - c <= 250 for t, c in zip(turns, cues)),
             "Stationary turns missing or replayed")
-    require(any(a["surface"] != b["surface"] for a, b in zip(
-        (r for r in contacts if r["gait"] == "JUMP"), (r for r in contacts if r["gait"] == "LAND"))),
-        "Expected a change of surface between takeoff and landing")
+    material = {r["ms"]: r["surface"] for r in contacts if r["gait"] in ("JUMP", "LAND")}
+    require(any(material[samples[i]["ms"]] != material[samples[j]["ms"]] for i, j in zip(starts, ends)),
+            "Expected a change of surface between takeoff and landing")
 
 
 def verify_jump_audio(client, accepted, missing, muted, queued, streams):

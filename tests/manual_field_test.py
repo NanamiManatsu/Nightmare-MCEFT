@@ -75,6 +75,24 @@ class ManualLauncherTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     manual.verify_motion(self.root)
 
+    def test_block_rejects_clipping_snap_unstable_top_and_skipped_fall(self):
+        def at(x, y, jump, stage="BLOCK"):
+            return dict(x=str(x), y=str(y), z="5.5", jump=jump, stage=stage)
+
+        samples = [at(6.7, 64, "WINDUP"), at(6.7, 64.43, "AIR"), at(6.7, 64.75, "AIR"),
+                   at(6.7, 64.97, "AIR"), at(6.93, 65.08, "AIR"), at(7.16, 65.09, "AIR"),
+                   at(7.39, 65, "LAND")]
+        samples.extend(at(7.39, 65, "NONE", "TOP") for _ in range(11))
+        samples.extend(at(6.6 - .2*t, 65 - .5*9.81*(.06*t)**2, "FALL", "DROP") for t in range(8))
+        samples.append(at(5, 64, "NONE", "DROP"))
+        self.assertEqual(len(samples)-1, manual.verify_barrel(samples, 1, 6))
+        for i, change in [(1, dict(x="6.73")), (4, dict(x="7.1")), (9, dict(y="64.7")),
+                          (20, dict(jump="NONE")), (21, dict(y="64.2")), (-1, dict(y="65"))]:
+            broken = samples.copy()
+            broken[i] = dict(broken[i], **change)
+            with self.assertRaises(ValueError):
+                manual.verify_barrel(broken, 1, 6)
+
     def test_fine_lean_rejects_an_extra_tick_strafe_and_coarse_tap(self):
         offsets = [-n for n in range(2, 100, 6)] + [-100] + list(range(-98, 101, 6)) + [75, 50, 25, 0]
         trace = [dict(x="1", z="5", lean=str(v / 100), stage="LEFT" if i < 18 else "RIGHT" if i < 52 else "CENTER")

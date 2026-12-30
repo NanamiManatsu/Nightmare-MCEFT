@@ -23,8 +23,8 @@ def reference(samples, seat, grams):
             "Load changed or wrong stationary jump contacts")
     require([k for k, _ in groupby(ticks, lambda r: (r["jumps"], r["landings"], r["ground"]))]
             == [("0", "0", "true"), ("1", "0", "false"), ("1", "1", "true")], "Missing jump or landing")
-    require(same(max(float(r["y"]) for r in ticks), 64.36855)
-            and all(64 <= float(r["y"]) <= 64.369 and (r["ground"] == "true") == same(r["y"], 64)
+    require(same(max(float(r["y"]) for r in ticks), 65.09109)
+            and all(64 <= float(r["y"]) <= 65.092 and (r["ground"] == "true") == same(r["y"], 64)
                     for r in ticks), "Invalid server flight")
     heights = (float(r["height"]) for r in ticks)
     require([k for k, _ in groupby(heights, lambda h: h if h in (0, 1) else None)]

@@ -25,8 +25,10 @@ import static io.github.nanamimanatsu.mceft.motion.MotionInput.*;
  * and fresh controllers are set between passes, never during a jump or climb. */
 final class LandingScenario {
     private enum Pass {
-        RUN, RUN_REVERSE, WALL, CLIMB, REVERSE, ADJACENT, LATE, LATE_REVERSE, CUT, OCCUPIED, DISCONNECTED, VACATED;
+        LEDGE, SPRINT, HOLD, RUN, RUN_REVERSE, WALL, CLIMB, REVERSE, ADJACENT,
+        LATE, LATE_REVERSE, CUT, OCCUPIED, DISCONNECTED, VACATED;
 
+        boolean barrel() { return this == LEDGE || this == SPRINT || this == HOLD; }
         boolean jump() { return this == RUN || this == RUN_REVERSE || this == WALL; }
         boolean late() { return this == LATE || this == LATE_REVERSE || this == CUT; }
         boolean reverse() { return this == REVERSE || this == RUN_REVERSE || this == LATE_REVERSE; }
@@ -58,7 +60,8 @@ final class LandingScenario {
         final TrialGround site;
         final UUID actor;
         FieldPilot pilot;
-        double staminaChange;
+        double staminaChange, top, launchX, landingX;
+        int touched;
 
         Seat(int n, Session session, TrialGround site, FieldRun run) {
             client = host.login(n);
@@ -71,6 +74,9 @@ final class LandingScenario {
         }
 
         void reset(FieldRun run) {
+            launchX = landingX = 0;
+            top = 64;
+            touched = 0;
             var previous = pilot.listener();
             FieldPilot.detach(client.player);
             pilot = new FieldPilot(store, client.player, session, run, site);
@@ -85,22 +91,62 @@ final class LandingScenario {
                 case 3 -> 135;
                 default -> 90;
             };
-            if (pass == Pass.WALL) yaw = -90;
+            if (pass == Pass.WALL || pass.barrel()) yaw = -90;
             if (this == b && pass.late()) yaw = age == 1 ? 135 : 180;
-            var input = controls(age, this == b);
+            var input = pass.barrel() ? ledgeInput(age) : controls(age, this == b);
             if (pass == Pass.WALL && this == a && (age == 5 || age == 6)) input = OBLIQUE;
             check(pilot.offer(pilot.listener(), tick, input, yaw, 0)
                     && !pilot.offer(pilot.listener(), tick, input, yaw, 0), "input replay");
-            if (age == 7) staminaChange = pilot.frame.body().stamina();
+            var before = pilot.frame;
             points.put(session, pilot.measure(run));
-            if (age == 7) staminaChange -= pilot.frame.body().stamina();
+            if (age == 7 || pass.barrel() && age > 7 && before.traversal().jumps() < pilot.frame.traversal().jumps())
+                staminaChange = before.body().stamina() - pilot.frame.body().stamina();
             if (pass.jump()) {
                 var state = pilot.frame.traversal();
                 int landing = pass == Pass.WALL && this == twin ? 11 : 20;
                 check(state.jumps() == (age < 7 ? 0 : 1) && state.landings() == (age < landing ? 0 : 1),
                         "wrong jump or landing tick " + pass + " age=" + age + " feet=" + pilot.frame.feet());
             }
-            check(!pilot.frame.inWall(), "terrain collision");
+            check(!pilot.frame.inWall(), "terrain collision " + pass + " age=" + age + " " + pilot.frame.feet());
+            if (pass.barrel() && this != b) {
+                var f = pilot.frame;
+                if (pass == Pass.HOLD) {
+                    check(f.traversal().climbs() == (age < 11 ? 0 : 1) && f.traversal().jumps() == 0,
+                            "held input took the wrong action at " + age);
+                }
+                top = Math.max(top, f.feet().y);
+                if (age == 6) launchX = f.feet().x;
+                if (touched == 0 && f.traversal().landings() > 0) {
+                    touched = age;
+                    landingX = f.feet().x;
+                    check(f.ground() && Math.abs(f.feet().y - (pass == Pass.SPRINT ? 64 : 65)) < 1e-5,
+                            "wrong first support " + pass + " " + f.feet());
+                }
+                if (pass == Pass.SPRINT && age >= 6 && age <= 18)
+                    check(f.body().sprint() && (age != 6 || Math.abs(f.horizontalSpeed() - 7.2) < .01),
+                            "sprint interrupted at " + age + " speed=" + f.horizontalSpeed());
+            }
+        }
+
+        // A real one-block barrel, no terrain assistance. Release the running input while
+        // airborne so the first landing remains observable on the narrow top.
+        private MotionInput ledgeInput(int age) {
+            if (this == b || touched > 0 || age < 3) return IDLE;
+            if (pass == Pass.HOLD) {
+                if (age == 7 || age == 13)
+                    return new MotionInput(1, 0, 0, false, List.of(),
+                            List.of(age == 7 ? new Space(1, Phase.DOWN, 0) : new Space(1, Phase.UP, 300)));
+                return age < 13 ? GO : IDLE;
+            }
+            if (age == 3 && pass == Pass.SPRINT) return new MotionInput(1, 0, false, List.of(Action.SPRINT));
+            boolean against = pass == Pass.LEDGE && this == twin;
+            if (age == 7 || against && age == 9) {
+                var press = new Space(1, Phase.DOWN, 0);
+                var release = new Space(1, Phase.UP, 100);
+                return new MotionInput(1, 0, 0, false, List.of(),
+                        against ? List.of(age == 7 ? press : release) : List.of(press, release));
+            }
+            return pass == Pass.LEDGE && this == a && age > 7 ? IDLE : GO;
         }
 
         void resumeFirstPlayer() {
@@ -142,8 +188,13 @@ final class LandingScenario {
     }
 
     private void lineUp() {
-        var left = pass == Pass.WALL ? new Point(1.35, 64, 5.15) : pass.jump() ? new Point(4.45, 64, 9.5)
-                : new Point(9.4, 64, pass == Pass.ADJACENT || pass.late() ? 7.16 : 7.5);
+        var left = switch (pass) {
+            case SPRINT -> new Point(4.45, 64, 5.5);
+            case LEDGE, HOLD -> new Point(5.05, 64, 5.5);
+            case WALL -> new Point(1.35, 64, 5.15);
+            case RUN, RUN_REVERSE -> new Point(4.45, 64, 9.5);
+            default -> new Point(9.4, 64, pass == Pass.ADJACENT || pass.late() ? 7.16 : 7.5);
+        };
         var right = switch (pass) {
             // Keep both landing marks together after shortening the arc.
             case RUN, RUN_REVERSE -> new Point(10.38, 64, 9.5);
@@ -157,7 +208,12 @@ final class LandingScenario {
         // In the second field the same wall has an open door with a two-block lintel.
         if (pass == Pass.WALL)
             single = await(fields.environment(single.stamp(), single.scene().weather(), true, false, false));
-        var origin = pass == Pass.WALL ? new Point(2.64, 64, 7.5) : left;
+        var origin = switch (pass) {
+            case SPRINT -> new Point(5.25, 64, 5.5);
+            case LEDGE, HOLD -> new Point(6.699999, 64, 5.5);
+            case WALL -> new Point(2.64, 64, 7.5);
+            default -> left;
+        };
         single = await(fields.move(twin.session, single.stamp(), origin));
         west.project(duel);
         east.project(single);
@@ -233,6 +289,35 @@ final class LandingScenario {
         var other = b.pilot.frame;
         var baseline = twin.pilot.frame;
         check(f.ground() && baseline.ground() && t.phase() == Traversal.Phase.FREE, "failed to settle");
+        if (pass.barrel()) {
+            for (var mover : List.of(a, twin)) {
+                var end = mover.pilot.frame;
+                var state = end.traversal();
+                LogUtils.getLogger().info("C25 block {} from={} peak={} firstGround={} landed={} end={}",
+                        pass, mover.launchX, mover.top, mover.touched, mover.landingX, end.feet());
+                if (pass == Pass.HOLD) {
+                    check(state.climbs() == 1 && state.jumps() == 0 && state.interrupted() == 0
+                            && end.ground() && Math.abs(end.feet().y - 65) < 1e-5
+                            && end.feet().x >= 7 && end.feet().x < 8, "held climb lost support");
+                    continue;
+                }
+                double height = pass == Pass.SPRINT ? 1.180 : mover == a ? 1.229 : 1.091;
+                check(Math.abs(mover.top - 64 - height) < .001, "wrong peak " + mover.top);
+                check(Math.abs(mover.staminaChange - end.carry().jumpCost(false)) < 1e-6, "wrong jump charge");
+                check(state.interrupted() == 0 && end.ground() && state.jumps() == 1
+                        && state.landings() == 1 && state.vaults() == 0 && state.climbs() == 0 && state.hands() == 80,
+                        "one-block jump failed " + state);
+                if (pass == Pass.SPRINT) {
+                    check(mover.touched == 18 && mover.landingX > 8.3 && mover.landingX - mover.launchX < 4.98,
+                            "did not clear the barrel in a single sprint jump");
+                } else {
+                    check(mover.touched == (mover == a ? 16 : 20) && Math.abs(end.feet().y - 65) < 1e-5
+                            && end.feet().x >= 7 && end.feet().x < 8,
+                            "did not settle on the barrel");
+                }
+            }
+            return;
+        }
         if (pass.jump()) {
             // Record the overlap for the pending ordinary-jump rule, do not require it for a pass.
             for (var seat : List.of(a, b, twin)) {

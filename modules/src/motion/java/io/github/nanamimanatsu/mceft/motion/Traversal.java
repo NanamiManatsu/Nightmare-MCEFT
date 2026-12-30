@@ -5,6 +5,8 @@ import java.util.List;
 /** One server-owned press stream and one physical action per actor. Advance once, then report contact. */
 public final class Traversal {
     public static final int JUMP_RELEASE_MS = 600;
+    // Reserve a short press for jumping onto a block before committing a held climb.
+    private static final int LEDGE_HOLD_TICKS = 4;
     public static final int LANDING_TICKS = 8;
     static final double LANDING_FACTOR = .70;
     // Baseline without a perk modifier. The HUD always receives the current limit with the value.
@@ -29,9 +31,11 @@ public final class Traversal {
     private Phase phase = Phase.FREE;
     private Reject reject = Reject.NONE;
     private long seen, pending, id;
+    private int heldTicks;
     private int prepared, jumps, vaults, climbs, landings, interrupted, injuredDamage;
     private int slowTicks, waitTicks, index, armWait;
-    private double hands = HANDS_CAPACITY, lift, speed;
+    private double hands = HANDS_CAPACITY, speed;
+    private Jump.Flight flight;
     private boolean airborne;
     private Crossing.Plan plan;
     private Crossing.Space path;
@@ -79,10 +83,12 @@ public final class Traversal {
             } else if (edge.phase() == MotionInput.Phase.DOWN) {
                 if (edge.id() <= seen) continue;
                 pending = seen = edge.id();
+                heldTicks = 0;
                 reject = Reject.NONE;
             } else if (pending == edge.id()) {
                 // Recheck even when release is delivered within the same server sample as the press.
-                if (cross(keys, body, carry, health, floor, space)) break;
+                if (cross(keys, body, carry, health, floor, space, horizontalSpeed,
+                        heldTicks <= LEDGE_HOLD_TICKS && edge.millis() <= LEDGE_HOLD_TICKS * 50L)) break;
                 id = pending;
                 pending = 0;
                 if (edge.millis() > JUMP_RELEASE_MS) reject = Reject.LONG_PRESS;
@@ -99,7 +105,10 @@ public final class Traversal {
                 }
             }
         }
-        if (pending != 0) cross(keys, body, carry, health, floor, space);
+        if (pending != 0) {
+            cross(keys, body, carry, health, floor, space, horizontalSpeed, heldTicks < LEDGE_HOLD_TICKS);
+            if (heldTicks <= LEDGE_HOLD_TICKS) heldTicks++;
+        }
         if (phase != Phase.FREE) return committed(keys, body);
         var control = rise ? new MotionInput(keys.forward(), keys.right(), false, List.of(MotionInput.Action.JUMP)) : keys;
         return new Step(control, Phase.FREE, factor, 0, 0);
@@ -110,11 +119,12 @@ public final class Traversal {
     }
 
     private boolean cross(MotionInput keys, MotionBody body, Carry carry, Health health, boolean floor,
-                          Crossing.Space space) {
+                          Crossing.Space space, double speed, boolean shortPress) {
         if (keys.forward() <= 0 || !floor || body.prone() || !eligible(body, carry)
                 || health.noCrossing || health.medicating || health.treatingLeg) return false;
         var candidate = Crossing.choose(space, carry, body.height() < .6, body.sprinting(),
-                health.freeHands, hands);
+                health.freeHands, hands, shortPress && health.jump() && Jump.mayLaunch(body.height())
+                        && Jump.clearsBlock(speed, carry));
         if (candidate == null) return false;
         path = space;
         plan = candidate;
@@ -136,7 +146,7 @@ public final class Traversal {
 
     private void takeOff(MotionBody body, Carry carry, Health health) {
         phase = Phase.JUMP;
-        lift = Gravity.launch(Jump.velocity(speed, carry));
+        flight = new Jump.Flight(speed, carry);
         body.pay(carry, carry.jumpCost(health.injuredLegs > 0));
         jumps++;
     }
@@ -149,9 +159,7 @@ public final class Traversal {
 
     private Step committed(MotionInput keys, MotionBody body) {
         if (phase == Phase.JUMP) {
-            // Gravity advances the vertical arc. Horizontal momentum stays in the world frame.
-            double dy = Gravity.displacement(lift);
-            lift = Gravity.next(lift);
+            double dy = flight.advance();
             // Keep a running stride ready for touchdown. Its ground displacement is not added
             // to the jump. Only a sprint already active at takeoff may survive, never a new one.
             var controls = body.sprinting() && keys.forward() > 0 ? keys.held() : MotionInput.STOP;
@@ -186,8 +194,8 @@ public final class Traversal {
     public void contact(boolean floor, boolean ceiling, boolean blockedPath, Health health) {
         if (!floor) airborne = true;
         if (phase == Phase.JUMP) {
-            if (ceiling) lift = Math.min(0, lift);
-            if (floor && (airborne || ceiling || lift <= 0)) {
+            if (ceiling) flight.hitCeiling();
+            if (floor && (airborne || ceiling || flight.descending())) {
                 if (airborne) {
                     landings++;
                     injuredDamage += 3 * health.injuredLegs;

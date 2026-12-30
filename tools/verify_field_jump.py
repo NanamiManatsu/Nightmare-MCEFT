@@ -105,14 +105,11 @@ def verify_samples(ticks, views):
     for n, press in enumerate((first, second), 1):
         launch = press.ms + windup
         landing = launch + flight
-        y = 64.0
+        apex_time = 2.7 / 9.81
         for i in range(10):
             r = clock[launch + i * 50]
             t = (i + 1) * .06
-            dy = (2.7 - 9.81 * (t - .03)) * .06
-            # Entity.move can discard a sub-threshold vertical step near the apex.
-            if dy * dy > 1e-7:
-                y = max(64, y + dy)
+            y = 64 + max(0, 1.10 * (1 - (t / apex_time - 1) ** 2))
             require(isclose(r.y, y, rel_tol=0, abs_tol=1e-7)
                     and r.action == press.action and r.jumps == n and r.landings == n - int(i < 9)
                     and r.phase == ("JUMP" if i < 9 else "FREE"), "Wrong launch, gravity or landing")

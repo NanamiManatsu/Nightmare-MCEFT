@@ -10,6 +10,11 @@ public final class Crossing {
             if (!Double.isFinite(gap + radius + height + depth) || gap < 0 || radius <= 0 || depth < 0)
                 throw new IllegalArgumentException("Invalid obstacle");
         }
+
+        // A full-height broad step can be jumped. Keep thin obstacles on the vault path.
+        boolean ledge() {
+            return gap <= .50 && Math.abs(height - 1) < 1e-5 && depth > .41;
+        }
     }
     public record Point(double forward, double up) {}
     public interface Space {
@@ -32,7 +37,13 @@ public final class Crossing {
 
     public static Plan choose(Space space, Carry carry, boolean crouched, boolean sprint,
                               int handsFree, double handsStamina) {
+        return choose(space, carry, crouched, sprint, handsFree, handsStamina, false);
+    }
+
+    static Plan choose(Space space, Carry carry, boolean crouched, boolean sprint,
+                       int handsFree, double handsStamina, boolean allowTap) {
         Face face = space.obstacle();
+        if (allowTap && face != null && face.ledge()) return null;
         if (face == null || face.gap > .50 || face.height < .25 || face.height > 1.31 || face.depth > 10)
             return null;
         double load = crouched ? carry.load() : carry.walkLoad();

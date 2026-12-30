@@ -4,10 +4,10 @@ package io.github.nanamimanatsu.mceft.motion;
 final class Gravity {
     private Gravity() {}
 
-    // One simulation tick advances the vertical arc by 60 ms. Scaling both launch and
-    // acceleration keeps the continuous apex (including strength and load) unchanged.
+    // The reference clock determines launch timing and free falls. Jump.Flight fits a
+    // taller arc to that same clock while the feet are above the takeoff plane.
     private static final double ARC_STEP = 1.20 / 20;
-    private static final double CHANGE = 9.81 * ARC_STEP * ARC_STEP;
+    static final double CHANGE = 9.81 * ARC_STEP * ARC_STEP;
 
     static double launch(double blocksPerSecond) { return blocksPerSecond * ARC_STEP; }
 
