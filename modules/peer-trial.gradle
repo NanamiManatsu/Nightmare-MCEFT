@@ -95,6 +95,10 @@ runs {
 
 tasks.matching { it.name == 'runPeerServer' }.configureEach {
     standardInput = System.in
+    def effects = providers.gradleProperty('trialHostEffects').getOrElse('false')
+    if (!(effects in ['true', 'false']) || (effects == 'true' && phase != 'controls'))
+        throw new GradleException('Host effects require the single controls route')
+    systemProperty 'mceft.trial.hostEffects', effects
     systemProperty 'mceft.field.server', server.absolutePath
     systemProperty 'mceft.field.step', phase
     systemProperty 'mceft.peers', users.join(',')

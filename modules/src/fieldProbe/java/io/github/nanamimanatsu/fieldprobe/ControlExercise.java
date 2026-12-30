@@ -209,7 +209,10 @@ final class ControlExercise {
             if (editors != null) editors.finish(after);
             if (hostUi != null) {
                 hostUi.host(mc, after);
-                if (after) write("host-ui.tsv", hostUi.verify());
+                if (after) {
+                    write("host-ui.tsv", hostUi.verify());
+                    if (FieldHud.CHECK_EFFECTS) write("host-effects.tsv", hostUi.effects());
+                }
             }
             require(mc.screen == null, "unclosed host screen " + mc.screen);
             require(hostCursor(mc), "host cursor not recaptured");
@@ -248,6 +251,8 @@ final class ControlExercise {
     }
 
     void update() { input.update(); }
+
+    void sample(Minecraft mc, double x) { hostUi.sample(mc, x); }
     boolean paused() { return input.paused(); }
     boolean interrupted() { return input.takeInterruption(); }
     void bag(boolean open) { input.bag(open); }

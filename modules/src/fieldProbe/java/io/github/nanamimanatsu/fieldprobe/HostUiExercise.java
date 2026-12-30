@@ -16,6 +16,10 @@ final class HostUiExercise {
     private final EnumMap<FieldHud, Host> entry = new EnumMap<>(FieldHud.class);
     private final EnumMap<FieldHud, Host> last = new EnumMap<>(FieldHud.class);
     private int probes;
+    private int samples, bag;
+    private boolean fieldFlight;
+    private double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+    private final StringBuilder effects = new StringBuilder();
 
     // Use the installed mod's public screen constructors without adding dependencies to the project.
     private static Screen panel(FieldHud hud) {
@@ -32,7 +36,32 @@ final class HostUiExercise {
         }
     }
 
+    void sample(Minecraft mc, double x) {
+        if (!FieldHud.CHECK_EFFECTS) return;
+        fieldFlight |= mc.player.mayFly() || mc.player.getAbilities().flying;
+        if (!FieldNavigation.inField() || fieldFlight)
+            throw new IllegalStateException("C34 external flight in the field");
+        if (mc.screen instanceof PaperScreen) bag++;
+        samples++;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+    }
+
+    String effects() { return effects.toString().stripTrailing(); }
+
     void host(Minecraft mc, boolean after) {
+        if (FieldHud.CHECK_EFFECTS) {
+            if (!FieldHud.MAGIC.transformed || !mc.player.mayFly() || mc.player.getAbilities().flying)
+                throw new IllegalStateException("C34 missing home identity or flight permission, after=" + after);
+            if (after) {
+                if (bag == 0 || samples <= bag || !(maxX - minX > 10))
+                    throw new IllegalStateException("C34 missing crossing or bag samples");
+                effects.append("field\t").append(fieldFlight).append('\t').append(samples).append('\t').append(bag)
+                        .append('\t').append(minX).append('\t').append(maxX).append('\n');
+            }
+            effects.append(after ? "after" : "before").append('\t').append(mc.player.mayFly())
+                    .append('\t').append(FieldHud.MAGIC.transformed).append('\n');
+        }
         for (var hud : FieldHud.values()) {
             if (!ModList.get().isLoaded(hud.mod)) continue;
             // Never open the console on behalf of a host player. Exercise the event boundary only.

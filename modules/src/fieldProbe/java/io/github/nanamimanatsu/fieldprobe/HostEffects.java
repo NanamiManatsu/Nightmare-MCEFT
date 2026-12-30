@@ -17,6 +17,7 @@ import static io.github.nanamimanatsu.fieldprobe.FieldProbe.check;
 /** Opt-in server-pack fixture. Use only the installed mods' public interfaces on disposable players. */
 final class HostEffects {
     static final boolean ENABLED = Boolean.getBoolean("mceft.field.effects");
+    static final boolean LINKED = Boolean.getBoolean("mceft.trial.hostEffects");
     private static final String MAGIC = "com.majomagic.MajoState";
     private static final String ABILITY = "com.majomagic.ability.AbilityHandler";
     private static final String TRIAL = "com.majotrial.TrialConfig";
@@ -75,11 +76,23 @@ final class HostEffects {
                 && !p.isShiftKeyDown() && !p.mayFly() && visits(p) == 0, "C33 invalid control");
     }
 
-    private static int visits(ServerPlayer p) {
+    private static int visits(ServerPlayer p) { return visits(p, 1, 40L); }
+
+    private static int visits(ServerPlayer p, int radius, long ticks) {
         var matches = (List<?>) call(MAGIC, "queryVisits",
                 new Class<?>[]{Level.class, BlockPos.class, int.class, int.class, long.class, long.class},
-                p.level(), p.blockPosition(), 1, 1, 40L, p.level().getGameTime());
+                p.level(), p.blockPosition(), radius, radius, ticks, p.level().getGameTime());
         return matches.size();
+    }
+
+    // A single real connection. The west course fits within 32 blocks of the exit.
+    static void linked(ServerPlayer p, String phase) {
+        boolean field = PlayerBoundary.inside(p);
+        checkState(p, 1);
+        int records = field ? visits(p, 32, 6000L) : visits(p);
+        check(p.mayFly() != field && !p.getAbilities().flying && (field ? records == 0 : records > 0),
+                "C34 mismatched movement or visits at " + phase + " " + p.mayFly() + "/" + records);
+        LogUtils.getLogger().info("C34 {} mayfly={} visits={} identity=true portal=true", phase, p.mayFly(), records);
     }
 
     static void compare(ServerPlayer actor, ServerPlayer peer) {
