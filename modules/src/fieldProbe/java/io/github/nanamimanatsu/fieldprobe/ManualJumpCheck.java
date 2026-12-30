@@ -1,7 +1,5 @@
 package io.github.nanamimanatsu.fieldprobe;
 
-import io.github.nanamimanatsu.mceft.FieldAudioTrace;
-import io.github.nanamimanatsu.mceft.FieldFootsteps;
 import net.minecraft.client.Minecraft;
 
 import java.io.IOException;
@@ -22,14 +20,6 @@ final class ManualJumpCheck {
     private long since;
     private PeerProtocol.Update previous;
     private double confirmedSpeed;
-    final FieldAudioTrace audio = new FieldAudioTrace(System.nanoTime(), System.getProperty("mceft.devAudio") != null);
-    private final StringBuilder contacts = new StringBuilder("ms\tseq\tsurface\tgait\town\tgain\n");
-
-    void heard(FieldFootsteps.Contact hit) {
-        contacts.append(hit.elapsedMs()).append('\t').append(hit.sequence()).append('\t')
-                .append(hit.surface()).append('\t').append(hit.gait()).append('\t')
-                .append(hit.own()).append('\t').append(hit.gain()).append('\n');
-    }
 
     private final StringBuilder trace = new StringBuilder("ms\tevent\tstage\tx\ty\tz\tsprint\tstamina\tjump\tfeetY\teyeY\tlean\tyaw\n");
 
@@ -226,8 +216,6 @@ final class ManualJumpCheck {
     void save(Path dir) {
         try {
             Files.writeString(dir.resolve("manual-jump.tsv"), trace);
-            Files.writeString(dir.resolve("manual-contacts.tsv"), contacts);
-            audio.save(dir);
         } catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }

@@ -48,10 +48,53 @@ class StepMixerTest {
         assertEquals("own 1 180000001 EXPIRED", events.getLast());
     }
 
+    @Test void layersShareOneVoiceKeepDifferentTailsAndFilterOnlyAfterSumming() {
+        var bank = SoundBank.of(Map.of("steps/wood/walk", new float[]{.125f},
+                "steps/wood/brisk", new float[]{.25f, .5f},
+                "gear/move", new float[]{.5f, .25f, .25f}));
+        var starts = new java.util.ArrayList<StepMixer.Outcome>();
+        var mixer = new StepMixer(bank, () -> 0, (own, batch, age, outcome) -> starts.add(outcome));
+        mixer.offer(WOOD, WALK, 0, 1, true, new StepMix(75, 25, 50));
+        assertArrayEquals(new short[]{5120, 4096}, take(mixer, 2));
+        assertArrayEquals(new short[4798], take(mixer, 4798));
+        assertArrayEquals(new short[]{8192, 4096, 4096, 0}, take(mixer, 4));
+        assertEquals(java.util.List.of(StepMixer.Outcome.STARTED), starts);
+        mixer.offer(WOOD, WALK, 0, .5, false, new StepMix(75, 25, 50));
+        float smooth = .06f + .94f * .5f;
+        assertEquals(Math.round(5120 * .5f * smooth), take(mixer, 1)[0]);
+        assertEquals(2, starts.size());
+    }
+
+    @Test void missingLayerStaysQuietAndMutedEquipmentDoesNotResume() {
+        var bank = SoundBank.of(Map.of("steps/wood/walk", new float[]{.25f},
+                "gear/move", new float[]{0, .5f, .25f}));
+        var mixer = new StepMixer(bank, () -> 0);
+        mixer.offer(WOOD, WALK, 1, 1, true, new StepMix(50, 50, 50));
+        assertArrayEquals(new short[]{4096}, take(mixer, 1));
+        mixer.mix(new short[1], 1, 0);
+        assertArrayEquals(new short[4804], take(mixer, 4804));
+        mixer.offer(WOOD, TURN, 2, 1, true, new StepMix(100, 0, 50));
+        assertArrayEquals(new short[4], take(mixer, 4));
+    }
+
+    @Test void softLandingAndTurnLayersUseTheCorrectTimeAndBank() {
+        var bank = SoundBank.of(Map.of("steps/wood/land", new float[]{.125f},
+                "steps/wood/land_soft", new float[]{.5f}, "steps/wood/brisk", new float[]{.75f},
+                "steps/wood/turn", new float[]{.25f}, "gear/move", new float[]{.25f}));
+        var mixer = new StepMixer(bank, () -> 0);
+        mixer.offer(WOOD, LAND, 0, 1, true, new StepMix(0, 50, 0));
+        assertArrayEquals(new short[]{8192, 0}, take(mixer, 2));
+        mixer.offer(WOOD, LAND, 0, 1, true, new StepMix(50, 25, 0));
+        assertArrayEquals(new short[]{6144, 0}, take(mixer, 2));
+        mixer.offer(WOOD, TURN, 0, 1, true, new StepMix(100, 0, 50));
+        assertArrayEquals(new short[]{12288, 0}, take(mixer, 2));
+    }
+
     @Test void eachSurfaceAndGaitRequiresItsExactLocalKey() {
         for (var surface : Surface.values()) {
             for (var gait : Gait.values()) {
-                var key = "steps/" + surface.key() + "/" + gait.name().toLowerCase(Locale.ROOT);
+                var key = gait == GEAR_SHIFT ? "gear/shift"
+                        : "steps/" + surface.key() + "/" + gait.name().toLowerCase(Locale.ROOT);
                 assertEquals(key, StepMixer.key(surface, gait));
                 var mixer = new StepMixer(SoundBank.of(Map.of(key, new float[]{.125f})), () -> 0);
                 mixer.offer(surface, gait, 42, 1, true);

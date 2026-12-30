@@ -161,7 +161,7 @@ final class MapTrial {
                 if (gain <= 0) continue;
                 var l = target.listener;
                 players.send(l, new StepChannel(l.session(), l.subscription(), raid(), ms, ++target.sequence,
-                        surface, source.action, gain, own));
+                        surface, source.action, gain, own, source.cadence.mix().on(surface, source.action)));
             }
         }
     }

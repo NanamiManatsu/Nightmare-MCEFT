@@ -13,7 +13,7 @@
 
 维护者提供的脚步事件清单中，ProneSoundBank 与 ProneDropSoundBank 分开。按组名、片段名和基础音量交叉核对，[映射](../modules/src/main/java/io/github/nanamimanatsu/mceft/audio/MovementRecordings.java)中的爬行部分选定 114 条移动录音，未引入合成声音。混凝土、土壤使用 0.7，沥青、砾石用 0.8，雪用 0.6，其余用 1.0。薄木与木地板复用原片段。沼泽引用与土壤相同的原片段，保留各自的基础音量。薄金属只取有明确组名的一组。原始组名和片段仍不能证明每个游戏表面的最终绑定或距离曲线。
 
-本页保留爬行接入时的文件数与协议版本。后续[起跳映射](../docs/research/19-steps-and-recordings.md)补充 76 段，现用 `mceft:step_v3`，转运仓位置与声音载荷分别为 10 和 11。
+本页保留爬行接入时的文件数与协议版本。后续[起跳映射](../docs/research/19-steps-and-recordings.md)补充 76 段，当时使用 `mceft:step_v3`，转运仓位置与声音载荷分别为 10 和 11。新一轮[地表与动作复核](../docs/research/19-steps-and-recordings.md#动作与地表复核)使用 `mceft:step_v4`，转运仓声音载荷为 12。
 
 开发库和私用包优先读 `active`。只有 `index.tsv` 中列出的指定原名、`reserve/<sha256>.wav` 和文件内容一致时，才按键补充爬行录音。单独的配置覆盖目录独立加载。原有 498 个启用文件加 114 条共 612 个，脚步 124/140 组，缺原有 14 组及厚木、金属垃圾两种爬行。缺失时保留事件、状态提示和静音，不借用普通步行声。历史测试包保持不变。
 

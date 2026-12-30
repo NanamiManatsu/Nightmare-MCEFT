@@ -134,7 +134,8 @@ class ManualLauncherTest(unittest.TestCase):
                 manual.verify_fine_lean(broken)
 
     def test_takeoff_and_landing_keep_their_own_surface_and_turns_play_once(self):
-        hits = [dict(ms=str(t), seq=str(n), gait=gait, surface=material, own="true", gain="1")
+        hits = [dict(ms=str(t), seq=str(n), gait=gait, surface=material, own="true", gain="1",
+                     primary=100, secondary=0, gear=45 if gait == "TURN" else 0)
                 for n, (t, gait, material) in enumerate(((50, "JUMP", "CONCRETE"), (500, "LAND", "WOOD"),
                                                          (900, "TURN", "WOOD"), (1600, "TURN", "WOOD")), 1)]
         cues = [dict(ms=850, event="input", stage="TURN"), dict(ms=1550, event="input", stage="REVERSE")]
@@ -144,12 +145,49 @@ class ManualLauncherTest(unittest.TestCase):
 
         verify(hits)
         for broken in (hits[:-1], hits[1:], hits + [hits[-1]], [dict(hits[0], surface="WOOD")] + hits[1:],
-                       [dict(hits[0], ms="100")] + hits[1:], hits[:1] + [dict(hits[1], gait="WALK")] + hits[2:]):
+                       [dict(hits[0], ms="100")] + hits[1:], hits[:1] + [dict(hits[1], gait="WALK")] + hits[2:],
+                       [dict(hits[0], primary=0, secondary=81)] + hits[1:], hits[:-1] + [dict(hits[-1], gear=0)]):
             with self.assertRaises(ValueError):
                 verify(broken)
 
+    def test_braking_boundary_keeps_only_confirmed_sprint_contacts(self):
+        before = dict(stage="SPRINT", sprint="true", prone="false", x="7.918")
+        late = dict(before, stage="STOP", x="8.278")
+        self.assertEqual("SPRINT", manual.contact_stage("RUN", late, before))
+        self.assertEqual("RUN", manual.contact_stage("RUN", dict(late, stage="DROP"), before))
+        for bad in (dict(late, sprint="false"), dict(late, prone="true"), dict(late, x="7.92")):
+            with self.assertRaises(ValueError):
+                manual.contact_stage("RUN", bad, before)
+        with self.assertRaises(ValueError):
+            manual.contact_stage("RUN", late, dict(before, sprint="false"))
+        with self.assertRaises(ValueError):
+            manual.contact_stage("STOP", late, before)
+        self.assertEqual("STOP", manual.contact_stage("STOP", dict(late, sprint="false"), late))
+
+    def test_sound_layers_reject_false_turns_missing_variants_and_duplicate_posture(self):
+        def event(stage, gait, primary, secondary, gear):
+            return stage, dict(gait=gait, surface="WOOD", primary=primary, secondary=secondary, gear=gear)
+        expected = [event("SLOW", "WALK", 50, 0, 10), event("WALK", "WALK", 94, 6, 47),
+                    event("BACK", "WALK", 94, 6, 47), event("CROUCH", "CROUCH", 100, 0, 30),
+                    event("TURN", "TURN", 100, 0, 45), event("REVERSE", "TURN", 100, 0, 45),
+                    event("LIE", "GEAR_SHIFT", 70, 0, 0), event("CRAWL", "CRAWL", 100, 0, 16),
+                    event("RISE", "GEAR_SHIFT", 70, 0, 0), event("RUN", "RUN", 100, 0, 50),
+                    event("DROP", "PRONE_DROP", 70, 0, 0), event("UP", "GEAR_SHIFT", 70, 0, 0),
+                    event("SPRINT", "RUN", 100, 0, 50), event("STOP", "STOP", 100, 0, 0)]
+        manual.verify_layers(expected)
+        for unexpected in ("SMALL", "LOOK", "RESET", "LOW_TURN", "TURN"):
+            with self.assertRaises(ValueError):
+                manual.verify_layers(expected + [event(unexpected, "TURN", 100, 0, 45)])
+        for changed in (expected[:-1], expected + [expected[6]], expected + [expected[10]],
+                        [event("SLOW", "WALK", 100, 0, 47)] + expected[1:],
+                        expected[:1] + [event("WALK", "WALK", 100, 0, 47)] + expected[2:],
+                        expected[:10] + [event("DROP", "GEAR_SHIFT", 70, 0, 0)] + expected[11:]):
+            with self.assertRaises(ValueError):
+                manual.verify_layers(changed)
+
     def test_silent_output_needs_real_pcm_and_every_contact_must_start(self):
-        stream = "stream\tstartNs\tcloseNs\tgain\tnonzero\tpeak\n1\t1\t9\t0\t3\t100\n"
+        stream = "stream\tstartNs\tcloseNs\tgain\tnonzero\tpeak\tstopped\n1\t1\t9\t0\t3\t100\t1\n"
+        (self.root / "interruptions.tsv").write_text("ns\tstream\tpreviousNs\tlastAudioNs\n3\t1\t2\t-1\n", encoding="utf-8")
         drains = "ns\tstream\town\tbatch\tageNs\toutcome\n" + "4\t1\t1\t1\t1\tSTARTED\n" * 12
         (self.root / "manual-contacts.tsv").write_text("seq\n" + "1\n" * 12, encoding="utf-8")
 
@@ -157,13 +195,54 @@ class ManualLauncherTest(unittest.TestCase):
             (self.root / "outputs.tsv").write_text(stats, encoding="utf-8")
             (self.root / "drains.tsv").write_text(playback, encoding="utf-8")
             with patch("builtins.print"):
-                manual.verify_jump_audio(self.root, 12, 0, 0, 12, 1)
+                manual.verify_contact_audio(self.root, 12, 0, 0, 12, 1)
 
         verify(stream, drains)
         for stats, playback in ((stream.replace("100", "0"), drains), (stream.replace("\t0\t", "\t1\t"), drains),
                                 (stream, drains.replace("STARTED", "EXPIRED", 1)), (stream, drains.replace("4", "10", 1))):
             with self.assertRaises(ValueError):
                 verify(stats, playback)
+
+    def test_stopped_poll_must_be_outside_actions_and_clear_of_last_audio(self):
+        outputs = [dict(stream="1", stopped=1, startNs=1, closeNs=900_000_000)]
+        drains = [dict(ns=200_000_000), dict(ns=500_000_000)]
+        before = dict(ns=100_000_000, stream="1", previousNs=25_000_000, lastAudioNs=-1)
+        after = dict(ns=800_000_000, stream="1", previousNs=700_000_000, lastAudioNs=550_000_000)
+        for ok in (before, after):
+            manual.verify_interruptions(outputs, drains, [ok])
+        for broken in ([], [dict(before, stream="2")], [dict(before, ns=0)], [dict(before, ns=300_000_000)],
+                       [dict(after, lastAudioNs=690_000_000)], [dict(after, lastAudioNs=710_000_000)]):
+            with self.assertRaises(ValueError):
+                manual.verify_interruptions(outputs, drains, broken)
+
+    def test_recording_vm_is_probed_without_launching_a_game_or_overriding_an_incompatible_vm(self):
+        with patch.object(manual.subprocess, "run") as probe, patch("builtins.print"):
+            probe.return_value.returncode = 0
+            flags = manual.recording_vm(Path("test-java"))
+            self.assertEqual(["-XX:+UseZGC", "-XX:+ZGenerational"], flags)
+            self.assertEqual(["test-java", *flags, "-Xmx128M", "-version"], probe.call_args.args[0])
+            probe.return_value.returncode = 1
+            self.assertEqual([], manual.recording_vm(Path("test-java")))
+
+    def test_font_assertion_and_other_crashes_fail_once_even_if_host_exits_cleanly(self):
+        assertion = b"Assertion Located At: imstb_truetype.h:1590\n"
+        for count, (content, message) in enumerate((
+                (assertion + b"at com.moulberry.axiom.editor.EditorUI.initFonts", "Axiom"),
+                (assertion, "code 1"), (b"other failure", "code 1"))):
+            root = self.root / str(count)
+            root.mkdir()
+            client = Mock(returncode=1)
+            client.poll.return_value = 1
+
+            def launch(*args, **kwargs):
+                kwargs["stdout"].write(content)
+                return client
+
+            with patch.object(manual.subprocess, "Popen", side_effect=launch) as run:
+                with self.assertRaisesRegex(ValueError, message):
+                    manual.run_client(root, ["local-java"], Mock(returncode=0), "sound")
+                self.assertEqual(1, run.call_count)
+                client.terminate.assert_not_called()
 
     def test_manual_guest_has_no_replay_timeout(self):
         child = Mock(returncode=0)

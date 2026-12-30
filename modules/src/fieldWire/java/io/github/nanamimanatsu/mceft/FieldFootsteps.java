@@ -3,6 +3,7 @@ package io.github.nanamimanatsu.mceft;
 import io.github.nanamimanatsu.mceft.audio.room.StepPaths;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
 import io.github.nanamimanatsu.mceft.audio.step.StepCadence;
+import io.github.nanamimanatsu.mceft.audio.step.StepMix;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import io.github.nanamimanatsu.mceft.environment.MapCourse;
 import io.github.nanamimanatsu.mceft.environment.RaidEnvironment;
@@ -73,7 +74,8 @@ public final class FieldFootsteps {
                 float gain = own ? 1 : (float) paths.gain(s.x(), s.y(), s.z(), t.x(), t.y(), t.z(), portals);
                 if (gain <= 0) continue;
                 long n = sequences.merge(listener, 1L, Long::sum);
-                var step = new StepChannel(listener.connection(), listener.subscription(), key.raid(), ms, n, surface, gait, gain, own);
+                var step = new StepChannel(listener.connection(), listener.subscription(), key.raid(), ms, n, surface,
+                        gait, gain, own, feet.cadence.mix().on(surface, gait));
                 out.add(new Delivery(listener, step, n, ms, surface, gait, gain, own));
             }
         }
@@ -90,6 +92,7 @@ public final class FieldFootsteps {
         public boolean own() { return step().own(); }
         public Surface surface() { return step().surface(); }
         public Gait gait() { return step().gait(); }
+        public StepMix mix() { return step().mix(); }
         public long elapsedMs() { return step().elapsedMs(); }
         public float gain() { return step().gain(); }
     }

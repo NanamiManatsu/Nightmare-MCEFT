@@ -81,9 +81,11 @@ public final class MotionBody {
 
     private double effectivePace(Carry carry) { return Math.min(pace, carry.walkLimit()); }
 
+    static final double PACE_SCALE = 6.4;
+
     // Project conversion to blocks/s at the current pace, posture and load.
     double groundSpeed(Carry carry) {
-        return 6.4 * (sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height));
+        return PACE_SCALE * (sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height));
     }
 
     /** Output is local displacement in blocks, before collisions. Call finish with actual contact. */

@@ -30,7 +30,14 @@ public final class StepMixer {
     private int active;
     private long lastMix;
 
-    private record Hit(float[] clip, float gain, boolean own, long time) {}
+    public static final String GEAR = "gear/move";
+    public static final String SHIFT = "gear/shift";
+    private static final float[] SILENT = new float[0];
+
+    // The walk equipment layer follows the foot by 100 ms in the same voice.
+    private static final int GEAR_DELAY = 4_800;
+    private record Hit(float[] clip, float[] secondary, float[] gear, int delay, StepMix mix,
+                       float gain, boolean own, long time) {}
 
     public StepMixer(SoundBank bank) { this(bank, System::nanoTime); }
 
@@ -43,17 +50,34 @@ public final class StepMixer {
         Arrays.setAll(voices, i -> new Voice());
     }
 
+    public static String briskKey(Surface surface) { return "steps/" + surface.key() + "/brisk"; }
+
+    public static String softKey(Surface surface) { return "steps/" + surface.key() + "/land_soft"; }
+
+    public static String secondaryKey(Surface surface, Gait gait) {
+        return gait == Gait.LAND ? softKey(surface) : briskKey(surface);
+    }
+
     public static String key(Surface surface, Gait gait) {
+        if (gait == Gait.GEAR_SHIFT) return SHIFT;
         return "steps/" + surface.key() + "/" + gait.name().toLowerCase(Locale.ROOT);
     }
 
     public void offer(Surface surface, Gait gait, long seed, double gain, boolean own) {
+        offer(surface, gait, seed, gain, own, StepMix.SINGLE);
+    }
+
+    /** A missing secondary layer stays silent. Never enqueue a substitute or an extra contact. */
+    public void offer(Surface surface, Gait gait, long seed, double gain, boolean own, StepMix mix) {
         if (!(gain >= 0 && gain <= 1)) throw new IllegalArgumentException("Invalid footstep gain");
         if (gain == 0) return;
-        float[] clip = bank.clip(key(surface, gait), seed);
-        if (clip.length == 0) return;
+        float[] clip = mix.primary() == 0 ? SILENT : bank.clip(key(surface, gait), seed);
+        float[] secondary = mix.secondary() == 0 ? SILENT : bank.clip(secondaryKey(surface, gait), seed);
+        if (clip.length == 0 && secondary.length == 0) return;
         var queue = own ? ownSteps : otherSteps;
-        var hit = new Hit(clip, (float) gain, own, clock.getAsLong());
+        var gear = mix.gear() == 0 ? SILENT : bank.clip(GEAR, seed);
+        int delay = gear.length == 0 || gait == Gait.TURN ? 0 : GEAR_DELAY;
+        var hit = new Hit(clip, secondary, gear, delay, mix, (float) gain, own, clock.getAsLong());
         if (!queue.offer(hit)) {
             Hit evicted = queue.poll();
             if (evicted != null && observer != null)
@@ -83,7 +107,7 @@ public final class StepMixer {
             for (int j = active - 1; j >= 0; j--) {
                 var voice = voices[j];
                 steps += voice.sample();
-                if (voice.index == voice.clip.length) {
+                if (voice.index == voice.length) {
                     voices[j] = voices[--active];
                     voices[active] = voice;
                 }
@@ -116,14 +140,22 @@ public final class StepMixer {
     }
 
     private static final class Voice {
-        private float[] clip;
-        private int index;
+        private float[] clip, secondary, gear;
+        private int index, length, gearDelay;
+        private float primaryGain, secondaryGain, gearGain;
         private float priority, gain, smoothing, filtered;
 
-        float priority() { return priority * (1 - (float) index / clip.length); }
+        float priority() { return priority * (1 - (float) index / length); }
 
         void start(Hit hit) {
             clip = hit.clip;
+            secondary = hit.secondary;
+            gear = hit.gear;
+            gearDelay = hit.delay;
+            primaryGain = hit.mix.primary() / 100f;
+            secondaryGain = hit.mix.secondary() / 100f;
+            gearGain = hit.mix.gear() / 100f;
+            length = Math.max(clip.length, Math.max(secondary.length, gearDelay + gear.length));
             index = 0;
             gain = hit.gain;
             priority = hit.own ? 2 + gain : gain;
@@ -132,7 +164,11 @@ public final class StepMixer {
         }
 
         float sample() {
-            float value = clip[index++];
+            int i = index++;
+            float value = i < clip.length ? clip[i] * primaryGain : 0;
+            if (i < secondary.length) value += secondary[i] * secondaryGain;
+            int g = i - gearDelay;
+            if (g >= 0 && g < gear.length) value += gear[g] * gearGain;
             if (smoothing == 1) return value * gain;
             filtered += smoothing * (value - filtered);
             return filtered * gain;

@@ -11,6 +11,7 @@ import io.github.nanamimanatsu.mceft.audio.WeatherRoute;
 import io.github.nanamimanatsu.mceft.audio.output.OpenAlOutput;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
 import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
+import io.github.nanamimanatsu.mceft.audio.step.StepMix;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
@@ -23,6 +24,7 @@ import net.neoforged.fml.loading.FMLPaths;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -65,12 +67,16 @@ final class AudioPreviewCommands {
     }
 
     static String status() {
-        int steps = 0;
+        var required = new HashSet<String>();
+        required.add(StepMixer.GEAR);
         for (Surface surface : Surface.values()) {
             if (surface == Surface.GENERIC) continue;
-            for (Gait gait : Gait.values()) if (hasStep(surface, gait)) steps++;
+            for (Gait gait : Gait.values()) required.add(StepMixer.key(surface, gait));
+            if (surface != Surface.SWAMP) required.add(StepMixer.briskKey(surface));
+            if (surface.softLanding()) required.add(StepMixer.softKey(surface));
         }
-        return bank.count() + " 个文件 · 脚步 " + steps + "/" + (Surface.values().length - 1) * Gait.values().length
+        long steps = required.stream().filter(bank::has).count();
+        return bank.count() + " 个文件 · 脚步 " + steps + "/" + required.size()
                 + " 组 · 环境 " + WeatherRoute.layerCount(bank) + " 层 · 喘息 " + (bank.has("breath/low") ? "有" : "缺")
                 + (bank.warnings().isEmpty() ? "" : " · " + bank.warnings().size() + " 条警告，见日志");
     }
@@ -161,8 +167,12 @@ final class AudioPreviewCommands {
     }
 
     static boolean step(Surface surface, Gait gait, long sequence, double gain, boolean own) {
+        return step(surface, gait, sequence, gain, own, StepMix.SINGLE);
+    }
+
+    static boolean step(Surface surface, Gait gait, long sequence, double gain, boolean own, StepMix mix) {
         if (ambience == null || !PLAYER.active()) return false;
-        ambience.step(surface, gait, sequence, gain, own);
+        ambience.step(surface, gait, sequence, gain, own, mix);
         return true;
     }
 

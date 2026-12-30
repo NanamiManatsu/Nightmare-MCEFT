@@ -143,8 +143,11 @@ class SoundBankTest {
         Files.writeString(root.resolve("index.tsv"), table);
         assertEquals(0, SoundBank.load(active).count());
         var bank = SoundBank.loadPack(active);
-        assertEquals(4, bank.count());
-        assertEquals(5, bank.keys().size());
+        assertEquals(6, bank.count());
+        assertEquals(8, bank.keys().size());
+        assertEquals(.0078125f, bank.clip("steps/garbage_metal/crawl", 0)[0]);
+        assertSame(bank.clip("steps/wood/crawl", 0), bank.clip("steps/wood_thick/crawl", 0));
+        assertEquals(.015625f, bank.clip("steps/concrete/prone_drop", 0)[0]);
         assertTrue(bank.warnings().isEmpty());
         assertEquals(.175f, bank.clip("steps/concrete/crawl", 0)[0]);
         assertEquals(.35f, bank.clip("steps/concrete/crawl", 1)[0]);
@@ -157,6 +160,83 @@ class SoundBankTest {
         assertEquals(-.25f, bank.clip("steps/wood_thin/crawl", 1)[0]);
     }
 
+    @Test void approvedActiveAliasesVerifyTheBytesAndDoNotInheritUiGainOrCountTwice() throws Exception {
+        var active = Files.createDirectory(root.resolve("active"));
+        byte[] bytes = pcm(48000, 1, 8192);
+        put("active/samples/gear_stereo22.wav", bytes);
+        Files.writeString(active.resolve("sounds.tsv"), "ui/drag\tsamples/gear_stereo22.wav\t1.35\n");
+        String sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        String entry = "footsteps/audio/sounds/gear_stereo22.wav\tactive/samples/gear_stereo22.wav\t" + sha;
+        Files.writeString(root.resolve("index.tsv"), entry);
+        var bank = SoundBank.loadPack(active);
+        assertEquals(1, bank.count());
+        assertTrue(bank.warnings().isEmpty());
+        assertEquals(.3375f, bank.clip("ui/drag", 0)[0]);
+        assertEquals(.25f, bank.clip("gear/move", 0)[0]);
+        for (var bad : java.util.List.of(entry.replace(sha, "a".repeat(64)),
+                entry.replace("active/samples/", "active/../samples/"),
+                entry.replace("active/samples/gear_stereo22", "active/samples/gear_stereo21"))) {
+            Files.writeString(root.resolve("index.tsv"), bad);
+            var rejected = SoundBank.loadPack(active);
+            assertFalse(rejected.has("gear/move"));
+            assertTrue(rejected.has("ui/drag"));
+            assertFalse(rejected.warnings().isEmpty());
+        }
+    }
+
+    @Test void movementLayersKeepTheirOwnRecordingsAndGains() throws Exception {
+        var active = Files.createDirectory(root.resolve("active"));
+        String rows = reserved(root, "sounds/run_wood_01", 16384)
+                + reserved(root, "sounds/run_wood_11", 8192)
+                + reserved(root, "sounds/gear_stereo1", 16384)
+                + reserved(root, "sounds/gear_fast_stereo11", 8192)
+                + reserved(root, "sounds/gear_vault_stereo1", 1024)
+                + reserved(root, "sounds/soil_bodydrop_01", 4096);
+        Files.writeString(root.resolve("index.tsv"), rows);
+        var bank = SoundBank.loadPack(active);
+        assertTrue(bank.warnings().isEmpty());
+        assertEquals(4, bank.count());
+        assertEquals(.34f, bank.clip("steps/wood/brisk", 1)[0]);
+        assertEquals(.5f, bank.clip("gear/move", 0)[0]);
+        assertEquals(.25f, bank.clip("gear/shift", 0)[0]);
+        assertEquals(.125f, bank.clip("steps/soil/prone_drop", 0)[0]);
+        assertEquals(.125f, bank.clip("steps/swamp/prone_drop", 0)[0]);
+        assertFalse(bank.has("steps/wood/run"));
+        assertFalse(bank.has("steps/swamp/brisk"));
+        put("active/steps/wood/brisk.wav", pcm(48000, 1, 4096));
+        assertEquals(.125f, SoundBank.loadPack(active).clip("steps/wood/brisk", 1)[0]);
+    }
+
+    @Test void surfaceReferencesAreSpecificAndNeverReplaceCustomKeys() throws Exception {
+        var active = Files.createDirectory(root.resolve("active"));
+        String rows = reserved(root, "sounds/stop_asphalt_01", 8192)
+                + reserved(root, "sounds/sprint_asphalt_03", 4096)
+                + reserved(root, "sounds/swamp_walk_06", 4096)
+                + reserved(root, "sounds/prone_metal_thin_01", 2048)
+                + reserved(root, "sounds/prone_metal_thin1", 1024)
+                + reserved(root, "sounds/walk_wood_12", 512)
+                + reserved(root, "sounds/vault_land_wood_thick_20_01", 16384)
+                + reserved(root, "sounds/vault_land_plastic_03", 8192);
+        Files.writeString(root.resolve("index.tsv"), rows);
+        var bank = SoundBank.loadPack(active);
+        assertTrue(bank.warnings().isEmpty());
+        assertEquals(.17f, bank.clip("steps/concrete/stop", 0)[0]);
+        assertEquals(.085f, bank.clip("steps/concrete/run", 0)[0]);
+        assertFalse(bank.has("steps/asphalt/run"));
+        assertEquals(.085f, bank.clip("steps/swamp/crouch", 0)[0]);
+        assertEquals(.0625f, bank.clip("steps/metal_thin/crawl", 0)[0]);
+        assertEquals(.03125f, bank.clip("steps/garbage_metal/crawl", 0)[0]);
+        assertTrue(bank.has("steps/wood_thick/crouch"));
+        assertFalse(bank.has("steps/wood_thick/walk"));
+        assertSame(bank.clip("steps/wood/land_soft", 0), bank.clip("steps/wood_thick/land_soft", 0));
+        assertEquals(.5f, bank.clip("steps/wood/land_soft", 0)[0]);
+        assertEquals(.25f, bank.clip("steps/plastic/land_soft", 0)[0]);
+        put("active/samples/custom.wav", pcm(48000, 1, 8192));
+        Files.writeString(active.resolve("sounds.tsv"), "steps/concrete/run\tsamples/custom.wav\t0.5\n");
+        var custom = SoundBank.loadPack(active);
+        assertEquals(.125f, custom.clip("steps/concrete/run", 1)[0]);
+    }
+
     @Test void takeoffsUseExactSurfaceGroupsAndExplicitKeysWin() throws Exception {
         var active = Files.createDirectory(root.resolve("active"));
         var table = reserved(root, "sounds/jump_concrete1", 8192)
@@ -167,8 +247,9 @@ class SoundBankTest {
                 + reserved(root, "sounds/jump_metal_thin_010", 256);
         Files.writeString(root.resolve("index.tsv"), table);
         var bank = SoundBank.loadPack(active);
-        assertEquals(4, bank.count());
-        assertEquals(5, bank.keys().size());
+        assertEquals(5, bank.count());
+        assertEquals(6, bank.keys().size());
+        assertEquals(.009375f, bank.clip("steps/garbage_metal/jump", 0)[0]);
         assertEquals(.15f, bank.clip("steps/concrete/jump", 0)[0]);
         assertEquals(.1f, bank.clip("steps/whole_glass/jump", 0)[0]);
         assertEquals(.3f, bank.clip("steps/metal_thin/jump", 0)[0]);
@@ -187,7 +268,7 @@ class SoundBankTest {
         var bank = SoundBank.loadPack(active);
         assertEquals(1, bank.count());
         assertEquals(3, bank.warnings().size());
-        assertEquals(Set.of("steps/wood/crawl", "steps/wood_thin/crawl"), bank.keys());
+        assertEquals(Set.of("steps/wood/crawl", "steps/wood_thin/crawl", "steps/wood_thick/crawl"), bank.keys());
         assertFalse(bank.has("steps/grass/crawl"));
         assertFalse(bank.has("steps/glass/crawl"));
     }

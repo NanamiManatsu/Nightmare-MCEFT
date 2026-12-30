@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 import static io.github.nanamimanatsu.mceft.audio.step.Surface.*;
 
-/** Positive list for the local recording index. Body drops, mud and unconfirmed variants stay inactive. */
+/** Only named variants from the local index. Ambiguous material bindings stay inactive. */
 final class MovementRecordings {
     private static final Pattern HASH = Pattern.compile("[a-f0-9]{64}");
     private static final Map<String, Map<String, Float>> SOURCES = new HashMap<>();
@@ -53,6 +53,97 @@ final class MovementRecordings {
         jump(GARBAGE, "jump_garbage_", 8);
         jump(TILE, "jump_tile_", 3);
         jump(SLATE, "jump_slate_", 2);
+
+        brisk(CONCRETE, "run_concrete", 6);
+        brisk(ASPHALT, "run_asphalt_", 8);
+        brisk(GRAVEL, "run_gravel_", 8);
+        brisk(SNOW, "snow_run_", 8);
+        brisk(GLASS, "run_glass_", 5);
+        brisk(WHOLE_GLASS, "run_whole_glass_", 12);
+        brisk(GRASS, "run2_grasslow_", 8);
+        brisk(METAL, "run_metal", 6);
+        brisk(METAL_THIN, "run_metal_thin_", 19);
+        brisk(WOOD, "run_wood_", 10);
+        brisk(WOOD_THIN, "run_wood_thin_", 12);
+        brisk(SOIL, "soil_run_", 8);
+        brisk(PUDDLE, "run_puddle_", 9);
+        brisk(PLASTIC, "run_plastic_", 16);
+        brisk(GARBAGE, "run_garbage_", 15);
+        brisk(TILE, "run_tile_", 12);
+        brisk(SLATE, "run_slate_", 10);
+
+        drop(CONCRETE, "bodydrop_concrete", 2);
+        drop(ASPHALT, "bodydrop_asphalt_", 3);
+        drop(GRAVEL, "bodydrop_gravel_", 2);
+        drop(SNOW, "snow_bodydrop_", 3);
+        drop(GLASS, "bodydrop_glass_", 1);
+        drop(GLASS, "body_drop_glass_", 2);
+        drop(WHOLE_GLASS, "body_drop_whole_glass_", 5);
+        drop(GRASS, "bodydrop_grasslow_", 3);
+        drop(METAL, "body_drop_metal_", 5);
+        drop(METAL_THIN, "body_drop_metal_thin_", 5);
+        drop(WOOD, "body_drop_wood_", 4);
+        drop(WOOD, "bodydrop_wood_", 1);
+        drop(WOOD_THIN, "body_drop_wood_thin_", 4);
+        drop(SOIL, "soil_bodydrop_", 1);
+        drop(SWAMP, "soil_bodydrop_", 1);
+        drop(PUDDLE, "bodydrop_puddle_", 2);
+        drop(PLASTIC, "body_drop_plastic_", 5);
+        drop(GARBAGE, "body_drop_garbage_", 6);
+        drop(TILE, "body_drop_tile_", 4);
+        drop(TILE, "bodydrop_tile_", 2);
+        drop(SLATE, "bodydrop_slate_", 2);
+        // Shared banks are explicit. Thick wood has a separate low-stance set, and
+        // the sheet-metal debris uses different crawl recordings from thin metal.
+        crawl(WOOD_THICK, "prone_wood", 6, 1);
+        jump(WOOD_THICK, "jump_wood_", 6);
+        drop(WOOD_THICK, "bodydrop_wood_", 1);
+        brisk(WOOD_THICK, "run_wood_", 10);
+        add(WOOD_THICK, Gait.WALK, "walk_wood_", 6, .68f);
+        add(WOOD_THICK, Gait.RUN, "sprint_wood_", 6, .68f);
+        add(WOOD_THICK, Gait.STOP, "stop_wood_", 6, .68f);
+        add(WOOD_THICK, Gait.LAND, "landing_wood_", 6, 1);
+        add(WOOD_THICK, Gait.TURN, "turn_wood_", 5, .45f);
+        range(StepMixer.key(WOOD_THICK, Gait.CROUCH), "sounds", "walk_wood_", 12, 17, .68f);
+
+        crawl(GARBAGE_METAL, "prone_metal_thin", 6, 1);
+        jump(GARBAGE_METAL, "jump_proflist_", 5);
+        drop(GARBAGE_METAL, "bodydrop_proflist_", 2);
+        brisk(GARBAGE_METAL, "run_proflist_", 10);
+        add(GARBAGE_METAL, Gait.WALK, "walk_proflist_", 6, .68f);
+        add(GARBAGE_METAL, Gait.CROUCH, "walk_proflist_", 6, .68f);
+        add(GARBAGE_METAL, Gait.RUN, "sprint_proflist_", 6, .68f);
+        add(GARBAGE_METAL, Gait.STOP, "stop_proflist_", 2, .68f);
+        add(GARBAGE_METAL, Gait.LAND, "landing_proflist_", 5, 1);
+        add(GARBAGE_METAL, Gait.TURN, "turn_proflist_", 5, .45f);
+
+        add(SWAMP, Gait.CROUCH, "swamp_walk_", 6, .68f);
+        add(CONCRETE, Gait.STOP, "stop_asphalt_", 6, .68f);
+        add(CONCRETE, Gait.RUN, "sprint_asphalt_", 6, .68f);
+        // Asphalt omits variation 03 in its sprint bank. Concrete includes it.
+        add(ASPHALT, Gait.RUN, "sprint_asphalt_", 2, .68f);
+        range(StepMixer.key(ASPHALT, Gait.RUN), "sounds", "sprint_asphalt_", 4, 6, .68f);
+        range(StepMixer.key(ASPHALT, Gait.RUN), "sounds", "sprint_asphalt_", 8, 8, .68f);
+        // The landing event explicitly refers to these clips for low passive drops.
+        soft(CONCRETE, "concrete");
+        soft(METAL, "metal_thick");
+        soft(WOOD, "wood_thick");
+        soft(SOIL, "soil");
+        soft(GRASS, "grasslow");
+        soft(ASPHALT, "asphalt");
+        soft(GLASS, "broke_glass");
+        soft(GRAVEL, "gravel");
+        soft(METAL_THIN, "metal_thin");
+        soft(PUDDLE, "puddle");
+        soft(SLATE, "slate");
+        soft(TILE, "tile");
+        soft(WOOD_THICK, "wood_thick");
+        soft(SWAMP, "swamp");
+        soft(GARBAGE_METAL, "metal_thin");
+        soft(PLASTIC, "plastic");
+        soft(WOOD_THIN, "wood_thin");
+        add(StepMixer.GEAR, "sounds", "gear_stereo", 34, 1);
+        add(StepMixer.SHIFT, "sounds", "gear_fast_stereo", 11, 1);
     }
 
     private static void crawl(Surface surface, String stem, int count, float gain) {
@@ -63,18 +154,46 @@ final class MovementRecordings {
         add(surface, Gait.JUMP, stem, count, surface == WHOLE_GLASS ? .8f : .6f);
     }
 
+    private static void brisk(Surface surface, String stem, int count) {
+        // Keep up to six variations per speed like the active walking groups.
+        add(StepMixer.briskKey(surface), "sounds", stem, Math.min(count, 6), surface == SNOW ? .6f : .68f);
+    }
+
+    private static void drop(Surface surface, String stem, int count) {
+        add(surface, Gait.PRONE_DROP, stem, count, 1);
+    }
+
+    private static void soft(Surface surface, String stem) {
+        String name = "vault_land_" + stem + (surface == PLASTIC ? "_" : "_20_");
+        add(StepMixer.softKey(surface), "sounds", name, 3, 1);
+    }
+
     private static void add(Surface surface, Gait gait, String stem, int count, float gain) {
         String folder = gait == Gait.CRAWL && surface == CONCRETE ? "pronesoundbank" : "sounds";
-        for (int i = 1; i <= count; i++) {
+        add(StepMixer.key(surface, gait), folder, stem, count, gain);
+    }
+
+    private static void add(String key, String folder, String stem, int count, float gain) {
+        range(key, folder, stem, 1, count, gain);
+    }
+
+    private static void range(String key, String folder, String stem, int first, int last, float gain) {
+        for (int i = first; i <= last; i++) {
             String number = stem.endsWith("_") && i < 10 ? "0" + i : Integer.toString(i);
             String name = "footsteps/audio/" + folder + "/" + stem + number + ".wav";
-            SOURCES.computeIfAbsent(name, k -> new TreeMap<>()).put(StepMixer.key(surface, gait), gain);
+            SOURCES.computeIfAbsent(name, k -> new TreeMap<>()).put(key, gain);
         }
     }
 
-    record Selection(String name, String hash, Map<String, Float> gains) {}
+    // Only the unchanged historical manifest assigns the brisk set to concrete sprint.
+    // Hand-authored packs and explicit replacements always keep their bindings.
+    static boolean historicalTable(String digest) {
+        return digest.equals("f3aa28820a56e19251be97eef5c40f803f35633fef5a342d7979f3bb9ffbe15a");
+    }
 
-    static Collection<Selection> select(String index, Set<String> provided, Consumer<String> warn) {
+    record Selection(String name, String hash, String active, Map<String, Float> gains) {}
+
+    static Collection<Selection> select(String index, Consumer<String> warn) {
         // Sort by the original clip name. Reordering rows or renaming a content hash must not change selection.
         var selected = new TreeMap<String, Selection>();
         for (var it = index.lines().iterator(); it.hasNext();) {
@@ -83,15 +202,16 @@ final class MovementRecordings {
             String[] fields = line.split("\t", 3);
             var keys = SOURCES.get(fields[0]);
             if (keys == null) continue;
+            // Some approved recordings are already in the active bank for another action.
+            String sample = "samples/" + fields[0].substring(fields[0].lastIndexOf('/') + 1);
+            boolean active = fields.length == 3 && fields[1].equals("active/" + sample);
             if (fields.length != 3 || !HASH.matcher(fields[2]).matches()
-                    || !fields[1].equals("reserve/" + fields[2] + ".wav")) {
+                    || !active && !fields[1].equals("reserve/" + fields[2] + ".wav")) {
                 warn.accept("动作录音索引无效 " + fields[0]);
                 continue;
             }
-            var gains = new TreeMap<>(keys);
-            gains.keySet().removeAll(provided);
-            if (!gains.isEmpty() && selected.putIfAbsent(fields[0],
-                    new Selection(fields[0], fields[2], gains)) != null) {
+            if (selected.putIfAbsent(fields[0],
+                    new Selection(fields[0], fields[2], active ? sample : null, keys)) != null) {
                 warn.accept("重复的动作录音 " + fields[0]);
             }
         }

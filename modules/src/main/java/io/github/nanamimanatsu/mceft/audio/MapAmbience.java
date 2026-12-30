@@ -3,6 +3,7 @@ package io.github.nanamimanatsu.mceft.audio;
 import io.github.nanamimanatsu.mceft.audio.room.RoomScene;
 import io.github.nanamimanatsu.mceft.audio.step.Gait;
 import io.github.nanamimanatsu.mceft.audio.step.StepMixer;
+import io.github.nanamimanatsu.mceft.audio.step.StepMix;
 import io.github.nanamimanatsu.mceft.audio.step.Surface;
 import io.github.nanamimanatsu.mceft.environment.RaidEnvironment;
 
@@ -54,7 +55,11 @@ public final class MapAmbience {
     }
 
     public void step(Surface surface, Gait gait, long sequence, double gain, boolean own) {
-        if (playerGain > 0) steps.offer(surface, gait, sequence, gain, own);
+        step(surface, gait, sequence, gain, own, StepMix.SINGLE);
+    }
+
+    public void step(Surface surface, Gait gait, long sequence, double gain, boolean own, StepMix mix) {
+        if (playerGain > 0) steps.offer(surface, gait, sequence, gain, own, mix);
     }
 
     /** Reuse the same 20 ms array. The caller copies it into an output buffer before asking for more. */

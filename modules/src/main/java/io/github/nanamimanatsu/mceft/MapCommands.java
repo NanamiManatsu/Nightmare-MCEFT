@@ -149,8 +149,7 @@ final class MapCommands {
                     + (indoors ? " · 室外声传入 " + Math.round(exposure * 100) + "%" : " · 室外直听");
         }
         var last = MAP.latestSelf();
-        String contact = last == null ? "" : " · 最近落脚 " + StepMixer.key(last.surface(), last.gait())
-                + (AudioPreviewCommands.hasStep(last.surface(), last.gait()) ? "" : "（缺少采样）");
+        String contact = last == null ? "" : " · 最近落脚 " + MapHud.contact(last, AudioPreviewCommands.loadedBank());
         mc.player.displayClientMessage(Component.literal(location + " · " + directions(state) + acoustic + contact), false);
         return 1;
     }
@@ -229,7 +228,7 @@ final class MapCommands {
         }
 
         for (var step = MAP.pollStep(sample.elapsedMs()); step != null; step = MAP.pollStep(sample.elapsedMs())) {
-            AudioPreviewCommands.step(step.surface(), step.gait(), step.sequence(), step.gain() * gain(step.surface()), step.own());
+            AudioPreviewCommands.step(step.surface(), step.gait(), step.sequence(), step.gain() * gain(step.surface()), step.own(), step.mix());
         }
 
         var progress = state.progress();

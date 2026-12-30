@@ -81,7 +81,7 @@
 
 [M3 回保收件](pack-returns.md)核对分件预览、截止时拒收、满仓领取及重启后的强制整理。
 
-[M3 C31 单人试走](manual-field.md)使用个人键位在本机整合包副本自由走动、开包、查看纸图并自行结束。
+[M3 C31 单人试走](manual-field.md)使用个人键位在本机整合包副本自由走动、开包、查看纸图并自行结束。[动作声音对照](manual-field.md#动作声音对照)覆盖静止转向、变速、变姿、制动和轻落地。
 
 [M3 C32 受阻时中断](raid-blocked-restart.md)复核双点堵塞、备用点缺地面、重启和按角色恢复。
 
@@ -329,11 +329,11 @@ OpenAL 设备测试沿用 `MCEFT_TEST_OPENAL`。流式播放使用 3 个各 20 �
 
 ## 实际脚步与本地采样
 
-用同版开发服和一个客户端，先核对[声音库](../modules/README.md#本地音效和私用构建)与[接触面标注](../modules/map-editor.md#标注接触面)。执行 `/mceft enter` 和 `/mceft map join depot`。用 `/mceft audio status` 核对采样数，`/mceft map status` 查看最近落脚。
+用同版开发服和一个客户端，先核对[声音库](../modules/README.md#本地音效和私用构建)与[接触面标注](../modules/map-editor.md#标注接触面)。执行 `/mceft enter` 和 `/mceft map join depot`。用 `/mceft audio status` 核对采样数，`/mceft map status` 查看最近落脚各层的采样名、混音百分比和缺样标记。
 
 | 检查 | 预期 |
 | --- | --- |
-| 常规包、私用包、无素材、损坏单项 | 常规包中无声音文件。私用包读 active，仅按索引补充[爬行录音](crawl-audio.md)。无库时提示并保持静音。坏文件在日志可定位，不影响其他录音 |
+| 常规包、私用包、无素材、损坏单项 | 常规包中无声音文件。私用包读 active，按索引补充[动作录音](../docs/research/19-steps-and-recordings.md#动作与地表复核)。无库时提示并保持静音。坏文件在日志可定位，不影响其他录音 |
 | 从石面走到木板、标注沥青和金属 | 接触面跟随实际踩到的位置。悬空不发步声，顶墙不重复触发，跳落只触发一次落地 |
 | 蹲行、冲刺后停下、转身、先转步行再停下 | 对应 crouch、run、stop、turn。转步行后不再触发急停 |
 | `/mceft map step wood walk` 和 `/mceft map gain wood 0` | 该地表本机静音，改回 100 恢复。缺文件时显示缺失的键，不用其他音替代 |

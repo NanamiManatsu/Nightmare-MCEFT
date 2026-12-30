@@ -76,8 +76,8 @@ public final class ManualClient {
         binding = next;
         var receiver = new FieldFootsteps.Receiver(next.connection(), next.token(), next.actor(), next.raid(),
                 next.dimension(), 0, false, true);
-        ear = check != null && check.jump != null
-                ? new FieldPlayback(receiver, check.jump.audio) : new FieldPlayback(receiver);
+        ear = check != null && check.audio != null
+                ? new FieldPlayback(receiver, check.audio) : new FieldPlayback(receiver);
     }
 
     private void update(Update next) {
@@ -92,6 +92,7 @@ public final class ManualClient {
         view = next;
         if (check != null && check.motion != null && next.cue() == CROSS) check.motion.mark("receive", next);
         if (check != null && check.jump != null && next.cue() == CROSS) check.jump.record(next, "receive", 0, 0);
+        if (check != null && check.sound != null && next.cue() == CROSS) check.sound.record(next);
         if (next.cue() == CROSS && input != null)
             path.accept(next.ms(), System.nanoTime(), new Vec3(next.x(), next.y(), next.z()), next.gauges().jump());
         else path.clear();
@@ -107,8 +108,8 @@ public final class ManualClient {
         var mc = Minecraft.getInstance();
         if (ear != null && here(mc) && input != null && view.cue() == CROSS) {
             ear.update(mc);
-            if (ear.receive(sound.contact(), view.ms()) && check != null && check.jump != null)
-                check.jump.heard(sound.contact());
+            if (ear.receive(sound.contact(), view.ms()) && check != null && check.audio != null)
+                check.heard(sound.contact());
         }
     }
 
@@ -249,8 +250,8 @@ public final class ManualClient {
         var c = active;
         if (c == null || player != FieldPilot.local || !FieldInput.owns()) return false;
         if (c.input.paused() || Minecraft.getInstance().screen != null || !Double.isFinite(x) || !Double.isFinite(y)) return true;
-        // Only the automated jump replay owns look input along its narrow, fixed test lane.
-        if (c.check != null && c.check.jump != null) return true;
+        // Isolate the two scripted lanes from real cursor motion. Middle-look still uses its normal dispatcher.
+        if (c.check != null && c.check.audio != null && !c.keys.looking()) return true;
         var a = c.keys.mouse(x, y);
         if (c.keys.looking()) c.head.turn(a.yaw() * .15, a.pitch() * .15, player.isSprinting(), player.getXRot());
         else {

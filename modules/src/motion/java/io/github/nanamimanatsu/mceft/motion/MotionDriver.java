@@ -28,11 +28,13 @@ public final class MotionDriver {
             Posture posture;
             if (lateral.phase() != Lateral.Phase.FREE) posture = Posture.EXCLUDED;
             else if (body.prone()) posture = Posture.PRONE;
-            else posture = body.height() < .99 ? Posture.CROUCHED : Posture.UPRIGHT;
+            else posture = body.height() < .11 ? Posture.CROUCHED : Posture.UPRIGHT;
             var drive = input.forward() == 0 && input.right() == 0
                     ? StepCadence.Drive.RELEASED : StepCadence.Drive.HELD;
             return new StepCadence.Sample(feet.x, feet.y, feet.z, bodyYaw, ground, body.sprint(), posture,
-                    drive, baseYaw, traversal.phase() == Traversal.Phase.JUMP);
+                    drive, baseYaw, traversal.phase() == Traversal.Phase.JUMP,
+                    Math.clamp(horizontalSpeed / MotionBody.PACE_SCALE, 0, body.sprint() ? 1 : body.walkSpeed()),
+                    body.height());
         }
     }
 

@@ -1,5 +1,7 @@
 package io.github.nanamimanatsu.fieldprobe;
 
+import io.github.nanamimanatsu.mceft.FieldAudioTrace;
+import io.github.nanamimanatsu.mceft.FieldFootsteps;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.Button;
@@ -18,9 +20,13 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Opt-in check of the real manual dispatcher. Does not invoke server movement or change coordinates. */
 final class ManualCheck {
-    private enum Mode { IDLE, EXIT, DISCONNECT, MOTION, JUMP, DRAG }
+    private enum Mode { IDLE, EXIT, DISCONNECT, MOTION, JUMP, DRAG, SOUND }
     final ManualMotionCheck motion;
     final ManualJumpCheck jump;
+    final ManualSoundCheck sound;
+    final FieldAudioTrace audio;
+    private final long audioClockMs;
+    private final StringBuilder contacts = new StringBuilder("ms\tseq\tsurface\tgait\town\tgain\tprimary\tsecondary\tgear\n");
     private final ManualDragCheck drag;
     private final Path dir;
     private final Mode mode;
@@ -34,6 +40,18 @@ final class ManualCheck {
         motion = mode == Mode.MOTION ? new ManualMotionCheck() : null;
         jump = mode == Mode.JUMP ? new ManualJumpCheck() : null;
         drag = mode == Mode.DRAG ? new ManualDragCheck() : null;
+        sound = mode == Mode.SOUND ? new ManualSoundCheck() : null;
+        audioClockMs = java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime();
+        audio = jump != null || sound != null
+                ? new FieldAudioTrace(System.nanoTime(), System.getProperty("mceft.devAudio") != null) : null;
+    }
+
+    void heard(FieldFootsteps.Contact hit) {
+        var mix = hit.mix();
+        contacts.append(hit.elapsedMs()).append('\t').append(hit.sequence()).append('\t')
+                .append(hit.surface()).append('\t').append(hit.gait()).append('\t')
+                .append(hit.own()).append('\t').append(hit.gain()).append('\t')
+                .append(mix.primary()).append('\t').append(mix.secondary()).append('\t').append(mix.gear()).append('\n');
     }
 
     static ManualCheck requested(Path dir) {
@@ -104,9 +122,10 @@ final class ManualCheck {
             else if (stage == 0 && last >= 12_000 && switch (mode) {
                 case MOTION -> motion.advance(view);
                 case JUMP -> jump.advance(mc, view);
+                case SOUND -> sound.advance(mc, view);
                 default -> false;
             }) {
-                mark(mc, motion != null ? "motion" : "jump", false);
+                mark(mc, mode.name().toLowerCase(java.util.Locale.ROOT), false);
                 tap(GLFW_KEY_F8);
                 stage++;
             } else if (stage == 1) {
@@ -193,6 +212,14 @@ final class ManualCheck {
                 && mc.player.getMainHandItem().getCount() == 11, "manual home restoration");
         if (motion != null) motion.save(dir);
         if (jump != null) jump.save(dir);
+        if (audio != null) try {
+            Files.writeString(dir.resolve("manual-contacts.tsv"), contacts, StandardOpenOption.CREATE_NEW);
+            if (sound != null) sound.save(dir);
+            Files.writeString(dir.resolve("audio-uptime-ms.txt"), Long.toString(audioClockMs), StandardOpenOption.CREATE_NEW);
+            audio.save(dir);
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
         mark(mc, "home", true);
         PeerClient.leave(mc);
     }
