@@ -191,7 +191,7 @@ public final class ManualClient {
         book.update(view.navigation(), p.getYRot(), keys);
         var frame = keys.sample(input.time());
         if (input.takeInterruption() || leave || input.paused() || bag) frame = MotionInput.STOP;
-        send(leave ? Op.LEAVE : Op.SAMPLE, frame);
+        send(leave ? Op.LEAVE : bag ? Op.BAG : Op.SAMPLE, frame);
         if (check != null && check.motion != null) check.motion.mark("tick", view);
     }
 

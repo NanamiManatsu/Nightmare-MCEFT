@@ -273,6 +273,25 @@ def verify_jump_audio(client, accepted, missing, muted, queued, streams):
     print(f"Started {queued} contacts. Peak {max(int(r['peak']) for r in outputs)}, device gain 0.")
 
 
+def verify_drag(db, player):
+    """The same three instances must leave the field exactly once at the confirmed cells."""
+    rows = list(db.execute("""
+        SELECT m.carried_before, i.template, i.place, i.x, i.y, i.rotation, i.charge,
+               i.version - m.item_before, parent.template, parent.place
+        FROM carry_moves m JOIN participants p ON p.id=m.actor JOIN items i ON i.id=m.item
+        JOIN items parent ON parent.id=i.parent JOIN pmc_items f ON f.item=i.id AND f.actor=p.id
+        JOIN profiles h ON h.player=p.player AND h.equipment=parent.root
+        WHERE p.player=? AND i.parent=m.destination AND m.place=i.place AND m.x=i.x AND m.y=i.y
+              AND m.rotation=i.rotation AND f.fate='CARRIED_OUT' AND f.revision=i.version AND i.quantity=1
+        ORDER BY m.carried_before
+        """, (player,)))
+    require(rows == [
+        (1, "mceft:cell", "main", 2, 1, "NORMAL", 72, 1, "mceft:canvas_pack", "bag"),
+        (2, "mceft:field_compass", "main", 3, 0, "QUARTER_TURN", None, 1, "mceft:canvas_pack", "bag"),
+        (3, "mceft:depot_plan", "main", 1, 1, "NORMAL", None, 1, "mceft:canvas_pack", "bag"),
+    ] and db.execute("SELECT count(*) FROM carry_moves").fetchone() == (3,), "Unexpected settled field placements")
+
+
 def verify_result(root, mode, size, player, recordings):
     client = root / "client"
     if mode == "motion":
@@ -283,6 +302,7 @@ def verify_result(root, mode, size, player, recordings):
     events = ["start", "bag", "map"] + {
         "idle": ["compass", "jump", "crouch", "idle", "cancel", "leave", "home"],
         "exit": ["compass", "side", "exit", "home"],
+        "drag": ["compass", "blocked", "grip", "window", "placed", "rebound", "side", "exit", "home"],
         "disconnect": ["disconnect"],
         "motion": ["compass", "motion", "leave", "home"],
         "jump": ["compass", "jump", "leave", "home"],
@@ -291,7 +311,7 @@ def verify_result(root, mode, size, player, recordings):
     times = [int(ms) for _, ms in rows]
     require(times == sorted(times) and (mode != "idle" or times[events.index("idle")] >= 31_000), "Unexpected field clock")
     for name in events:
-        if name in ("start", "bag", "map", "compass", "crouch", "cancel", "exit", "home"):
+        if name in ("start", "bag", "map", "compass", "crouch", "cancel", "exit", "home", "blocked", "grip", "window", "placed", "rebound"):
             verify_image(client, "manual-" + name, *map(int, size.split("x")))
     output = (root / "client.log").read_text("utf-8", errors="replace")
     audio = re.findall(r"Manual field contacts (\d+(?:\t\d+){5})", output)
@@ -305,11 +325,11 @@ def verify_result(root, mode, size, player, recordings):
         verify_jump_audio(client, accepted, missing, muted, queued, streams)
     else:
         require(queued == streams == 0 and accepted == missing + muted, "Verification was not muted")
-    if mode == "exit" and recordings:
+    if mode in ("exit", "drag") and recordings:
         require(accepted > 0 and missing == 0, "Walking contacts missing their recordings")
     log = (root / "server.log").read_text("utf-8", errors="replace")
     if mode != "disconnect":
-        expected = "EXTRACTED" if mode == "exit" else "ABANDONED"
+        expected = "EXTRACTED" if mode in ("exit", "drag") else "ABANDONED"
         require(log.count("Manual field returned, outcome=" + expected) == 1, "Unexpected field outcome")
     source = root / "server/fields.sqlite"
     require(source.resolve(strict=True) == source, "Unexpected test database")
@@ -322,9 +342,11 @@ def verify_result(root, mode, size, player, recordings):
                 and query("SELECT count(*),sum(active) FROM participants") == [(2, 0)]
                 and query("SELECT count(*),count(DISTINCT receipt) FROM pmc_results") == [(2, 2)],
                 "Live or duplicate participant after shutdown")
-        grade = "RUN_THROUGH" if mode == "exit" else "MISSING"
+        grade = "RUN_THROUGH" if mode in ("exit", "drag") else "MISSING"
         require(query("SELECT grade FROM participants JOIN pmc_results ON actor=id WHERE player=?",
                       str(guest_id(player))) == [(grade,)], "Unexpected settlement")
+        if mode == "drag":
+            verify_drag(db, str(guest_id(player)))
     print("Manual check verified", mode, *events)
 
 
@@ -343,7 +365,7 @@ def play(instance, case, size, recordings=False, verify=None):
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance, case, False, size, False, field=True)
     client = root / "client"
-    if not verify or verify in ("motion", "jump"):
+    if not verify or verify in ("motion", "jump", "drag"):
         manual_options(original, client / "options.txt", recordings and not verify)
     print("Starting one local trial", root.name, flush=True)
     with (root / "server.log").open("xb") as out:
@@ -388,6 +410,6 @@ if __name__ == "__main__":
     parser.add_argument("case", help="fresh lower-case alphanumeric session name")
     parser.add_argument("--size", choices=("1280x720", "1280x800", "1920x1080"), default="1280x720")
     parser.add_argument("--recordings", action="store_true", help="use prepared local audio at original game volume")
-    parser.add_argument("--verify", choices=("idle", "exit", "disconnect", "motion", "jump"),
+    parser.add_argument("--verify", choices=("idle", "exit", "disconnect", "motion", "jump", "drag"),
                         help="run an automated, muted check instead of interactive play")
     play(**vars(parser.parse_args()))

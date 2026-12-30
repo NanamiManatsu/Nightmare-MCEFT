@@ -2,6 +2,9 @@ package io.github.nanamimanatsu.fieldprobe;
 
 
 import io.github.nanamimanatsu.mceft.FieldFootsteps.Contact;
+import io.github.nanamimanatsu.mceft.domain.Parent.ItemId;
+import io.github.nanamimanatsu.mceft.domain.Placement;
+import io.github.nanamimanatsu.mceft.storage.Loot.Rearrange;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 import io.github.nanamimanatsu.mceft.motion.Traversal;
 import net.minecraft.network.FriendlyByteBuf;
@@ -30,6 +33,8 @@ final class PeerProtocol {
         event.registrar("10").playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
         // Only the contact payload acquired a new gait. Reject peers that cannot decode it.
         event.registrar("11").playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
+        event.registrar("1").playToServer(GridMove.TYPE, GridMove.CODEC,
+                (msg, context) -> FieldPilot.rearrange((ServerPlayer) context.player(), msg));
         wire.playToClient(CarriedGear.TYPE, CarriedGear.CODEC, (msg, context) -> gear.accept(msg));
     }
 
@@ -48,6 +53,27 @@ final class PeerProtocol {
         }, b -> new Bind(b.readUUID(), b.readUUID(), b.readUUID(), b.readUUID(), b.readUtf(64)));
 
         @Override public Type<Bind> type() { return TYPE; }
+    }
+
+    /** Only the current subscription and one typed cell address. Never accept a lobby command. */
+    record GridMove(UUID token, Rearrange change) implements CustomPacketPayload {
+        static final Type<GridMove> TYPE = key("grid_move");
+        static final StreamCodec<FriendlyByteBuf, GridMove> CODEC = StreamCodec.of((b, m) -> {
+            var step = m.change;
+            var cell = step.target();
+            b.writeUUID(m.token);
+            b.writeVarLong(step.carriedVersion());
+            b.writeUUID(step.item().value());
+            b.writeUUID(step.destination().value());
+            b.writeUtf(cell.name(), 64);
+            b.writeVarInt(cell.x());
+            b.writeVarInt(cell.y());
+            b.writeEnum(cell.rotation());
+        }, b -> new GridMove(b.readUUID(), new Rearrange(b.readVarLong(), new ItemId(b.readUUID()),
+                new ItemId(b.readUUID()), new Placement.Grid(b.readUtf(64), b.readVarInt(), b.readVarInt(),
+                b.readEnum(Placement.Rotation.class)))));
+
+        @Override public Type<GridMove> type() { return TYPE; }
     }
 
     record Sound(Contact contact) implements CustomPacketPayload {

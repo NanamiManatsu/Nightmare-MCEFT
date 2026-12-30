@@ -2,12 +2,19 @@ package io.github.nanamimanatsu.fieldprobe;
 
 import io.github.nanamimanatsu.mceft.FieldLabels;
 import io.github.nanamimanatsu.mceft.StashScreen;
+import io.github.nanamimanatsu.mceft.domain.Parent.ItemId;
+import io.github.nanamimanatsu.mceft.domain.Placement;
+import io.github.nanamimanatsu.mceft.storage.Loot;
 import io.github.nanamimanatsu.mceft.storage.QuickSlots;
+import io.github.nanamimanatsu.mceft.storage.StashService.View;
 import io.github.nanamimanatsu.mceft.storage.StashService.Entry;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
+import net.neoforged.neoforge.network.PacketDistributor;
+
 import java.util.List;
+import java.util.UUID;
 
 /** Shared equipment view plus a static plan. The plan has no world, roster, markers or live door state. */
 final class PaperScreen extends StashScreen {
@@ -24,6 +31,15 @@ final class PaperScreen extends StashScreen {
         this.page = page;
         this.shortcuts = shortcuts;
     }
+
+    @Override protected void moveCarried(View origin, Entry item, UUID parent, Placement.Grid grid) {
+        if (!FieldInput.owns() || showMap() || origin != shortcuts.view() || minecraft.screen != this
+                || !minecraft.isWindowActive() || minecraft.getOverlay() != null) return;
+        PacketDistributor.sendToServer(new PeerProtocol.GridMove(origin.session(),
+                new Loot.Rearrange(origin.version(), new ItemId(item.id()), new ItemId(parent), grid)));
+    }
+
+    void cancelGrip() { cancelDrag(); }
 
     @Override protected boolean hasChart() { return page.access().chart() == CarriedNavigation.Chart.DEPOT; }
     @Override protected boolean showMap() { return page.map(); }
@@ -42,6 +58,9 @@ final class PaperScreen extends StashScreen {
             case OTHER -> "这张地图不适用于当前区域";
             case DEPOT -> "";
         };
+    }
+    int[] bagWindowPoint(int x, int y) {
+        return atPoint((1920 - 322) / 2 + x, (logicalHeight() - 221) / 2 + 26 + y);
     }
     int[] sixthSlot() { return atPoint(1080, logicalHeight()-89); }
 

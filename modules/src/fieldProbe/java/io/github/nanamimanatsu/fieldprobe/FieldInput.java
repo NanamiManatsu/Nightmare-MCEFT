@@ -51,6 +51,7 @@ public final class FieldInput implements AutoCloseable {
 
     public static void window(boolean active) {
         if (!owns()) return;
+        if (!active && Minecraft.getInstance().screen instanceof PaperScreen paper) paper.cancelGrip();
         current.unfocused = !active;
         current.update();
     }
@@ -90,6 +91,8 @@ public final class FieldInput implements AutoCloseable {
         var input = active(window, true);
         if (input == null || code == GLFW_KEY_ESCAPE || code == GLFW_KEY_F11 || code == GLFW_KEY_F2) return false;
         if (code == GLFW_KEY_F8 && action == GLFW_PRESS && ManualClient.requestLeave()) return true;
+        if (code == GLFW_KEY_R && action == GLFW_PRESS && Minecraft.getInstance().screen instanceof PaperScreen paper
+                && paper.keyPressed(code, 0, 0)) return true;
         return input.edge(MotionDevice.key(code), action);
     }
 

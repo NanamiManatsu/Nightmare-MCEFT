@@ -21,7 +21,7 @@ py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE walk31 --size 19
 ## 怎么试
 
 1. 从西侧出发。按 P 方案转头、走动、侧倾、跳跃或下蹲。初始朝东，指南针约为 090°。门已开，直线经过木地板、低顶和半砖，也可进门后向左绕行。场外有围挡。这是小型动作试验场，不包含战斗和搜刮。
-2. 按 Tab 看随身装备，打开地图页并滚轮缩放，切回装备。试双击背包、右键物品、重新绑定指南针，关包后按对应键。初始为 4，松开触发。装备试验只读，快捷分配限本局。对照[纸图和指南针](pack-paper.md)、[按键](pack-field-controls.md)与[编辑器](pack-editors.md)检查是否串键。
+2. 按 Tab 看随身装备，打开地图页并滚轮缩放，切回装备。试双击背包、右键物品、重新绑定指南针，关包后按对应键。初始为 4，松开触发。按住左键从电池下半格拖到相邻空位，松手后关包重开。电池应仍占两格并显示 72%。可旋转物品拖动时按 R，右键取消，快捷分配限本局。对照[纸图和指南针](pack-paper.md)、[按键](pack-field-controls.md)与[编辑器](pack-editors.md)检查是否串键。
 3. 在最东侧中央区域停留 10 秒完成撤离。离开区域会重计。在场内收起菜单按 F8，可取消或确认放弃临时角色。两条路径都应回到主世界，手中有 11 颗命名钻石，副手有书，恢复原版物品栏和主世界操作。随后断开连接，关闭这一轮副本。
 4. 直接断开也会结束这个一次性试走，专服清理本场并退出。此入口不做重连。断线后继续原局由[重接试验](pack-rejoin.md)覆盖。实际服中的掉线角色规则、局长和结算参数不变。
 
@@ -37,10 +37,35 @@ py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE still31 --verify
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE east31 --verify exit --recordings --size 1920x1080
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE quit31 --verify disconnect
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE steer31 --verify motion --recordings --size 1920x1080
+py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE bag31 --verify drag --recordings --size 1920x1080
 py -B -X utf8 tools/play_field_pack.py $env:MCEFT_PACK_INSTANCE arc31 --verify jump --recordings --size 1920x1080
 ```
 
 检查 `client/manual-check.tsv`、`client/manual-*.png`、`client.log`、`server.log` 和 `server/manual.ok`。关服后以只读方式检查账本完整性与外键、一次回收、两名参局者各一份结果和零活跃参局者。自动模式有外部超时保护。手动模式不会因偏离路线、脚本等待时间或按键顺序退出。
+
+### 局内随身容器拖放（[#238](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/238)）
+
+转运仓可整理随身容器的格子。按 Tab 时角色停步。左键按住物品，跨过 5 个界面单位后开始预览。原格和落点分别显示绿或红，跟随指针的图标无框。松开前不移动实物。拖到另一件容器图标时按已有分区顺序选取能放下的首个位置。右键、失焦或关包取消。双击背包可在独立浮窗内操作。换格不涉及穿脱、拆堆、局外仓库或主世界物品栏。
+
+[鼠标回放](../modules/src/fieldProbe/java/io/github/nanamimanatsu/fieldprobe/ManualDragCheck.java)通过客户端鼠标处理器完成下列步骤，之后照常步行撤离。坐标从左上角的 (0, 0) 开始。
+
+| 操作 | 验收结果 |
+| --- | --- |
+| 移到已占用的侧袋，失焦，拖动中关包 | 不提交，版本仍为 1 |
+| 从下半格抓起 1×2 电池，指针对准 (2, 2) | 松开后左上角为 (2, 1)，电量 72% |
+| 一帧内把指南针从侧袋拖到快捷键 6，再旋转换到主袋 (3, 0) | 改绑不改变库存版本，旋转后 6 仍可用，4 不触发 |
+| 双击背包，从浮窗侧袋把地图拖到 (1, 1) | 关包重开后仍有 4 件物品，随身版本为 4 |
+| 撤离并关闭副本 | 3 笔换格分别对应本人装备栏内的原物，数量、版本、朝向与结算相符。主世界手持 11 颗钻石 |
+
+服务端按连接、当前订阅、参局者和随身版本核对请求。只接受已知物品，目标容器应已打开且没有尚未搜出的直接内容。先用完整物品树校验占格、旋转、父子关系和边界，再由同一事务更新位置、当前玩家的发现记录以及[随身变更记录](../modules/src/admission/resources/mceft/loot-v8.sql)。换格不增加地面版本。C31 和单人控制回放新建 v8 隔离库，不迁移旧库。重建两端试验包并重启副本，普通模组不包含该协议或账本。
+
+[存储测试](../modules/src/admissionTest/java/io/github/nanamimanatsu/mceft/storage/FieldInventoryTest.java)另用两份档案验证同版本争用、旧连接、未搜索的内容、整包换手、带勾物品、死亡保护和重复读取结果。子进程分别在更新位置后、提交前和提交后中断，重启核对旧状态或一次生效的新状态。背包内电池 72%、水壶余量 17、耐久 92。单人手动入口断开即回收，重接由存储测试覆盖。
+
+2026-12-30 在 Windows、JDK 21、MC 1.21.1、NeoForge 21.1.265、个人 P 下串行验证，每次一个图形客户端。
+
+- 首轮发现同一帧内释放鼠标会漏掉快捷分配。补上松键时的拖动距离检查后，1920×1080 与 1280×800 的完整回放都通过。两次回到主世界前的最后场内时间分别为 19.40 和 19.00 秒，关服后都以只读方式复查了三笔移动。一次 1280×800 回放在拖放后窗口失焦、撤离超时，未计为通过，另开副本重新完成。
+- 1280×720 另跑 C22 控制回放，含编辑器、个人按键、跳跃与重载。两代资源共收到 13 次接触，均开始混音，未缺样。设备静音，不能确认听感。
+- 本轮使用输入回放和本机回环。未用真人键鼠或两个图形客户端验收，未改动原实例、正式服及玩家存档。
 
 ### 冲刺跳、转身与侧倾（#242、#239、#110）
 
@@ -141,4 +166,4 @@ Windows、JDK 21.0.1、Gradle 8.14、MC 1.21.1、NeoForge 21.1.265，个人 P �
 | 单客户端联机 | [两次回环](pack-field-traffic.md)均走完转运仓并恢复原角色。上轮已测[主世界身份恢复](pack-linked-effects.md)和[双人重接](pack-rejoin.md) | 本轮没有重跑双客户端。真实双人换手、旁观、网络延迟需单独验收 |
 | 换场与慢写入 | [C35](raid-field-pressure.md)发现集中回收长刻。[C37](raid-writer-latency.md)和[C39](raid-handover-time.md)分别验证存档延迟与交接峰值 | 继续暂停扩并发。分步只做了两轮短测，没有改变普通服务器的同步策略或正式容量 |
 
-这条手动路线用于验证操作和交还。场内装备只读，完整的搜刮、交战和经济均未开放。第一人称身体按[路线图](../docs/ROADMAP.md#m4-前期--第一人称身体与持物)排在 M4 前期，需先对照空手、低头和装备，再接入 Armory 持物。
+这条手动路线用于验证操作和交还。可整理场内随身容器。完整的搜刮、交战和经济均未开放。第一人称身体按[路线图](../docs/ROADMAP.md#m4-前期--第一人称身体与持物)排在 M4 前期，需先对照空手、低头和装备，再接入 Armory 持物。

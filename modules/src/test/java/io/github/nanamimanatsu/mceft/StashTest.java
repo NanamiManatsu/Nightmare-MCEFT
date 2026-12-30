@@ -531,6 +531,27 @@ class StashTest {
         assertSame(fixed,fixed.rotate());
     }
 
+    @Test void carriedDestinationUsesTheGripAndNeverCreatesALobbyRoute() throws IOException {
+        var v = seed(a);
+        var bag = item(v,"canvas_pack");
+        var flask = item(v,"flask");
+        var equipped = send(v,"equip " + bag).view();
+        var inside = send(equipped,"move " + flask + " " + bag + " side 0 0 0").view();
+        var source = entry(inside,flask);
+        var drag = new GridDrag(source,0,1,source.grid().rotation());
+        var main = new GridDrag.Surface(bag,"main",new Size(4,3),12,40,31.5f);
+        var side = new GridDrag.Surface(bag,"side",new Size(1,2),0,0,63);
+        var lobby = new GridDrag.Surface(null,"main",new Size(10,12),0,0,63);
+        assertNull(drag.carried(null,0,0,inside.items()));
+        assertNull(drag.carried(lobby,1,70,inside.items()));
+        assertNull(drag.carried(side,1,100,inside.items()));
+        assertNull(drag.carried(main,82,47,inside.items()));
+        assertNull(drag.carried(main,148,80,inside.items()));
+        var drop = drag.carried(main,82,108,inside.items());
+        assertEquals(new GridDrag.Destination(bag,new Placement.Grid("main",2,1,Placement.Rotation.NORMAL)),drop);
+        assertNull(GridDrag.fromSlot(entry(inside,bag),0,0).carried(main,82,108,inside.items()));
+    }
+
     @Test void dragBetweenPartitionsAndRejectLateDrop() throws IOException {
         var original = seed(a);
         var bag = item(original,"canvas_pack");

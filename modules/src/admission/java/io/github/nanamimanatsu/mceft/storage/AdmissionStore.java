@@ -104,6 +104,14 @@ public final class AdmissionStore implements AutoCloseable {
         return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 7, cut -> {});
     }
 
+    public static AdmissionStore createFieldInventory(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, true, cut -> {}, 8, cut -> {});
+    }
+
+    public static AdmissionStore openFieldInventory(Path file, ItemCatalog catalog, int capacity) throws SQLException, IOException {
+        return new AdmissionStore(file, catalog, capacity, false, cut -> {}, 8, cut -> {});
+    }
+
     public MaintenanceStore maintenance() {
         if (maintenance == null) throw new IllegalStateException("No maintenance service");
         return maintenance;

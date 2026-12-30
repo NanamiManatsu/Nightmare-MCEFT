@@ -102,7 +102,11 @@ public final class FieldProbe {
             var catalog = ItemCatalog.load(dir.resolve("templates"));
             if (network) {
                 boolean again = java.util.Set.of("second", "sort", "scrap", "reclaim").contains(step);
-                store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
+                if (step.equals("manual") || step.equals("controls")) {
+                    store = AdmissionStore.createFieldInventory(file, catalog, 32);
+                } else {
+                    store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
+                }
                 if (step.equals("controls")) MaintenanceExercise.configure(store);
                 if (step.equals("manual")) await(store.maintenance().configure(ManualTrial.DURATION_MS));
                 if (!again) PeerHost.accounts(store, step).seed(dir, catalog,

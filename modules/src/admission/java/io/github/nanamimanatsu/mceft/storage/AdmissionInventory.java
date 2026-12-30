@@ -166,6 +166,16 @@ final class AdmissionInventory {
         }
     }
 
+    // A newly collected marker starts in the collector's secure case. It can change
+    // hands only after a recorded grid move into transferable equipment in this raid.
+    boolean repackedPickup(UUID raid, ItemId item) throws SQLException {
+        return sql.rearranges() && sql.integer("""
+                SELECT count(*) FROM field_pickups f JOIN participants p ON p.id=f.actor AND p.raid=f.raid
+                WHERE f.item=? AND f.raid=? AND EXISTS
+                (SELECT 1 FROM carry_moves m WHERE m.actor=f.actor AND m.item=f.item)
+                """, item.value(), raid) == 1;
+    }
+
     /** Rejoin just this owner's private branches for v1 validation. The stored roots stay separate. */
     int validate(Profile profile, Optional<Receipt> receipt, Set<RootId> used) throws SQLException {
         var prep = preparation(profile);
@@ -195,7 +205,8 @@ final class AdmissionInventory {
             for (var entry : branch.entries()) {
                 if (branch != stash && branch != gear && entry.foundInRaid()
                         && (!sql.settles() || sql.integer("SELECT count(*) FROM field_pickups WHERE item=? AND actor=?",
-                        entry.item().id().value(), receipt.orElseThrow().participation()) != 1)) {
+                        entry.item().id().value(), receipt.orElseThrow().participation()) != 1
+                        && !repackedPickup(receipt.orElseThrow().raid(), entry.item().id()))) {
                     throw new SQLException("Imported PMC item still marked after admission");
                 }
                 var p = entry.placement();

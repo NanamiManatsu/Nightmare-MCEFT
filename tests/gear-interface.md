@@ -2,7 +2,7 @@
 
 2026-12-28 · [#185](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/185) · [M3 清单](https://github.com/NanamiManatsu/Nightmare-MCEFT/issues/103) · [整备交互](pack-inventory.md) · [纸图与指南针](pack-paper.md)
 
-局外打开整备，右边是个人仓库。转运仓按 Tab 先看装备，局内只读本人随身物品。按地图页签时检查当前携带的地图。单人动作练习场仍有供重量往返测试的样例物品栏，和联机转运仓分开。
+局外打开整备，右边是个人仓库。转运仓按 Tab 先看装备，[手动试走](manual-field.md)可在本人已打开的随身容器中拖放，局内不显示个人仓库。按地图页签时检查当前携带的地图。单人动作练习场仍有供重量往返测试的样例物品栏，和联机转运仓分开。
 
 ## 布局如何核对
 

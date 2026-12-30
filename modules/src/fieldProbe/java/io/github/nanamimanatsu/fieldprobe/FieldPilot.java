@@ -29,6 +29,8 @@ public final class FieldPilot {
     private long last;
     private Listener listener;
     private Listener notified;
+    private boolean inventoryOpen;
+    private int lastGridTick = -1;
     final Session session;
     final FieldFootsteps.Feet feet;
     MotionDriver.Frame frame;
@@ -86,6 +88,8 @@ public final class FieldPilot {
             driver.resetInput();
             inputs.offer(MotionInput.STOP, player.getYRot(), player.getXRot());
         }
+        inventoryOpen = false;
+        lastGridTick = -1;
         last = 0;
         return listener;
     }
@@ -136,6 +140,39 @@ public final class FieldPilot {
     static void detach(ServerPlayer player) {
         var pilot = pilots.remove(player);
         if (pilot != null) pilot.driver.release();
+    }
+
+    boolean offer(PeerProtocol.Intent m) {
+        if (!listener.subscription().equals(m.token()) || !offer(listener, m.serial(), m.input(), m.yaw(), m.pitch())) {
+            return false;
+        }
+        inventoryOpen = m.op() == PeerProtocol.Op.BAG && m.input().blocked();
+        return true;
+    }
+
+    static void rearrange(ServerPlayer player, PeerProtocol.GridMove request) {
+        var server = player.serverLevel().getServer();
+        if (!server.isSameThread() || server.isStopped()) return;
+        var pilot = pilots.get(player);
+        if (pilot == null || !pilot.inventoryOpen || pilot.lastGridTick == server.getTickCount()) return;
+        var source = pilot.listener;
+        if (!source.subscription().equals(request.token()) || player.serverLevel() != pilot.site.level
+                || PlayerBoundary.controller(source.key(), source.actor()) != player) return;
+        pilot.lastGridTick = server.getTickCount();
+        var store = pilot.store;
+        Admission.InRaid current;
+        try {
+            current = await(store.loot().rearrange(pilot.session, source, request.change()));
+        } catch (java.util.concurrent.CompletionException failure) {
+            if (!(failure.getCause() instanceof Admission.Rejected rejection)) throw failure;
+            // Nothing was moved locally. Only a stale view needs a replacement.
+            if (rejection.reason() != Admission.Reason.VERSION_CHANGED
+                    || !(await(store.view(pilot.session)) instanceof Admission.InRaid refresh)
+                    || !refresh.receipt().participation().equals(source.actor())) return;
+            current = refresh;
+        }
+        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                CarriedGear.from(current, source.key().raid(), source.actor(), source.subscription()));
     }
 
     boolean offer(Listener source, long sequence, MotionInput input, float yaw, float pitch) {

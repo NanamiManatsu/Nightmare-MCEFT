@@ -162,6 +162,14 @@ public final class FieldStore {
         });
     }
 
+    // Writer only. Check the subscription in the same operation that consumes the request.
+    void requireListener(Session session, Listener listener) {
+        UUID player = store.player(session);
+        if (!session.id.equals(listener.connection()) || !listener.equals(subscriptions.get(player))) {
+            throw reject(STALE_CONNECTION);
+        }
+    }
+
     private List<Listener> recipients(FieldRun run) {
         if (run.phase() != RUNNING || !verified(run.key())) return List.of();
         var recipients = new ArrayList<Listener>();

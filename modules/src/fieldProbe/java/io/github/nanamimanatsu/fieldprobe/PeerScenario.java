@@ -177,7 +177,7 @@ final class PeerScenario implements PeerHost.Live {
                 return;
             }
             if (pilot == null || cue == DONE) return;
-            if (!pilot.offer(pilot.listener(), serial, m.input(), m.yaw(), m.pitch())) return;
+            if (!pilot.offer(m)) return;
             stopped = m.input().blocked();
             if (m.op() == Op.SAMPLE) return;
             switch (m.op()) {

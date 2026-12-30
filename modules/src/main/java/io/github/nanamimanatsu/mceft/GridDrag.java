@@ -71,9 +71,23 @@ record GridDrag(Entry item, int dx, int dy, Rotation rotation) {
         return true;
     }
 
-    String insertInto(Entry bag, List<Entry> items) {
+    record Destination(UUID parent, Grid grid) {}
+
+    // A field drag has no lobby root, equipped-slot or stack-merge destination.
+    Destination carried(Surface s, int x, int y, List<Entry> items) {
+        if (s == null || s.parent() == null || item.container() == null || item.grid() == null) return null;
+        var cell = target(s, x, y, items);
+        if (cell == null || s.includes(item) && item.grid().equals(cell)) return null;
+        return new Destination(s.parent(), cell);
+    }
+
+    Destination insertion(Entry bag, List<Entry> items) {
         if (bag.id().equals(item.container()) || wouldCycle(bag.id(),items)) return null;
-        return firstSpace(bag.id(),bag.template().layout(),items);
+        return firstPosition(bag.id(),bag.template().layout(),items);
+    }
+
+    String insertInto(Entry bag, List<Entry> items) {
+        return command(insertion(bag,items));
     }
 
     // Follow ownership through open nested windows, independent of their screen coordinates.
@@ -117,6 +131,10 @@ record GridDrag(Entry item, int dx, int dy, Rotation rotation) {
     }
 
     private String firstSpace(UUID parent,Layout layout,List<Entry> items) {
+        return command(firstPosition(parent,layout,items));
+    }
+
+    private Destination firstPosition(UUID parent, Layout layout, List<Entry> items) {
         var grids = layout.grids();
         var size = item.template().footprint(rotation);
         for (var key : grids.keySet().stream().sorted(java.util.Comparator
@@ -126,7 +144,7 @@ record GridDrag(Entry item, int dx, int dy, Rotation rotation) {
             for (int row=0;row<=area.height()-size.height();row++) {
                 for (int col=0;col<=area.width()-size.width();col++) {
                     var grid = target(s,col+dx,row+dy,items);
-                    if (grid!=null) return command(s,grid);
+                    if (grid!=null) return new Destination(parent,grid);
                 }
             }
         }
@@ -151,8 +169,16 @@ record GridDrag(Entry item, int dx, int dy, Rotation rotation) {
         if (destination == null || (s.includes(item) && item.grid().equals(destination))) return null;
         if (split && (item.quantity()<2 || (s.includes(item) && s.overlaps(item,destination.x(),destination.y(),
                 item.template().footprint(rotation).width(),item.template().footprint(rotation).height())))) return null;
-        return (split ? "split " : "move ") + item.id() + " " + (s.parent()==null ? "root" : s.parent()) + " "
-                + destination.name() + " " + destination.x() + " " + destination.y()
-                + (rotation == Rotation.NORMAL ? " 0" : " 90");
+        return command(new Destination(s.parent(),destination),split);
+    }
+
+    String command(Destination target) { return command(target,false); }
+
+    private String command(Destination target, boolean split) {
+        if (target==null) return null;
+        var cell=target.grid();
+        return (split ? "split " : "move ") + item.id() + " " + (target.parent()==null ? "root" : target.parent()) + " "
+                + cell.name() + " " + cell.x() + " " + cell.y()
+                + (cell.rotation() == Rotation.NORMAL ? " 0" : " 90");
     }
 }

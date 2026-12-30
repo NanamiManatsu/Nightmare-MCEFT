@@ -18,9 +18,10 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Opt-in check of the real manual dispatcher. Does not invoke server movement or change coordinates. */
 final class ManualCheck {
-    private enum Mode { IDLE, EXIT, DISCONNECT, MOTION, JUMP }
+    private enum Mode { IDLE, EXIT, DISCONNECT, MOTION, JUMP, DRAG }
     final ManualMotionCheck motion;
     final ManualJumpCheck jump;
+    private final ManualDragCheck drag;
     private final Path dir;
     private final Mode mode;
     private int tick, stage, home;
@@ -32,6 +33,7 @@ final class ManualCheck {
         this.mode = mode;
         motion = mode == Mode.MOTION ? new ManualMotionCheck() : null;
         jump = mode == Mode.JUMP ? new ManualJumpCheck() : null;
+        drag = mode == Mode.DRAG ? new ManualDragCheck() : null;
     }
 
     static ManualCheck requested(Path dir) {
@@ -96,7 +98,9 @@ final class ManualCheck {
             tap(GLFW_KEY_4);
         } else if (tick > 44) {
             if (mode == Mode.IDLE) idle(mc, view);
-            else if (mode == Mode.EXIT) walk(mc, view);
+            else if (mode == Mode.DRAG) {
+                if (drag.advance(mc, book, event -> mark(mc, event, true))) walk(mc, view);
+            } else if (mode == Mode.EXIT) walk(mc, view);
             else if (stage == 0 && last >= 12_000 && switch (mode) {
                 case MOTION -> motion.advance(view);
                 case JUMP -> jump.advance(mc, view);
