@@ -49,6 +49,7 @@ final class BoundaryCut {
                 && PlayerBoundary.inside(list.getPlayer(TrialTeams.id(1)))
                 && list.getPlayers().stream().allMatch(p -> p.connection.getConnection() instanceof ProbePlayer),
                 "unexpected connected player");
+        if (Boolean.getBoolean("mceft.field.blocked")) BlockedRestart.obstruct(server, dir);
         check(server.saveEverything(true, true, true), "synchronous save failed");
         host.saved(1);
         host.saved(3);

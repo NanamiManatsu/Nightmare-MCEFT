@@ -116,6 +116,8 @@ final class BoundaryScenario {
             west.verify(run);
             LogUtils.getLogger().info("C30 withheld write: old file rejected, host unchanged");
         }
+        if (Boolean.getBoolean("mceft.field.blocked"))
+            a.getOffhandItem().set(DataComponents.CUSTOM_NAME, Component.literal("BeforeCut"));
         initial = PlayerBoundary.enter(a, store, pair.leader(), west, run.key());
         access.exercise(true);
         HostTransfers.capture(a).exercise(true);
@@ -271,7 +273,9 @@ final class BoundaryScenario {
         check(!west.actor(run.scene().sentry()).getPersistentData().contains(TrialGround.CONTROL),
                 "left a stale controller");
         west.verify(run);
+        boolean blockedRestart = interrupted && BlockedRestart.exercise(server, host, west, run);
         try (var a = host.login(1); var b = host.login(3)) {
+            if (blockedRestart) BlockedRestart.checkLater(a.player);
             home(a.player, 1, false);
             home(b.player, 3, false);
             check(!a.player.getPersistentData().contains(PlayerWriteCut.MARKER)
@@ -404,6 +408,10 @@ final class BoundaryScenario {
         check(west.clean() && east.clean(), "unexpected entity on restart");
         try (var a = host.login(1); var b = host.login(3)) {
             home(a.player, 1, true);
+            if (BlockedRestart.requested(server)) {
+                BlockedRestart.checkLater(a.player);
+                LogUtils.getLogger().info("C32 next boot preserved AfterCut");
+            }
             atFallback(b.player);
             var owner = people.login(1);
             verifyPack(owner, west.read().scene().bodies().getFirst().outcome() == DEAD);

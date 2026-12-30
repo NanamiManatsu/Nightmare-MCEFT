@@ -42,6 +42,12 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
         }
         systemProperty 'mceft.field.order', order.toUpperCase(Locale.ROOT)
     }
+    def blocked = providers.gradleProperty('fieldBlocked').getOrNull()
+    if (blocked != null) {
+        if (step != 'cut' || blocked != 'true' || providers.gradleProperty('fieldWrite').isPresent())
+            throw new GradleException('Use fieldBlocked=true only on its own during cut')
+        systemProperty 'mceft.field.blocked', 'true'
+    }
     def writePoint = providers.gradleProperty('fieldWrite').getOrNull()
     if (writePoint != null && (step != 'cut' || !(writePoint in ['partial', 'ready', 'backup']))) {
         throw new GradleException('Use fieldWrite=partial, ready or backup only during cut')
@@ -61,6 +67,7 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
                     proof.isFile() && proof.readLines().size() == 2 && proof.readLines().first() == writePoint &&
                     new File(work, 'cut.main').isFile() && new File(work, 'cut.old').isFile()
             if (executionResult.get().exitValue != 73 || !ready.isFile() || ready.text != point ||
+                    (blocked != null) != new File(work, 'cut.blocked').isFile() ||
                     !matched || !new File(work, 'cut.witness').isFile() || !passed.createNewFile()) {
                 throw new GradleException('Expected an interrupted development child at the requested boundary')
             }

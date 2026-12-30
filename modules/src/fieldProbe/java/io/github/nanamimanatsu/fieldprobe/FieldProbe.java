@@ -42,7 +42,7 @@ public final class FieldProbe {
     private final boolean landing = "landing".equals(step);
     private final boolean motion = network || handoff || landing || "motion".equals(step);
     private PeerHost peers;
-    private boolean passed;
+    private boolean passed, initializeLobby;
     private int ticks;
 
     public FieldProbe(IEventBus bus) {
@@ -88,6 +88,8 @@ public final class FieldProbe {
                 .equals(dir.resolve("trial")), "wrong field run folder");
         try {
             var file = dir.resolve("fields.sqlite");
+            // Only a fresh case creates the ledger. Resuming one must never rebuild its terrain.
+            initializeLobby = Files.notExists(file);
             var navigation = NavigationLoadout.prepare(dir, step);
             var catalog = ItemCatalog.load(dir.resolve("templates"));
             if (network) {
@@ -127,7 +129,7 @@ public final class FieldProbe {
 
     private void start(ServerStartedEvent event) {
         var server = event.getServer();
-        WaitingArea.build(server.overworld());
+        if (initializeLobby) WaitingArea.build(server.overworld());
         var west = ground(server, WEST);
         var east = ground(server, EAST);
         if (network) {

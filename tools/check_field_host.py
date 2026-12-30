@@ -37,8 +37,9 @@ def stage(instance, case):
     return root, expected
 
 
-def run(instance, case, cut, writing=None):
+def run(instance, case, cut, writing=None, blocked=False):
     require(not writing or cut, "--writing requires --cut")
+    require(not blocked or (cut and not writing), "--blocked needs --cut without --writing")
     require(os.name == "nt", "Windows distribution only")
     home = Path(os.environ["JAVA_HOME"]).resolve(strict=True)
     require('JAVA_VERSION="21.' in (home / "release").read_text("utf-8"), "Select JDK 21")
@@ -54,6 +55,8 @@ def run(instance, case, cut, writing=None):
             args.append("-PfieldCut=" + cut)
             if writing:
                 args.append("-PfieldWrite=" + writing)
+            if blocked:
+                args.append("-PfieldBlocked=true")
         with (root / (step + ".log")).open("xb") as log:
             result = subprocess.run([*task, *args], cwd=MODULES, stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT, timeout=240)
@@ -65,6 +68,20 @@ def run(instance, case, cut, writing=None):
         if writing and step == "resumeCut":
             message = (root / "resumeCut.log").read_text(encoding="utf-8", errors="replace")
             require(f"C29 {writing}:" in message, "Missing player file checks")
+        if blocked:
+            message = (root / (step + ".log")).read_text(encoding="utf-8", errors="replace")
+            outcome = {"active": "ALIVE", "settled": "EXTRACTED", "death": "DEAD"}[cut]
+            if step == "cut":
+                require((root / "cut.blocked").is_file() and "C32 before interruption:" in message
+                        and "host save deferred" in message, "Both points must be blocked before stopping")
+            if step == "resumeCut":
+                x = 0.5 if cut == "active" else -0.5
+                live = "true" if cut == "active" else "false"
+                require(f"C32 {outcome}: refused twice, peer active, primary/backup intact, proxy={live}" in message
+                        and f"C32 first login x={x} y=80 z=0.5, BeforeCut -> AfterCut" in message,
+                        "Missing blocked account or repair evidence")
+            if step == "auditCut":
+                require("C32 next boot preserved AfterCut" in message, "Missing follow-up progress")
         print(case, step, "verified", flush=True)
     require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED, "Source distribution changed")
     print(case, "PASS", flush=True)
@@ -78,5 +95,7 @@ if __name__ == "__main__":
                         help="explicitly interrupt only the new test child after a synchronous save")
     parser.add_argument("--writing", choices=("partial", "ready", "backup"),
                         help="interrupt a second player save, or model the gap after renaming the main file")
+    parser.add_argument("--blocked", action="store_true",
+                        help="obstruct both permitted destinations in a synthetic --cut case")
     options = parser.parse_args()
-    run(options.instance, options.case, options.cut, options.writing)
+    run(options.instance, options.case, options.cut, options.writing, options.blocked)
