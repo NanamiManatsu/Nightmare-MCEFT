@@ -70,6 +70,11 @@ def audit(root, phase, player, size):
 
 
 def run(instance, case, size, ending):
+    run_handoff(instance, case, size, ("scav", "sort" if ending == "sell" else "scrap"), audit)
+
+
+def run_handoff(instance, case, size, phases, verify):
+    """Run each handoff phase in order. Share only this case's isolated identity and world."""
     home = Path(os.environ["JAVA_HOME"]).resolve()
     require(os.name == "nt" and 'JAVA_VERSION="21.' in (home / "release").read_text("utf-8"), "Select Windows JDK 21")
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
@@ -77,12 +82,12 @@ def run(instance, case, size, ending):
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
     root, manifest, player = stage(instance, case, False, size, False, field=True)
     print("Prepared handoff", case, flush=True)
-    for phase in ("scav", "sort" if ending == "sell" else "scrap"):
+    for phase in phases:
         play(instance, home / "bin/java.exe", root, case, phase, controls, task,
              {root / "client": player}, manifest, None, False, False, False, False)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Check source mods and controls")
-        audit(root, phase, str(guest_id(player)), size)
+        verify(root, phase, str(guest_id(player)), size)
     print(case, "PASS")
 
 
