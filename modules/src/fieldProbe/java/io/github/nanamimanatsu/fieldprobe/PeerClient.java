@@ -83,9 +83,14 @@ public final class PeerClient {
         observation = Boolean.getBoolean("mceft.trial.observe") ? new PeerObservation(dir, n) : null;
         // Each client runs its own movement script. A background window must not borrow OS focus
         // for that script. Exercise actual user input independently on both distribution clients.
-        pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack") && !TransferWire.enabled(phase)
+        pack = controls != null ? controls : Boolean.getBoolean("mceft.peer.pack") && !PeerHost.single(phase)
                 ? new ControlExercise(dir, new MotionKeys(profiles.select(selection), ignored -> {}), personal, phase)
                 : null;
+        if (phase.equals("manual")) {
+            if (!personal || n != 1) throw new IllegalArgumentException("Manual field requires a single personal client");
+            new ManualClient(bus, dir, keys);
+            return;
+        }
         if (TransferWire.enabled(phase)) {
             if (ReturnWire.enabled(phase)) new ReturnClient(bus, dir, phase, personal);
             else new TransferClient(bus, dir, phase, personal);
