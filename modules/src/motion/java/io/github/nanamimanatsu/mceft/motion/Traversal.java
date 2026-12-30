@@ -1,5 +1,7 @@
 package io.github.nanamimanatsu.mceft.motion;
 
+import io.github.nanamimanatsu.mceft.audio.step.Gait;
+
 import java.util.List;
 
 /** One server-owned press stream and one physical action per actor. Advance once, then report contact. */
@@ -39,6 +41,11 @@ public final class Traversal {
     private boolean airborne;
     private Crossing.Plan plan;
     private Crossing.Space path;
+    private boolean sprintVault;
+    private Gait crossingCue;
+
+    /** Cleared before each physics tick. Assigned only after that movement succeeds. */
+    Gait crossingCue() { return crossingCue; }
 
     /** New connection, same body. An uncommitted press cannot survive the change of input owner. */
     public void resetInput() {
@@ -53,6 +60,7 @@ public final class Traversal {
 
     public Step advance(MotionInput keys, MotionBody body, Carry carry, Health health, boolean floor,
                         double horizontalSpeed, Crossing.Space space) {
+        crossingCue = null;
         double factor = slowTicks == 0 ? 1 : LANDING_FACTOR;
         if (slowTicks > 0) slowTicks--;
         if (armWait > 0) armWait--;
@@ -128,6 +136,7 @@ public final class Traversal {
         if (candidate == null) return false;
         path = space;
         plan = candidate;
+        sprintVault = !plan.climb() && body.sprinting();
         id = pending;
         pending = 0;
         index = 0;
@@ -182,6 +191,26 @@ public final class Traversal {
         return new Step(MotionInput.STOP, phase, 0, 0, 0);
     }
 
+    private Gait crossingBeat(boolean floor) {
+        var points = plan.path();
+        if (index == points.size() - 1) {
+            if (!floor) return null;
+            return plan.climb() ? Gait.CLIMB_END : sprintVault ? Gait.SPRINT_VAULT_END : Gait.VAULT_END;
+        }
+        if (index == 1)
+            return plan.climb() ? Gait.CLIMB_START : sprintVault ? Gait.SPRINT_VAULT_START : Gait.VAULT_START;
+        if (plan.hands() == 0) return null;
+        // The current path rises, goes across, then descends. Use actual path
+        // transitions so a slower, loaded crossing cannot get ahead of its hands.
+        var here = points.get(index);
+        if (here.forward() == 0 && points.get(index + 1).forward() > 0)
+            return plan.climb() ? Gait.CLIMB_GRAB : sprintVault ? Gait.SPRINT_VAULT_GRAB : Gait.VAULT_GRAB;
+        double halfway = points.getLast().forward() / 2;
+        if (points.get(index - 1).forward() < halfway && here.forward() >= halfway)
+            return plan.climb() ? Gait.CLIMB_SLIDE : sprintVault ? Gait.SPRINT_VAULT_SLIDE : Gait.VAULT_SLIDE;
+        return null;
+    }
+
     private void abortPath() {
         interrupted++;
         reject = Reject.OBSTRUCTED;
@@ -207,11 +236,15 @@ public final class Traversal {
                 phase = Phase.FREE;
             }
         } else if (phase == Phase.CLIMB || phase == Phase.VAULT) {
-            if (blockedPath) abortPath();
-            else if (index == plan.path().size() - 1) {
-                phase = floor ? Phase.FREE : Phase.FALL;
-                path = null;
-                plan = null;
+            if (blockedPath) {
+                abortPath();
+            } else {
+                crossingCue = crossingBeat(floor);
+                if (index == plan.path().size() - 1) {
+                    phase = floor ? Phase.FREE : Phase.FALL;
+                    path = null;
+                    plan = null;
+                }
             }
         }
         if (phase == Phase.FALL && floor) phase = Phase.FREE;

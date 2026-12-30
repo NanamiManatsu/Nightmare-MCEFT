@@ -150,7 +150,7 @@ final class MapTrial {
     private void dispatchSteps(long ms, Players players) {
         for (var source : active.values()) {
             if (source.action == null) continue;
-            var surface = source.support;
+            var surface = source.cadence.surface(source.support);
             if (surface == null) continue;
             var s = source.feet;
             for (var target : active.values()) {

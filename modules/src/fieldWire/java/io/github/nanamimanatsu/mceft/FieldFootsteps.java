@@ -66,7 +66,7 @@ public final class FieldFootsteps {
             var s = run.scene().body(source.actor()).position();
             var gait = feet.hit(ms, s);
             if (gait == null) continue;
-            var surface = feet.support; // Last support for takeoff, current support for all other events.
+            var surface = feet.cadence.surface(feet.support);
             if (surface == null) continue;
             for (var listener : audience) {
                 var t = run.scene().body(listener.actor()).position();

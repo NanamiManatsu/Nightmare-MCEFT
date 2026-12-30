@@ -198,7 +198,56 @@ class FieldPlaybackTest {
                 DynamicTest.dynamicTest("device failure stays quiet until a control change", () -> failure(bank)));
         if (!java.nio.file.Files.isRegularFile(Path.of(folder).resolveSibling("index.tsv"))) return scenarios;
         return Stream.concat(scenarios, Stream.of(DynamicTest.dynamicTest(
-                "indexed actions reach self and remote ear in one voice", () -> movementLayers(bank))));
+                "indexed actions reach self and remote ear in one voice", () -> movementLayers(bank)),
+                DynamicTest.dynamicTest("crossing sounds through the field codec and the remote gain filter",
+                        () -> crossingPlayback(bank))));
+    }
+
+    @TestFactory Stream<DynamicTest> crossingIndex() throws Exception {
+        var folder = System.getenv("MCEFT_TEST_FIELD_AUDIO");
+        if (folder == null || !Files.isRegularFile(Path.of(folder).resolveSibling("index.tsv"))) return Stream.empty();
+        var bank = SoundBank.loadPack(Path.of(folder));
+        return Stream.of(DynamicTest.dynamicTest("indexed traversal surfaces and missing bindings", () -> {
+            assertTrue(bank.warnings().isEmpty(), bank.warnings().toString());
+            assertEquals(1179, bank.count());
+            assertEquals(133, SoundBank.crossingKeys().size());
+            assertSame(bank.clip("steps/concrete/sprint_vault_slide", 0), bank.clip("steps/concrete/vault_slide", 0));
+            for (String key : SoundBank.crossingKeys()) assertTrue(bank.has(key), key);
+            assertFalse(bank.has("steps/wood/climb_grab"));
+            assertFalse(bank.has("steps/metal/climb_slide"));
+            assertSame(bank.clip("steps/wood_thick/vault_end", 0), bank.clip("steps/wood_thick/land_soft", 0));
+            assertSame(bank.clip("steps/concrete/climb_end", 0), bank.clip("steps/concrete/walk", 0));
+            assertSame(bank.clip("steps/wood_thick/sprint_vault_grab", 0), bank.clip("steps/wood/vault_grab", 0));
+            assertNotSame(bank.clip("gear/vault", 0), bank.clip("gear/sprint_vault", 0));
+        }));
+    }
+
+    private void crossingPlayback(SoundBank bank) throws Exception {
+        var queue = new LinkedBlockingQueue<Capture>();
+        try (var audio = new FieldPlayback(receiver(), new PreviewPlayer(device -> {
+            var out = new Capture(device);
+            queue.add(out);
+            return out;
+        }))) {
+            audio.controls(bank, "a", 1, 1, false);
+            var output = next(queue);
+            int seq = 0;
+            for (var gait : Gait.values()) {
+                if (!gait.crossing()) continue;
+                for (boolean own : new boolean[]{true, false}) {
+                    var surface = gait.onObstacle() ? Surface.METAL_THIN : Surface.CONCRETE;
+                    seq++;
+                    var packet = new StepChannel(SESSION, TOKEN, RAID, seq * 50, seq, surface, gait,
+                            own ? 1 : .4f, own, gait.crossingMix());
+                    var wire = new FieldFootsteps.Contact(packet);
+                    checkRecording(audio, output, bank, FieldWire.copy(FieldFootsteps.Contact.CODEC, wire));
+                }
+            }
+            var gear = Gait.CLIMB_GRAB;
+            seq++;
+            checkRecording(audio, output, bank, new FieldFootsteps.Contact(new StepChannel(SESSION, TOKEN,
+                    RAID, seq * 50, seq, Surface.WOOD, gear, 1, true, gear.crossingMix())));
+        }
     }
 
     private void movementLayers(SoundBank bank) throws Exception {
@@ -207,6 +256,7 @@ class FieldPlaybackTest {
         for (var surface : Surface.values()) {
             if (surface == Surface.GENERIC) continue;
             for (var gait : Gait.values()) {
+                if (gait.crossing()) continue;
                 String key = StepMixer.key(surface, gait);
                 assertTrue(bank.has(key), key);
             }
@@ -227,6 +277,7 @@ class FieldPlaybackTest {
             var output = next(queue);
             int seq = 0;
             for (var gait : Gait.values()) {
+                if (gait.crossing()) continue;
                 var mix = switch (gait) {
                     case WALK -> new StepMix(94, 6, 47);
                     case CROUCH, CRAWL -> new StepMix(100, 0, 20);
@@ -296,8 +347,8 @@ class FieldPlaybackTest {
         var primary = mix.primary() == 0 ? new float[0] : bank.clip(StepMixer.key(step.surface(), step.gait()), step.sequence());
         String layer = step.gait() == Gait.LAND ? "steps/wood/land_soft" : "steps/wood/brisk";
         var secondary = mix.secondary() == 0 ? new float[0] : bank.clip(layer, step.sequence());
-        var gear = mix.gear() == 0 ? new float[0] : bank.clip(StepMixer.GEAR, step.sequence());
-        int delay = gear.length == 0 || step.gait() == Gait.TURN ? 0 : 4800;
+        var gear = mix.gear() == 0 ? new float[0] : bank.clip(StepMixer.gearKey(step.gait()), step.sequence());
+        int delay = gear.length == 0 || step.gait() == Gait.TURN || step.gait().crossing() ? 0 : 4800;
         float[] clip = new float[Math.max(primary.length, Math.max(secondary.length, delay + gear.length))];
         for (int i = 0; i < primary.length; i++) clip[i] = primary[i] * (mix.primary() / 100f);
         for (int i = 0; i < secondary.length; i++) clip[i] += secondary[i] * (mix.secondary() / 100f);

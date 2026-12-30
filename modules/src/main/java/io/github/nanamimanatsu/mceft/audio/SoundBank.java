@@ -44,6 +44,7 @@ public final class SoundBank {
     public boolean has(String key) { return groups.containsKey(key); }
     public Set<String> keys() { return groups.keySet(); }
     public int count() { return count; }
+    public static Set<String> crossingKeys() { return MovementRecordings.crossingKeys(); }
     public List<String> warnings() { return warnings; }
 
     public float[] clip(String key, long seed) {
@@ -262,8 +263,13 @@ public final class SoundBank {
                     warn("Vorbis 解码器不可用 " + name);
                 }
             }
-            if (!selections.isEmpty())
-                count += movements(groups, selections, prepared, MAX_FILES - attempts, bytesLeft, framesLeft);
+            if (!selections.isEmpty()) {
+                // The indexed reserve adds 199 short clips (24.42 MiB of mono PCM).
+                // Keep the same file, byte and decoded-frame limits for arbitrary loose packs.
+                count += movements(groups, selections, prepared, MAX_FILES + 200 - attempts, bytesLeft,
+                        framesLeft + (32 << 20) / Float.BYTES);
+                MovementRecordings.linkCrossings(groups);
+            }
             return new SoundBank(groups, count, warnings);
         }
 

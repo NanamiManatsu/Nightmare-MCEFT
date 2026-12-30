@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 import time
 
-from check_field_pack import RECORDINGS, profiles
+from check_field_pack import RECORDINGS, RECORDING_STATUS, profiles
 from check_pack import (EXPECTED, MODULES, client_args, digest, fingerprint, guest_id, require, stage, table,
                         verify_image)
 
@@ -461,7 +461,7 @@ def verify_result(root, mode, size, player, recordings):
     loads, accepted, missing, muted, queued, streams = map(int, audio[0].split("\t"))
     if mode in ("jump", "sound") and recordings:
         reports = [r.split("]: MCEFT ", 1)[1] for r in output.splitlines() if ".AudioPreviewCommands/]: MCEFT " in r]
-        require(loads == streams and reports and all(list(map(int, re.findall(r"\d+", r))) == [980, 218, 218, 14] for r in reports),
+        require(loads == streams and reports and all(list(map(int, re.findall(r"\d+", r))) == RECORDING_STATUS for r in reports),
                 "Missing or invalid local movement recordings")
         verify_contact_audio(client, accepted, missing, muted, queued, streams)
     else:

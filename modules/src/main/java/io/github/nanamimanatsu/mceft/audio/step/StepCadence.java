@@ -9,8 +9,21 @@ public final class StepCadence {
     public enum Posture { UPRIGHT, CROUCHED, PRONE, EXCLUDED }
     public enum Drive { UNKNOWN, HELD, RELEASED }
 
+    public record Crossing(Gait action, Surface obstacle) {
+        public Crossing {
+            if (!action.crossing()) throw new IllegalArgumentException("Invalid crossing");
+            java.util.Objects.requireNonNull(obstacle);
+        }
+    }
+
     public record Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
-                         Posture posture, Drive drive, float aimYaw, boolean jumping, double pace, double height) {
+                         Posture posture, Drive drive, float aimYaw, boolean jumping, double pace, double height,
+                         Crossing crossing) {
+        public Sample(double x, double y, double z, float yaw, boolean grounded, boolean sprint,
+                      Posture posture, Drive drive, float aimYaw, boolean jumping, double pace, double height) {
+            this(x, y, z, yaw, grounded, sprint, posture, drive, aimYaw, jumping, pace, height, null);
+        }
+
         public Sample {
             java.util.Objects.requireNonNull(posture);
             java.util.Objects.requireNonNull(drive);
@@ -49,6 +62,11 @@ public final class StepCadence {
 
     public StepMix mix() { return mix; }
 
+    public Surface surface(Surface support) {
+        return previous != null && previous.crossing != null && previous.crossing.action.onObstacle()
+                ? previous.crossing.obstacle : support;
+    }
+
     public Gait advance(long ms, Sample sample) {
         if (ms < 0 || !Double.isFinite(sample.x) || !Double.isFinite(sample.y)
                 || !Double.isFinite(sample.z) || !Float.isFinite(sample.yaw) || !Float.isFinite(sample.aimYaw)) {
@@ -67,6 +85,21 @@ public final class StepCadence {
                 || Math.abs(sample.y - old.y) > 2 || Math.hypot(sample.x - old.x, sample.z - old.z) > 1.25) {
             clear(sample.y);
             return null;
+        }
+        if (sample.crossing != null) {
+            var cue = sample.crossing.action;
+            if (cue.ending()) {
+                // Consume this touchdown instead of also generating a fall / jump landing.
+                clear(sample.y);
+                if (!sample.grounded) return null;
+                lastLanding = ms;
+            } else {
+                peakY = Math.max(peakY, sample.y);
+                travel = turn = 0;
+                running = jumped = false;
+            }
+            mix = cue.crossingMix();
+            return impact(ms, cue);
         }
         if (prone != (old.posture == Posture.PRONE)) {
             clear(sample.y);

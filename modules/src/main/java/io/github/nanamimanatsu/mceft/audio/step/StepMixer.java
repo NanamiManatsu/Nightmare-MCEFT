@@ -63,6 +63,16 @@ public final class StepMixer {
         return "steps/" + surface.key() + "/" + gait.name().toLowerCase(Locale.ROOT);
     }
 
+    public static String gearKey(Gait gait) {
+        return gait.crossingGear() == null ? GEAR : gait.crossingGear();
+    }
+
+    public static boolean recorded(SoundBank bank, Surface surface, Gait gait, StepMix mix) {
+        return mix.primary() > 0 && bank.has(key(surface, gait))
+                || mix.secondary() > 0 && bank.has(secondaryKey(surface, gait))
+                || mix.gear() > 0 && gait.crossingGear() != null && bank.has(gait.crossingGear());
+    }
+
     public void offer(Surface surface, Gait gait, long seed, double gain, boolean own) {
         offer(surface, gait, seed, gain, own, StepMix.SINGLE);
     }
@@ -73,10 +83,11 @@ public final class StepMixer {
         if (gain == 0) return;
         float[] clip = mix.primary() == 0 ? SILENT : bank.clip(key(surface, gait), seed);
         float[] secondary = mix.secondary() == 0 ? SILENT : bank.clip(secondaryKey(surface, gait), seed);
-        if (clip.length == 0 && secondary.length == 0) return;
+        var gear = mix.gear() == 0 ? SILENT : bank.clip(gearKey(gait), seed);
+        // Grab and end explicitly move equipment even when the obstacle has no surface recording.
+        if (clip.length == 0 && secondary.length == 0 && (gear.length == 0 || gait.crossingGear() == null)) return;
         var queue = own ? ownSteps : otherSteps;
-        var gear = mix.gear() == 0 ? SILENT : bank.clip(GEAR, seed);
-        int delay = gear.length == 0 || gait == Gait.TURN ? 0 : GEAR_DELAY;
+        int delay = gear.length == 0 || gait == Gait.TURN || gait.crossing() ? 0 : GEAR_DELAY;
         var hit = new Hit(clip, secondary, gear, delay, mix, (float) gain, own, clock.getAsLong());
         if (!queue.offer(hit)) {
             Hit evicted = queue.poll();

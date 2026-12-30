@@ -14,6 +14,8 @@ from check_pack import (BUILD, EXPECTED, HOST_UI_IDS, MODULES, client_args, copy
 
 
 RECORDINGS = MODULES.parent / "dev-assets" / "audio" / "active"
+# Loaded files, available actions, declared actions, weather layers.
+RECORDING_STATUS = [1179, 351, 351, 14]
 
 
 def profiles():
@@ -387,7 +389,7 @@ def verify_editors(root, size, recordings, mixing=False):
     log = (root / "client.log").read_bytes()
     start = log.index(b"C9 client 1 ENTER time=")
     end = log.index(b"C9 client 1 CLOSED time=", start)
-    expected = [980, 218, 218, 14] if recordings else [0, 0, 218, 0]
+    expected = RECORDING_STATUS if recordings else [0, 0, RECORDING_STATUS[2], 0]
     for part in (log[:start], log[start:end]):
         records = [line.split(b"]: MCEFT ", 1)[1] for line in part.splitlines()
                    if b".AudioPreviewCommands/]: MCEFT " in line]
