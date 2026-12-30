@@ -26,14 +26,29 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
                     depart: null, auditDeparture: 'depart',
                     cut: null, resumeCut: 'cut', auditCut: 'resumeCut',
-                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null, landing: null]
+                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null, landing: null, pressure: null]
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
     def host = providers.gradleProperty('fieldHost').orElse('false').get()
     if (!(host in ['true', 'false']) || (host == 'true' &&
-            !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut']))) {
+            !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut', 'pressure']))) {
         throw new GradleException('Invalid host trial step')
+    }
+    def load = providers.gradleProperty('fieldLoad').getOrNull()
+    def sample = providers.gradleProperty('fieldSample').getOrNull()
+    if (step == 'pressure') {
+        if (label == 'local' || host != 'true' || !(sample in ['short', 'full']) ||
+                !(load in ['empty', 'home', 'solo', 'together', 'apart', 'offline', 'guard', 'reuse']) ||
+                providers.gradleProperty('fieldEffects').isPresent()) {
+            throw new GradleException('Use check_field_pressure.py with a fresh isolated server')
+        }
+        systemProperty 'mceft.field.load', load
+        systemProperty 'mceft.field.sample', sample
+        // Set on the dedicated child only. NeoGradle rebuilds the argument list during execution.
+        environment 'JDK_JAVA_OPTIONS', '-XX:ActiveProcessorCount=4 -Xms1G -Xmx2G'
+    } else if (load != null || sample != null) {
+        throw new GradleException('Load options require the pressure step')
     }
     def effects = providers.gradleProperty('fieldEffects').getOrNull()
     if (effects != null) {
@@ -123,6 +138,7 @@ simulation-distance=3
 view-distance=3
 generate-structures=false
 '''
+            if (step == 'pressure') config << 'level-seed=229035\n'
         }
         def props = new Properties()
         config.withInputStream { props.load(it) }
