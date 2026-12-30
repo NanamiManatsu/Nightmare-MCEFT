@@ -4,8 +4,12 @@ package io.github.nanamimanatsu.mceft.motion;
 final class Gravity {
     private Gravity() {}
 
-    static final double TICKS_PER_SECOND = 20;
-    private static final double CHANGE = 9.81 / (TICKS_PER_SECOND * TICKS_PER_SECOND);
+    // The reference clock determines launch timing and free falls. Jump.Flight fits a
+    // taller arc to that same clock while the feet are above the takeoff plane.
+    private static final double ARC_STEP = 1.20 / 20;
+    static final double CHANGE = 9.81 * ARC_STEP * ARC_STEP;
+
+    static double launch(double blocksPerSecond) { return blocksPerSecond * ARC_STEP; }
 
     static double displacement(double velocity) { return velocity - CHANGE * .5; }
 

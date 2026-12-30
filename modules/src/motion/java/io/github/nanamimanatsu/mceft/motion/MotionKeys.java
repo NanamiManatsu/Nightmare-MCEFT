@@ -182,6 +182,13 @@ public final class MotionKeys {
     public boolean takeInventory() { boolean hit = inventory; inventory = false; return hit; }
     public boolean takeDiscard() { boolean hit = discard; discard = false; return hit; }
 
+    /** A render-frame read must not advance chords or consume a tap, stance or jump. */
+    public MotionInput direction() {
+        if (focus != Focus.FIELD || inventory) return MotionInput.STOP;
+        int side = leanTap == 0 && router.axis("LeanX") == 0 ? router.axis("MoveX") : 0;
+        return new MotionInput(router.axis("MoveY"), side, false, List.of());
+    }
+
     public MotionInput sample(long now) {
         if (focus != Focus.FIELD) return MotionInput.STOP;
         router.advance(now);

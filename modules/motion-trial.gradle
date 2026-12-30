@@ -38,7 +38,10 @@ runs {
     }
 }
 tasks.matching { it.name == 'runMotionClient' }.configureEach {
-    boolean scripted = providers.gradleProperty('motionCheck').getOrElse('false').toBoolean()
+    def poseRate = providers.gradleProperty('motionPoseRate').getOrElse('0').toInteger()
+    if (!(poseRate in [0, 20, 60, 120])) throw new GradleException('motionPoseRate must be 20, 60 or 120')
+    boolean scripted = poseRate > 0 || providers.gradleProperty('motionCheck').getOrElse('false').toBoolean()
+    systemProperty 'mceft.depot.poseRate', Integer.toString(poseRate)
     systemProperty 'mceft.depot', work.absolutePath
     systemProperty 'mceft.motion.controls', controls.absolutePath
     systemProperty 'mceft.depot.check', Boolean.toString(scripted)
@@ -64,7 +67,7 @@ lang:zh_cn
 renderDistance:5
 simulationDistance:5
 guiScale:2
-maxFps:60
+maxFps:${poseRate ?: 60}
 enableVsync:false
 overrideWidth:1280
 overrideHeight:800

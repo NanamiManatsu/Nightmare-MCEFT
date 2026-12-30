@@ -119,7 +119,7 @@ final class AdmissionInventory {
         return Math.toIntExact(rs.getLong(column));
     }
 
-    private Entry entry(ResultSet rs) throws SQLException {
+    Entry entry(ResultSet rs) throws SQLException {
         var id = new ItemId(uuid(rs, "id"));
         var template = catalog.find(rs.getString("template"), number(rs, "revision")).orElseThrow();
         var charge = rs.getObject("charge") == null ? OptionalInt.empty() : OptionalInt.of(number(rs, "charge"));

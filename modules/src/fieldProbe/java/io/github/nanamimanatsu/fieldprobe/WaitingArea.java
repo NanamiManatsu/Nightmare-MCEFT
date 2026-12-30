@@ -38,16 +38,21 @@ public final class WaitingArea {
         return vector(FEET.getX() + 0.5, FEET.getY(), FEET.getZ() + 0.5);
     }
 
+    static void place(CompoundTag tag) {
+        tag.put("Pos", position());
+        tag.put("Motion", vector(0, 0, 0));
+        tag.putFloat("FallDistance", 0);
+        tag.putBoolean("FallFlying", false);
+        tag.putBoolean("OnGround", true);
+    }
+
     public static CompoundTag redirect(CompoundTag tag) {
         if (tag.getString("SpawnDimension").startsWith("mceft_fields:")) {
             List.of("SpawnDimension", "SpawnX", "SpawnY", "SpawnZ", "SpawnAngle", "SpawnForced").forEach(tag::remove);
         }
         if (tag.getString("Dimension").startsWith("mceft_fields:")) {
             tag.putString("Dimension", Level.OVERWORLD.location().toString());
-            tag.put("Pos", position());
-            tag.put("Motion", vector(0, 0, 0));
-            tag.putFloat("FallDistance", 0);
-            tag.putBoolean("FallFlying", false);
+            place(tag);
             List.of("RootVehicle", "enteredNetherPosition", "SleepingX", "SleepingY", "SleepingZ").forEach(tag::remove);
         }
         return tag;

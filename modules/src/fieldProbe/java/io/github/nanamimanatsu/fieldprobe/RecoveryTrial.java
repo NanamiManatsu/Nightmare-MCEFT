@@ -27,7 +27,7 @@ import static io.github.nanamimanatsu.fieldprobe.PeerProtocol.Cue.*;
 import static io.github.nanamimanatsu.mceft.storage.FieldRun.Outcome.*;
 
 /** Actual socket loss. The active seat changes once, so both clients get a turn in the host world. */
-final class RecoveryTrial implements PeerHost {
+final class RecoveryTrial implements PeerHost.Live {
     private static final Logger LOG = LogUtils.getLogger();
     private final MinecraftServer server;
     private final AdmissionStore store;
@@ -39,6 +39,7 @@ final class RecoveryTrial implements PeerHost {
     private TrialGround site;
     private Session session;
     private FieldRun run;
+    private MaintenanceExercise maintenance;
     private FieldPilot pilot;
     private PlayerBoundary lease;
     private Listener old;
@@ -170,6 +171,10 @@ final class RecoveryTrial implements PeerHost {
         attach();
         old = pilot.listener();
         stage(RUN);
+        if (MaintenanceExercise.enabled()) {
+            maintenance = new MaintenanceExercise(server, store);
+            maintenance.begin(() -> run);
+        }
     }
 
     private void attach() {
@@ -187,6 +192,7 @@ final class RecoveryTrial implements PeerHost {
     private void drive() {
         var point = pilot.measure(run);
         run = site.drive(run, Map.of(session, point));
+        if (maintenance != null) maintenance.replay(() -> run);
         var f = pilot.frame;
         check(!f.inWall() && !f.body().prone(), "bad trial pose");
         if (stage == RESUME) {
@@ -239,6 +245,7 @@ final class RecoveryTrial implements PeerHost {
     private void recover() {
         if (!offline && server.getPlayerList().getPlayer(active.id) == null) lost();
         run = site.drive(run, Map.of());
+        if (maintenance != null) maintenance.replay(() -> run);
         check(run.phase() == Phase.RUNNING && body().enteredMs() == inside && body().position().equals(last),
                 "offline time or position drift");
         if (!offline) return;
@@ -281,7 +288,9 @@ final class RecoveryTrial implements PeerHost {
         witness.home();
         LOG.info("C10 seat={} settled={} offlineExit={} original={} balance={} host=100 hp={} oldRejected={}",
                 active.seat, result.completedMs(), active == b, inside, balance, body().health(), oldRejected);
-        var sealed = await(fields.advance(run.stamp(), FieldTemplate.DEPOT.durationMs()));
+        var sealed = await(fields.advance(run.stamp(), run.deadlineMs()));
+        run = sealed;
+        if (maintenance != null) maintenance.finish(sealed);
         var clean = site.reset(await(fields.beginCleanup(sealed.stamp())));
         check(clean.phase() == Phase.RETIRED && site.clean() && site.resting.isEmpty(), "offline state survived cleanup");
         a.ready = b.ready = false;
@@ -289,6 +298,14 @@ final class RecoveryTrial implements PeerHost {
         witness.token = UUID.randomUUID();
         witness = null;
         stage(active == a ? SWAP : HOME);
+    }
+
+    @Override public boolean running() {
+        return (stage == RUN || stage == BACK || stage == RESUME) && run != null && run.phase() == Phase.RUNNING;
+    }
+
+    @Override public void refreshMaintenance() {
+        run = MaintenanceCommands.refresh(site, run);
     }
 
     private void send() {
@@ -306,6 +323,7 @@ final class RecoveryTrial implements PeerHost {
                 (float) f.body().lean(), (float) f.body().stamina(), f.carry().grams(), charge,
                 0, run.scene().open(), false, exit, Posture.NONE, CarriedNavigation.EMPTY,
                 Gauges.from(f)));
+        pilot.notifyMaintenance(run);
     }
 
     @Override public boolean test(String name) {

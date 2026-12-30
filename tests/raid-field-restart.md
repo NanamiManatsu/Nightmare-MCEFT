@@ -48,4 +48,6 @@ foreach ($point in 'active','settled','death') {
 }
 ```
 
+另见 [C29 玩家档写入中断](raid-field-write.md)和 [C32 返回点受阻时中断](raid-blocked-restart.md)。
+
 这是已完成同步存盘后的进程中断。不能推断未完成落盘、设备断电、存储损坏、跨版本迁移和第三方扩展也安全。中断前的空中动量、精细姿态及体力未跨进程保存，正常断线见 [C23](raid-field-handoff.md)。试验代码重新构建并重启专服即可，无正式部署、协议升级或数据库迁移。

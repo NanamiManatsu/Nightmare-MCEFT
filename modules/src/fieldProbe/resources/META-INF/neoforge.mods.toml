@@ -30,6 +30,10 @@ requiredMods=["majomagic"]
 config="mceft_fields.trial.json"
 requiredMods=["majotrial"]
 
+[[mixins]]
+config="mceft_fields.past.json"
+requiredMods=["pastdimension"]
+
 [[dependencies.mceft_fields]]
 modId="mceft"
 type="required"

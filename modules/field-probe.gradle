@@ -21,19 +21,46 @@ runs {
 
 tasks.matching { it.name == 'runFieldServer' }.configureEach {
     def step = providers.gradleProperty('fieldStep').orElse('prepare').get()
+    def latency = step in ['latencyWait', 'latencyPoll', 'auditWait', 'auditPoll']
     def previous = [prepare: null, recover: 'prepare', audit: 'recover',
+                    latencyWait: null, latencyPoll: null, auditWait: 'latencyWait', auditPoll: 'latencyPoll',
                     exchange: null, reenter: 'exchange', rescue: 'reenter', reconcile: 'rescue',
                     overlap: 'exchange', returnTrip: 'overlap', finalStock: 'returnTrip',
                     depart: null, auditDeparture: 'depart',
                     cut: null, resumeCut: 'cut', auditCut: 'resumeCut',
-                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null, landing: null]
+                    isolate: null, swapRoles: 'isolate', home: 'swapRoles', motion: null, handoff: null, landing: null, pressure: null]
     if (!previous.containsKey(step)) throw new GradleException('Invalid fieldStep')
     def passed = new File(work, step + '.ok')
     systemProperty 'mceft.field.step', step
     def host = providers.gradleProperty('fieldHost').orElse('false').get()
-    if (!(host in ['true', 'false']) || (host == 'true' &&
-            !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut']))) {
+    if (latency && (label == 'local' || host != 'true' || providers.gradleProperty('fieldEffects').isPresent())) {
+        throw new GradleException('Use check_field_latency.py with a dedicated local case')
+    }
+    if (!(host in ['true', 'false']) || (host == 'true' && !latency &&
+            !(step in ['isolate', 'swapRoles', 'home', 'cut', 'resumeCut', 'auditCut', 'pressure']))) {
         throw new GradleException('Invalid host trial step')
+    }
+    def load = providers.gradleProperty('fieldLoad').getOrNull()
+    def sample = providers.gradleProperty('fieldSample').getOrNull()
+    if (step == 'pressure') {
+        if (label == 'local' || host != 'true' || !(sample in ['short', 'full']) ||
+                !(load in ['empty', 'home', 'solo', 'together', 'apart', 'offline', 'guard', 'reuse', 'batch', 'spread']) ||
+                providers.gradleProperty('fieldEffects').isPresent()) {
+            throw new GradleException('Use check_field_pressure.py with a fresh isolated server')
+        }
+        systemProperty 'mceft.field.load', load
+        systemProperty 'mceft.field.sample', sample
+    } else if (load != null || sample != null) {
+        throw new GradleException('Load options require the pressure step')
+    }
+    if (step == 'pressure' || latency) {
+        // Set on the dedicated child only. NeoGradle rebuilds the argument list during execution.
+        environment 'JDK_JAVA_OPTIONS', '-XX:ActiveProcessorCount=4 -Xms1G -Xmx2G'
+    }
+    def effects = providers.gradleProperty('fieldEffects').getOrNull()
+    if (effects != null) {
+        if (effects != 'true' || host != 'true') throw new GradleException('Invalid host effects trial')
+        systemProperty 'mceft.field.effects', 'true'
     }
     if (step == 'depart') {
         def order = providers.gradleProperty('fieldOrder').orElse('first').get()
@@ -42,17 +69,33 @@ tasks.matching { it.name == 'runFieldServer' }.configureEach {
         }
         systemProperty 'mceft.field.order', order.toUpperCase(Locale.ROOT)
     }
+    def blocked = providers.gradleProperty('fieldBlocked').getOrNull()
+    if (blocked != null) {
+        if (step != 'cut' || blocked != 'true' || providers.gradleProperty('fieldWrite').isPresent())
+            throw new GradleException('Use fieldBlocked=true only on its own during cut')
+        systemProperty 'mceft.field.blocked', 'true'
+    }
+    def writePoint = providers.gradleProperty('fieldWrite').getOrNull()
+    if (writePoint != null && (step != 'cut' || !(writePoint in ['partial', 'ready', 'backup']))) {
+        throw new GradleException('Use fieldWrite=partial, ready or backup only during cut')
+    }
     if (step == 'cut') {
         def point = providers.gradleProperty('fieldCut').getOrNull()
         if (!(point in ['active', 'settled', 'death']) || label == 'local') {
             throw new GradleException('Use a fresh named fieldCase and -PfieldCut=active, settled or death')
         }
         systemProperty 'mceft.field.cut', point
+        if (writePoint != null) systemProperty 'mceft.field.write', writePoint
         ignoreExitValue = true
         doLast {
             def ready = new File(work, 'cut.ready')
+            def proof = new File(work, 'cut.write')
+            def matched = writePoint == null ? !proof.exists() :
+                    proof.isFile() && proof.readLines().size() == 2 && proof.readLines().first() == writePoint &&
+                    new File(work, 'cut.main').isFile() && new File(work, 'cut.old').isFile()
             if (executionResult.get().exitValue != 73 || !ready.isFile() || ready.text != point ||
-                    !new File(work, 'cut.witness').isFile() || !passed.createNewFile()) {
+                    (blocked != null) != new File(work, 'cut.blocked').isFile() ||
+                    !matched || !new File(work, 'cut.witness').isFile() || !passed.createNewFile()) {
                 throw new GradleException('Expected an interrupted development child at the requested boundary')
             }
             passed.text = step
@@ -102,6 +145,7 @@ simulation-distance=3
 view-distance=3
 generate-structures=false
 '''
+            if (step == 'pressure' || latency) config << 'level-seed=229035\n'
         }
         def props = new Properties()
         config.withInputStream { props.load(it) }

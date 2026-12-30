@@ -14,7 +14,8 @@ import java.util.UUID;
 /** One recipient's authorized sound. No actor identifiers, coordinates or client-authored contacts. */
 record StepChannel(UUID session, UUID subscription, UUID raid, long elapsedMs, long sequence,
                    Surface surface, Gait gait, float gain, boolean own) implements CustomPacketPayload {
-    static final Type<StepChannel> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Mceft.ID, "step"));
+    // Optional peers without the jump ordinal keep vanilla audio via the hasChannel checks.
+    static final Type<StepChannel> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Mceft.ID, "step_v3"));
     static final StreamCodec<FriendlyByteBuf, StepChannel> CODEC = StreamCodec.of((buf, step) -> {
         buf.writeUUID(step.session);
         buf.writeUUID(step.subscription);

@@ -149,17 +149,25 @@ public final class AdmissionStore implements AutoCloseable {
         }
     }
 
+    /** Enable once before starting a trial. A normal store never creates a meter or timestamps requests. */
+    public synchronized AdmissionMetrics measureWriter() {
+        if (sql.metrics == null) sql.metrics = new AdmissionMetrics(writer.getQueue());
+        return sql.metrics;
+    }
+
     // The host handles completions asynchronously on its own thread. No caller-runs fallback.
     <T> CompletionStage<T> submit(AdmissionSql.Work<T> work) {
         var future = new CompletableFuture<T>();
         try {
-            writer.execute(() -> {
+            Runnable task = () -> {
                 try {
                     future.complete(work.run());
                 } catch (Exception failure) {
                     future.completeExceptionally(failure);
                 }
-            });
+            };
+            var sample = sql.metrics;
+            writer.execute(sample == null ? task : sample.wrap(task));
         } catch (RejectedExecutionException rejected) {
             return CompletableFuture.failedStage(reject(writer.isShutdown() ? CLOSED : QUEUE_FULL));
         }

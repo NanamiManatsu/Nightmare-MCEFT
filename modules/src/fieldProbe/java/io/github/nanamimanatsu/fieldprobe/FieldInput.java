@@ -67,8 +67,10 @@ public final class FieldInput implements AutoCloseable {
 
     boolean paused() { return paused; }
 
-    // A window can lose and regain focus between two client ticks. Only the scripted driver
-    // consumes this latch. Real keys remain quarantined until a fresh release and press.
+    boolean canSteer() { return !paused && !interrupted && !bag && owns(); }
+
+    // Rapid focus changes must reach the server even when both edges occur between ticks.
+    // Real keys remain quarantined until a fresh release and press.
     boolean takeInterruption() {
         boolean lost = interrupted;
         interrupted = false;
@@ -87,6 +89,7 @@ public final class FieldInput implements AutoCloseable {
     public static boolean keyboard(long window, int code, int action) {
         var input = active(window, true);
         if (input == null || code == GLFW_KEY_ESCAPE || code == GLFW_KEY_F11 || code == GLFW_KEY_F2) return false;
+        if (code == GLFW_KEY_F8 && action == GLFW_PRESS && ManualClient.requestLeave()) return true;
         return input.edge(MotionDevice.key(code), action);
     }
 

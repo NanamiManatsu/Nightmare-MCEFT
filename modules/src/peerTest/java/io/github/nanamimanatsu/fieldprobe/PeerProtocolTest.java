@@ -27,6 +27,29 @@ class PeerProtocolTest {
         } finally { bytes.release(); }
     }
 
+    @Test void ownerJumpStageStaysInTheExistingTwoFlagBytes() {
+        var b = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            for (var stage : JumpStage.values()) {
+                for (boolean sprint : new boolean[]{false, true}) {
+                    var gauges = new Gauges(115, 80, 80, 1, false, sprint, stage);
+                    b.clear();
+                    gauges.write(b);
+                    assertEquals(18, b.readableBytes());
+                    assertEquals(gauges, Gauges.read(b));
+                }
+            }
+            for (int offset : new int[]{16, 17}) {
+                b.clear();
+                Gauges.NONE.write(b);
+                b.setByte(offset, offset == 16 ? 4 : JumpStage.values().length);
+                assertThrows(IllegalArgumentException.class, () -> Gauges.read(b));
+            }
+            assertThrows(IllegalArgumentException.class, () -> new Gauges(0, 0, 0, 0, false, false, JumpStage.AIR));
+            assertThrows(IllegalArgumentException.class, () -> new Gauges(115, 80, 80, 1, true, false, JumpStage.WINDUP));
+        } finally { b.release(); }
+    }
+
     @Test void bodyRestCannotExceedItsOwnCapacityOrBorrowTheHandLimit() {
         var gauges = new Gauges(75, 60, 80, .5f, false, false);
         for (float value : new float[]{Float.NaN, Float.POSITIVE_INFINITY, -1, 76}) {
@@ -96,7 +119,7 @@ class PeerProtocolTest {
             var bytes = new FriendlyByteBuf(Unpooled.buffer());
             try {
                 Update.CODEC.encode(bytes, Update.lobby(TOKEN, Cue.HOME));
-                // The chart and signed slot precede four floats and two booleans.
+                // The chart and signed slot precede four floats and two movement bytes.
                 int end = bytes.writerIndex() - 4 * Float.BYTES - 2;
                 bytes.setByte(end - offset, offset == 1 ? 1 : 127);
                 if (offset == 1) assertThrows(IllegalArgumentException.class, () -> Update.CODEC.decode(bytes));

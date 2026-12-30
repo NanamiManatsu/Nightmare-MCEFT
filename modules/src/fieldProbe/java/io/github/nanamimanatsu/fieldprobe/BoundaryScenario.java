@@ -5,12 +5,23 @@ import io.github.nanamimanatsu.mceft.storage.*;
 import io.github.nanamimanatsu.mceft.storage.Admission.*;
 import io.github.nanamimanatsu.mceft.storage.AdmissionStore.Session;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
+import net.minecraft.network.protocol.game.ClientboundLoginPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 
@@ -54,7 +65,7 @@ final class BoundaryScenario {
             CampaignClock.bind(store, CampaignClock.START);
             await(TrialAccounts.fixedPrice(store));
             if (name.equals("isolate") || name.equals("cut")) {
-                isolate();
+                isolate(name.equals("isolate"));
                 ticks++;
                 return false;
             }
@@ -62,13 +73,18 @@ final class BoundaryScenario {
             else if (name.equals("home") || name.equals("auditCut")) audit();
             else throw new IllegalArgumentException(name);
         } else {
+            if (HostEffects.ENABLED) {
+                // Embedded channels are not polled by ServerConnectionListener.
+                first.player.doTick();
+                other.player.doTick();
+            }
             if (++ticks < 21) return false;
             leaveOrCut(name.equals("cut"));
         }
         return true;
     }
 
-    private void isolate() {
+    private void isolate(boolean testLogin) throws IOException {
         west.initialize();
         east.initialize();
         first = host.login(1);
@@ -77,6 +93,10 @@ final class BoundaryScenario {
         var b = other.player;
         host.seed(a, 1);
         host.seed(b, 3);
+        if (HostEffects.ENABLED) {
+            HostEffects.seed(a, 1);
+            HostEffects.seed(b, 3);
+        }
         server.getPlayerList().saveAll();
         pair = people.boundary(1);
         var run = teams.enter(pair, west);
@@ -90,6 +110,23 @@ final class BoundaryScenario {
         a.inventoryMenu.setCarried(ItemStack.EMPTY);
         var access = HostTransfers.capture(a);
         access.exercise(false);
+        if (testLogin) {
+            a.getOffhandItem().set(DataComponents.CUSTOM_NAME, Component.literal("Latest"));
+            try {
+                PlayerBoundary.enter(a, store, pair.leader(), west, run.key(), unused -> {});
+                throw new AssertionError("accepted an uncommitted handoff");
+            } catch (IllegalStateException expected) {
+                check(expected.getMessage().equals("M3 host checkpoint stale"), "unexpected checkpoint refusal " + expected);
+            }
+            home(a, 1, false);
+            check(a.getOffhandItem().getHoverName().getString().equals("Latest")
+                    && !PlayerBoundary.guarded(a.getEnderChestInventory()), "failed save changed host");
+            access.exercise(false);
+            west.verify(run);
+            LogUtils.getLogger().info("C30 withheld write: old file rejected, host unchanged");
+        }
+        if (Boolean.getBoolean("mceft.field.blocked"))
+            a.getOffhandItem().set(DataComponents.CUSTOM_NAME, Component.literal("BeforeCut"));
         initial = PlayerBoundary.enter(a, store, pair.leader(), west, run.key());
         access.exercise(true);
         HostTransfers.capture(a).exercise(true);
@@ -101,7 +138,66 @@ final class BoundaryScenario {
         home(b, 3, false);
         intact(((InRaid) await(store.view(pair.leader()))).carried());
         west.verify(run);
+        if (testLogin) reconnectBlocked(run.key());
+        if (HostEffects.ENABLED) {
+            HostEffects.arm(first.player);
+            HostEffects.arm(other.player);
+        }
         server.getPlayerList().saveAll();
+    }
+
+    private void reconnectBlocked(Key key) throws IOException {
+        var lobby = server.overworld();
+        var original = WaitingArea.FEET.west().above();
+        var waiting = WaitingArea.FEET.above();
+        check(lobby.setBlockAndUpdate(original, Blocks.STONE.defaultBlockState())
+                && lobby.setBlockAndUpdate(waiting, Blocks.STONE.defaultBlockState()), "blocked login fixture");
+        var profile = first.player.getGameProfile();
+        var folder = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        var primary = folder.resolve(id(1) + ".dat");
+        var backup = folder.resolve(id(1) + ".dat_old");
+        byte[] latest = Files.readAllBytes(primary), old = Files.readAllBytes(backup);
+        first.close();
+        var disconnected = west.read();
+        var body = disconnected.scene().bodies().getFirst().participation();
+        check(!initial.finish() && west.actor(body).isAlive(), "failed to release first connection");
+        other.clearPackets();
+        try (var retry = new ProbePlayer(server, profile)) {
+            boolean joined = retry.saw(ClientboundLoginPacket.class);
+            var firstPosition = joined ? retry.first(ClientboundPlayerPositionPacket.class) : null;
+            LogUtils.getLogger().info("C30 both blocked: joined={}, position={}, book={}", joined,
+                    firstPosition == null ? "none" : List.of(firstPosition.getX(), firstPosition.getY(), firstPosition.getZ()),
+                    retry.player.getOffhandItem().getHoverName().getString());
+            check(!joined && !retry.saw(ClientboundPlayerPositionPacket.class)
+                    && retry.saw(ClientboundDisconnectPacket.class) && !retry.isConnected()
+                    && server.getPlayerList().getPlayer(id(1)) == null && lobby.getEntity(id(1)) == null
+                    && !other.listed(profile), "entered blocked host");
+        }
+        check(Arrays.equals(latest, Files.readAllBytes(primary)) && Arrays.equals(old, Files.readAllBytes(backup))
+                && west.read().equals(disconnected) && west.actor(body).isAlive(), "blocked login changed host or field");
+        home(other.player, 3, false);
+        lobby.setBlockAndUpdate(waiting, Blocks.AIR.defaultBlockState());
+        try (var fallback = host.login(1)) {
+            var p = fallback.player;
+            var packet = fallback.first(ClientboundPlayerPositionPacket.class);
+            check(packet.getX() == 0.5 && packet.getY() == 80 && packet.getZ() == 0.5
+                    && p.getOffhandItem().getHoverName().getString().equals("Latest"), "missed first safe return");
+            checkHome(p, 1, false, 0.5, id(1));
+            check(!new HostState(p).stored(host.saved(1), id(1)), "accepted an older host receipt");
+            p.getOffhandItem().set(DataComponents.CUSTOM_NAME, Component.literal("After"));
+            server.getPlayerList().saveAll();
+            check(!host.saved(1).contains(HostState.PENDING), "ordinary save retained a handoff");
+        }
+        lobby.setBlockAndUpdate(original, Blocks.AIR.defaultBlockState());
+        first = host.login(1);
+        checkHome(first.player, 1, false, 0.5, id(1));
+        check(first.player.getOffhandItem().getHoverName().getString().equals("After"), "replayed an old receipt");
+        first.player.teleportTo(lobby, -0.5, 80, 0.5, 30, 0);
+        pair = new TrialTeams.Pair(pair.plan(), people.login(1), pair.partner());
+        initial = PlayerBoundary.enter(first.player, store, pair.leader(), west, key);
+        check(PlayerBoundary.controller(key, body) == first.player && west.level.getEntity(body) == null,
+                "duplicate after cleared login");
+        LogUtils.getLogger().info("C30 first fallback at 0.5,80,0.5 with Latest, ordinary save kept After, resumed one actor");
     }
 
     private void refused(ServerPlayer player, Session session, Key key, String message) {
@@ -116,6 +212,7 @@ final class BoundaryScenario {
 
     private void leaveOrCut(boolean cut) throws IOException {
         var a = first.player;
+        if (HostEffects.ENABLED) HostEffects.compare(a, other.player);
         var before = host.saved(1);
         var run = west.read();
         var actor = run.scene().bodies().getFirst().participation();
@@ -190,9 +287,14 @@ final class BoundaryScenario {
         check(!west.actor(run.scene().sentry()).getPersistentData().contains(TrialGround.CONTROL),
                 "left a stale controller");
         west.verify(run);
+        boolean blockedRestart = interrupted && BlockedRestart.exercise(server, host, west, run);
         try (var a = host.login(1); var b = host.login(3)) {
+            if (blockedRestart) BlockedRestart.checkLater(a.player);
+            if (HostEffects.ENABLED) HostEffects.restored(a.player, b.player, "restart");
             home(a.player, 1, false);
             home(b.player, 3, false);
+            check(!a.player.getPersistentData().contains(PlayerWriteCut.MARKER)
+                    && !b.player.getPersistentData().contains(PlayerWriteCut.MARKER), "loaded uncommitted player file");
             if (firstBody.outcome() == ALIVE) {
                 var current = (InRaid) await(store.view(session));
                 check(current.receipt().raid().equals(run.key().raid()) && current.receipt().participation().equals(actor)
@@ -230,7 +332,24 @@ final class BoundaryScenario {
             var next = teams.enter(second, east);
             east.project(next);
             var earlier = HostTransfers.capture(b.player);
+            b.player.teleportTo(server.overworld(), 1.85, 80, 0.5, 90, 0);
+            var wall = new BlockPos(2, 81, 0);
+            var lobby = server.overworld();
+            check(lobby.isEmptyBlock(wall) && lobby.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState()),
+                    "shoulder wall fixture");
+            try {
+                PlayerBoundary.enter(b.player, store, second.leader(), east, next.key());
+                throw new AssertionError("accepted obstructed entry");
+            } catch (IllegalStateException expected) {
+                check(expected.getMessage().equals("M3 unsafe host position"), "wrong entry refusal " + expected);
+            }
+            checkHome(b.player, 3, false, 1.85, id(3));
+            earlier.exercise(false);
+            lobby.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+            b.player.setDeltaMovement(0.25, -0.1, 0);
+            if (HostEffects.ENABLED) HostEffects.grantAtHome(b);
             var alt = PlayerBoundary.enter(b.player, store, second.leader(), east, next.key());
+            if (HostEffects.ENABLED) HostEffects.inField(b);
             earlier.exercise(true);
             if (HostExtension.ENABLED) HostExtension.allowed(a.player);
             HostTransfers.capture(b.player).exercise(true);
@@ -238,14 +357,27 @@ final class BoundaryScenario {
             allowed(a.player, east);
             blocked(b.player, east);
             home(a.player, 1, true);
-            server.overworld().setBlockAndUpdate(net.minecraft.core.BlockPos.containing(1.5, 80, 0.5),
-                    net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            lobby.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
             server.getPlayerList().saveAll();
-            check(host.saved(3).get("Pos").equals(WaitingArea.position()), "unsafe persisted return");
+            var file = host.saved(3);
+            var savedReturn = file.get("Pos");
+            var motion = file.getList("Motion", Tag.TAG_DOUBLE);
+            check(savedReturn.equals(WaitingArea.position()) && motion.size() == 3 && motion.getDouble(0) == 0
+                    && motion.getDouble(1) == 0 && motion.getDouble(2) == 0 && file.getBoolean("OnGround")
+                    && file.getFloat("FallDistance") == 0 && !file.getBoolean("FallFlying"), "unsafe persisted return");
             var target = next.scene().bodies().getFirst();
             next = await(fields.sample(next.stamp(), target.participation(), target.position(), 20));
-            check(next.scene().body(target.participation()).outcome() == DEAD && alt.finish(), "death handoff");
+            check(next.scene().body(target.participation()).outcome() == DEAD, "outcome before handoff");
+            noReturnYet(a.player, b.player, alt);
+            check(alt.finish() && !alt.finish() && b.player.getDeltaMovement().lengthSqr() == 0, "death handoff");
+            boolean blocked = lobby.getBlockCollisions(b.player, b.player.getBoundingBox()).iterator().hasNext();
+            LogUtils.getLogger().info("C7 shoulder wall: saved={}, online={}, intersects={}", savedReturn, b.player.position(), blocked);
+            check(!blocked && lobby.getBlockState(wall).is(Blocks.STONE), "unsafe online return");
             atFallback(b.player);
+            if (HostEffects.ENABLED) {
+                HostEffects.flightPacket(b, true);
+                HostEffects.restored(a.player, b.player, "handoff");
+            }
             earlier.exercise(false);
             if (HostExtension.ENABLED) HostExtension.allowed(b.player);
             check(((Preparation) await(store.view(second.leader()))).equipment().entries().isEmpty(), "rig recovered after death");
@@ -261,6 +393,31 @@ final class BoundaryScenario {
                 interrupted ? "C26" : "C7", firstBody.outcome());
     }
 
+    private void noReturnYet(ServerPlayer a, ServerPlayer b, PlayerBoundary alt) throws IOException {
+        var lobby = server.overworld();
+        var head = WaitingArea.FEET.above();
+        var folder = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        var primary = folder.resolve(id(3) + ".dat");
+        var backup = folder.resolve(id(3) + ".dat_old");
+        byte[] good = Files.readAllBytes(primary), old = Files.readAllBytes(backup);
+        check(lobby.setBlockAndUpdate(head, Blocks.STONE.defaultBlockState()), "backup obstruction");
+        a.getInventory().setItem(9, ItemStack.EMPTY);
+        server.getPlayerList().saveAll();
+        host.saved(1);
+        check(!alt.finish() && !alt.finish() && b.serverLevel() == east.level && PlayerBoundary.inside(b)
+                && lobby.getBlockState(head).is(Blocks.STONE), "early or unauthorized return");
+        HostTransfers.capture(b).exercise(true);
+        check(Arrays.equals(good, Files.readAllBytes(primary)) && Arrays.equals(old, Files.readAllBytes(backup)),
+                "changed host files without an authorized point");
+        a.getInventory().setItem(9, new ItemStack(Items.APPLE, 2));
+        lobby.setBlockAndUpdate(head, Blocks.AIR.defaultBlockState());
+        server.getPlayerList().saveAll();
+        host.saved(1, id(1), true);
+        check(host.saved(3).get("Pos").equals(WaitingArea.position())
+                && Arrays.equals(good, Files.readAllBytes(backup)), "save retry did not rotate the last good file");
+        LogUtils.getLogger().info("C7 both blocked: main and backup unchanged, peer saved, handoff deferred twice");
+    }
+
     private void verifyPack(Session session, boolean died) {
         var result = (Preparation) await(store.view(session));
         if (!died) intact(result.equipment());
@@ -272,6 +429,11 @@ final class BoundaryScenario {
         check(west.clean() && east.clean(), "unexpected entity on restart");
         try (var a = host.login(1); var b = host.login(3)) {
             home(a.player, 1, true);
+            if (HostEffects.ENABLED) HostEffects.restored(a.player, b.player, "audit");
+            if (BlockedRestart.requested(server)) {
+                BlockedRestart.checkLater(a.player);
+                LogUtils.getLogger().info("C32 next boot preserved AfterCut");
+            }
             atFallback(b.player);
             var owner = people.login(1);
             verifyPack(owner, west.read().scene().bodies().getFirst().outcome() == DEAD);

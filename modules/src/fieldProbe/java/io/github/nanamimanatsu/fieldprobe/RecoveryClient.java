@@ -75,7 +75,7 @@ public final class RecoveryClient {
         bus.addListener((RegisterPayloadHandlersEvent event) -> PeerProtocol.register(event, (p, m) -> {},
                 this::bind, this::receive, ignored -> { throw new IllegalStateException("Unexpected feed"); },
                 ignored -> { throw new IllegalStateException("Unexpected carried gear"); }));
-        hud = new PilotHud(() -> view);
+        hud = new PilotHud(bus, () -> binding, () -> view);
         NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener((EntityEvent.Size event) -> {
             if (avatar != null) avatar.resize(event);
@@ -194,6 +194,7 @@ public final class RecoveryClient {
             } else if (stage == DONE) {
                 require(passedKeys && passedHost && reconnecting && replayed == (n == 1)
                         && control == null && FieldPilot.local == null, "missing input or handoff");
+                Files.writeString(dir.resolve("maintenance.tsv"), hud.maintenanceEvidence(), StandardOpenOption.CREATE_NEW);
                 Files.writeString(dir.resolve("peer.ok"), "rejoin", StandardOpenOption.CREATE_NEW);
                 LOG.info("C10 peer PASS seat={} roleSwap=true rejoined=true liveControl={}", n, replayed);
                 done = true;

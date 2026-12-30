@@ -28,6 +28,7 @@ public final class FieldFootsteps {
         private final StepCadence cadence = new StepCadence();
         private final ServerPlayer player;
         private MotionDriver.Frame frame;
+        private Surface support;
 
         public Feet(ServerPlayer player) { this.player = player; }
 
@@ -36,9 +37,8 @@ public final class FieldFootsteps {
         private Gait hit(long ms, FieldRun.Point at) {
             if (player.distanceToSqr(at.x(), at.y(), at.z()) > 1e-6 || player.position().distanceToSqr(frame.feet()) > 1e-6)
                 throw new IllegalStateException("Uncommitted contact");
-            var body = frame.body();
-            return cadence.advance(ms, new StepCadence.Sample(at.x(), at.y(), at.z(), frame.bodyYaw(),
-                    frame.ground(), body.sprint(), body.height() < .99, body.prone()));
+            if (frame.ground()) support = StepSurface.at(player, List.of());
+            return cadence.advance(ms, frame.contact());
         }
     }
 
@@ -65,7 +65,7 @@ public final class FieldFootsteps {
             var s = run.scene().body(source.actor()).position();
             var gait = feet.hit(ms, s);
             if (gait == null) continue;
-            var surface = StepSurface.at(feet.player, List.of());
+            var surface = feet.support; // Last support for takeoff, current support for all other events.
             if (surface == null) continue;
             for (var listener : audience) {
                 var t = run.scene().body(listener.actor()).position();
@@ -85,10 +85,13 @@ public final class FieldFootsteps {
         public static final net.minecraft.network.codec.StreamCodec<net.minecraft.network.FriendlyByteBuf, Contact> CODEC =
                 StepChannel.CODEC.map(Contact::new, Contact::step);
 
-        private StepChannel step() { return (StepChannel) packet; }
+        StepChannel step() { return (StepChannel) packet; }
         public long sequence() { return step().sequence(); }
         public boolean own() { return step().own(); }
         public Surface surface() { return step().surface(); }
+        public Gait gait() { return step().gait(); }
+        public long elapsedMs() { return step().elapsedMs(); }
+        public float gain() { return step().gain(); }
     }
 
     /** Only the receiving actor's subscription, map and clock are needed on the client. */

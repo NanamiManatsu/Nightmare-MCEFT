@@ -41,10 +41,10 @@ final class AudioPreviewCommands {
         try {
             var custom = FMLPaths.CONFIGDIR.get().resolve(Mceft.ID).resolve("audio");
             String development = System.getProperty("mceft.devAudio");
-            if (development != null) return SoundBank.load(Path.of(development));
+            if (development != null) return SoundBank.loadPack(Path.of(development));
             if (Files.exists(custom)) return SoundBank.load(custom);
             var file = ModList.get().getModFileById(Mceft.ID).getFile();
-            return SoundBank.load(file.findResource(Mceft.ID, "audio", "active"));
+            return SoundBank.loadPack(file.findResource(Mceft.ID, "audio", "active"));
         } catch (IOException | RuntimeException ex) {
             LogUtils.getLogger().warn("MCEFT 本地音效载入失败", ex);
             return SoundBank.empty();
@@ -57,6 +57,8 @@ final class AudioPreviewCommands {
         LogUtils.getLogger().info("MCEFT 本地音效 {}", status());
         next.warnings().forEach(message -> LogUtils.getLogger().warn("MCEFT 音效 {}", message));
     }
+
+    static SoundBank loadedBank() { return bank; }
 
     static boolean hasStep(Surface surface, Gait gait) {
         return bank.has(StepMixer.key(surface, gait));

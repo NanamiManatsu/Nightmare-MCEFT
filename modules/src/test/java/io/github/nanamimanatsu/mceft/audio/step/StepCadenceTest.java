@@ -21,6 +21,41 @@ class StepCadenceTest {
 
     private final StepCadence cadence = new StepCadence();
 
+    private Gait crawl(int tick, double x, boolean ground) {
+        return cadence.advance(50L * tick, new Sample(x, 0, 0, tick * 110f, ground, true,
+                StepCadence.Posture.PRONE));
+    }
+
+    @Test void crawlDependsOnTravelAndNeverOnIdleTicksSprintOrTurning() {
+        for (int i = 0; i <= 40; i++) {
+            var gait = crawl(i, .05 * i, true);
+            assertEquals(i == 20 || i == 40 ? CRAWL : null, gait);
+        }
+        for (int i = 41; i <= 65; i++) assertNull(crawl(i, 2, true));
+    }
+
+    @Test void postureChangesClearDistanceOnBothSidesAndDoNotInheritSprintStops() {
+        for (int i = 0; i < 5; i++)
+            assertNull(cadence.advance(i * 50L, new Sample(.3 * i, 0, 0, 0, true, true, false, false)));
+        for (int i = 5; i <= 10; i++) assertNull(crawl(i, 1.2, true));
+        assertNull(crawl(11, 2, true));
+        assertNull(at(600, 2.1, 0, true));
+        assertNull(at(650, 3.1, 0, true));
+        assertEquals(WALK, at(700, 3.5, 0, true));
+    }
+
+    @Test void airborneTravelRollsAndExcludedSamplesBreakThePull() {
+        assertNull(crawl(0, 0, true));
+        assertNull(crawl(1, .9, true));
+        assertNull(crawl(2, 1.2, false));
+        assertNull(crawl(3, 1.6, true));
+        assertNull(crawl(4, 2.3, true));
+        assertNull(cadence.advance(250, new Sample(2.8, 0, 0, 0, true, false, StepCadence.Posture.EXCLUDED)));
+        assertNull(crawl(6, 3.3, true));
+        assertNull(crawl(7, 4, true));
+        assertEquals(CRAWL, crawl(8, 4.4, true));
+    }
+
     private Gait at(long ms, double x, double y, boolean ground) {
         return cadence.advance(ms, new Sample(x, y, 0, 0, ground, false, false, false));
     }
@@ -66,6 +101,34 @@ class StepCadenceTest {
         assertEquals(List.of(STOP), afterSprint(.15, .08, .045, .023, .013, 0, 0, 0, 0, 0, 0));
     }
 
+    @Test void firstReleasedTickCanStillBeFasterThanTheRunningThreshold() {
+        double x = 0;
+        for (int i = 0; i < 15; i++) {
+            x += Math.min(i * .095, .36);
+            cadence.advance(50L * i, new Sample(x, 0, 0, 0, true, true, false, false));
+        }
+        var hits = new ArrayList<Gait>();
+        long ms = 750;
+        for (double dx : new double[]{.265, .17, .075, 0, 0, 0, 0, 0, 0}) {
+            x += dx;
+            var gait = at(ms, x, 0, true);
+            if (gait != null) hits.add(gait);
+            ms += 50;
+        }
+        assertEquals(List.of(STOP), hits);
+    }
+
+    @Test void heldInputCancelsARealBrakeEvenWhenVelocityKeepsFalling() {
+        double x = 0;
+        for (int i = 0; i <= 5; i++)
+            cadence.advance(50L * i, new Sample(x = .33 * i, 0, 0, 0, true, true, false, false));
+        assertNull(cadence.advance(300, new Sample(x += .30, 0, 0, 0, true, false,
+                StepCadence.Posture.UPRIGHT, StepCadence.Drive.RELEASED)));
+        assertNull(cadence.advance(350, new Sample(x += .20, 0, 0, 0, true, false,
+                StepCadence.Posture.UPRIGHT, StepCadence.Drive.HELD)));
+        for (int i = 8; i <= 18; i++) assertNull(at(50L * i, x, 0, true));
+    }
+
     @Test void switchingToAWalkBeforeStoppingCancelsTheSprintStop() {
         assertEquals(List.of(WALK), afterSprint(.21, .21, .12, .06, .03, 0, 0, 0));
     }
@@ -81,8 +144,59 @@ class StepCadenceTest {
         assertNull(at(150, 1, .4, false));
         assertEquals(LAND, at(200, 1.5, 0, true));
         assertNull(at(250, 1.5, 0, true));
-        assertNull(at(300, 1.5, .3, false));
+        assertNull(at(300, 1.5, .29, false));
         assertNull(at(350, 1.5, 0, true));
+    }
+
+    @Test void ordinaryDropHasASeparateThirtyCentimetreThreshold() {
+        assertNull(at(0, 0, 64.3, true));
+        assertNull(at(50, 0, 64.1, false));
+        assertEquals(LAND, at(100, 0, 64, true));
+        assertNull(at(150, 0, 64, true));
+    }
+
+    @Test void takeoffAfterAStrideAndLowJumpLandingAreDistinctContacts() {
+        assertNull(at(0, 0, 0, true));
+        assertNull(at(50, 1, 0, true));
+        assertEquals(WALK, at(100, 1.4, 0, true));
+        var air = new Sample(1.5, .08, 0, 0, false, true, StepCadence.Posture.UPRIGHT,
+                StepCadence.Drive.HELD, 0, true);
+        assertEquals(JUMP, cadence.advance(150, air));
+        assertNull(cadence.advance(150, air));
+        assertNull(cadence.advance(200, air));
+        assertEquals(LAND, at(250, 1.6, 0, true));
+        assertNull(at(300, 1.6, 0, true));
+    }
+
+    private Gait face(long ms, float body, float aim) {
+        return cadence.advance(ms, new Sample(1, 64, 1, body, true, false, StepCadence.Posture.UPRIGHT,
+                StepCadence.Drive.RELEASED, aim, false));
+    }
+
+    @Test void stationaryTurnUsesAimBeforeTheBodyFollowsAndDoesNotRepeatAtRest() {
+        assertNull(face(100, 160, 160));
+        assertNull(face(150, 160, -155));  // exactly 45 across the seam
+        assertEquals(TURN, face(200, 165, -150));
+        assertNull(face(250, -155, -110));
+        for (int ms = 300; ms <= 800; ms += 50) assertNull(face(ms, -155, -110));
+        assertEquals(TURN, face(850, 150, 105));
+        assertNull(face(900, 150, 105));
+    }
+
+    @Test void turningInASlowCrouchNeedsBodyMotionAndFreeLookDoesNotCount() {
+        for (int i = 0; i <= 24; i++) {
+            float aim = i < 16 ? i * 3 : 48;
+            var p = new Sample(1, 64, 1, Math.max(0, aim - 45), true, false,
+                    StepCadence.Posture.CROUCHED, StepCadence.Drive.RELEASED, aim, false);
+            assertEquals(i == 16 ? TURN : null, cadence.advance(i * 50L, p));
+        }
+        // A blocked direction or an unchanged aim never emits another pivot.
+        assertNull(face(1300, 3, 160));
+        assertNull(face(1400, 3, 48));
+        assertEquals(TURN, face(1450, 115, 160));
+        assertNull(face(1500, 5, -40)); // a second pivot during the 500 ms cooldown
+        assertNull(face(1750, 5, -40));
+        assertEquals(TURN, face(1950, 115, 160));
     }
 
     @Test void noFootfallsOnExcludedMovementTeleportOrLongGap() {

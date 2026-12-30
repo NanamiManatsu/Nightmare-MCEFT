@@ -24,7 +24,7 @@ import static org.lwjgl.glfw.GLFW.*;
 /** Exercises callbacks and real player collisions in the integrated world. No OS input is generated. */
 final class DepotCheck {
     private enum Stage { READY, QUICK, DEFAULT_LEAN, DEFAULT_RETURN, POSTURE, AIRBORNE, LANE, WALK, FOCUS, RESUME, BAG, CLOSED, DOWN, LOW, DENIED, CLEAR, STAND,
-        FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, HOLD }
+        FINE_LEFT, FINE_HOLD, FINE_BACK, FINE_CENTER, LEFT, RIGHT, CENTER, RUN, WEST_RUN, BRAKE, HOLD }
     private static String shot;
     static void picture(String name) { shot = name; }
     private final DepotSession run;
@@ -41,9 +41,9 @@ final class DepotCheck {
     private DepotQuickCheck quick;
     private int since, lastTick, bagStage, lastClick;
     private long lastPlayed;
-    private int acceptedSteps, dispatches;
+    private int acceptedSteps, dispatches, stops;
     private long firstHold = -1, sequence;
-    private boolean stepUp, denied, sprint, openDoor, focusChecked, completed;
+    private boolean stepUp, sprint, openDoor, focusChecked, completed;
     private double stoppedAt, beforeWalk, afterWalk, heldLean;
     private boolean capturedHands, capturedProne;
 
@@ -107,9 +107,17 @@ final class DepotCheck {
         key(GLFW_KEY_LEFT_CONTROL, GLFW_RELEASE);
     }
 
-    private static void wheel(double delta) {
+    static void wheel(double delta) {
         var mc = Minecraft.getInstance();
         ((DepotWheel) mc.mouseHandler).depot$wheel(mc.getWindow().getWindow(), 0, delta);
+    }
+
+    void pose(Minecraft mc) {
+        if (run.pose.step(mc, run.frame)) {
+            require(run.expected.equals(Loadout.from(DepotBridge.view())), "timing changed equipment");
+            completed = true;
+            tap(GLFW_KEY_F8);
+        }
     }
 
     private void require(boolean ok, String what) {
@@ -130,7 +138,6 @@ final class DepotCheck {
                 capturedHands = true;
             }
         }
-        denied |= state.obstructed();
         stepUp |= frame.feet().y >= Y + .49;
         sprint |= state.sprint();
         openDoor |= visit.door() > 0;
@@ -140,6 +147,17 @@ final class DepotCheck {
         if (visit.step() != null) {
             var step = visit.step();
             require(step.sequence() >= sequence, "stale step");
+            if (step.sequence() > sequence && run.route == SIDE && stage == Stage.LANE
+                    && step.gait().equals("CROUCH")) {
+                require(frame.input().forward() != 0, "slide counted as crouch steps");
+            }
+            if (step.sequence() > sequence && run.route == WEST) {
+                if (step.gait().equals("STOP")) {
+                    require(stage == Stage.BRAKE && step.floor().equals("wood"), "unexpected stop");
+                    stops++;
+                }
+                if (stage == Stage.BRAKE) require(!step.gait().equals("WALK"), "phantom walk while braking");
+            }
             sequence = step.sequence();
             surfaces.add(step.floor());
             gaits.add(step.gait());
@@ -219,6 +237,12 @@ final class DepotCheck {
                     next(Stage.POSTURE);
                     return;
                 }
+                if (route == WEST) {
+                    key(GLFW_KEY_W, GLFW_PRESS);
+                    tap(GLFW_KEY_LEFT_SHIFT);
+                    next(Stage.WEST_RUN);
+                    return;
+                }
                 if (route.slope()) {
                     mc.player.setXRot(18);
                     hill = new DepotSlopeCheck(run);
@@ -257,6 +281,21 @@ final class DepotCheck {
                 beforeWalk = body.stamina();
                 key(GLFW_KEY_W, GLFW_PRESS);
                 next(Stage.WALK);
+            }
+            case WEST_RUN -> {
+                if (x < 8.45) {
+                    require(body.sprint() && frame.ground(), "need a flat sprint");
+                    key(GLFW_KEY_W, GLFW_RELEASE);
+                    next(Stage.BRAKE);
+                }
+            }
+            case BRAKE -> {
+                require(frame.ground(), "lost ground while braking");
+                if (age >= 16) {
+                    require(body.stopped() && !body.sprint() && stops == 1, "sprint must stop once");
+                    key(GLFW_KEY_W, GLFW_PRESS);
+                    next(Stage.WALK);
+                }
             }
             case WALK -> {
                 if (hill != null) hill.step(frame, mc.gameRenderer.getMainCamera().getPosition().y);
@@ -344,6 +383,7 @@ final class DepotCheck {
             case DENIED -> {
                 require(body.height() == 0, "stood under ceiling");
                 if (age >= 12) {
+                    require(run.trace.rejectedRise(since, frame.tick()), "no server rejection for this C press");
                     require(mc.player.getEyeHeight() < 1.2 && mc.player.getBbHeight() < 1.5, "client height");
                     require(mc.gameRenderer.getMainCamera().getPosition().y < Y + 1.45, "camera crossed ceiling");
                     if (route == EMPTY) shot = "underpass";
@@ -496,7 +536,14 @@ final class DepotCheck {
         saveTrace();
         long held = visit.millis() - firstHold;
         if (hill != null) hill.finish();
-        if (run.route == CRAWL) require(capturedProne && Files.exists(Depot.WORK.resolve("prone.png")), "prone HUD");
+        if (run.route == CRAWL) {
+            require(capturedProne && Files.exists(Depot.WORK.resolve("prone.png")), "prone HUD");
+            require(gaits.contains("CRAWL") && gaits.contains("CROUCH") && gaits.contains("WALK"),
+                    "missing crawl, crouch or walk contact");
+        }
+        if (run.route == SIDE) require(!gaits.contains("CRAWL"), "side roll counted as crawling");
+        if (run.route == WEST) require(stops == 1 && gaits.contains("RUN") && gaits.contains("WALK"),
+                "expected sprint, brake and walk");
         if (run.route == AIR) require(capturedHands && Files.exists(Depot.WORK.resolve("climb.png")), "climb HUD");
         require(firstHold >= 0 && held >= run.route.holdMs() && visit.phase() == Phase.EXTRACTED, "exit");
         require(stage == Stage.HOLD && run.frame.distance() >= 11, "insufficient travel");
@@ -510,7 +557,7 @@ final class DepotCheck {
         require(lastPlayed == sequence && dispatches == sequence, "missing local step dispatch");
         Depot.LOG.info("Depot audio {} · {} dispatched, {} accepted", run.route, lastPlayed, acceptedSteps);
         if (run.route.hall()) {
-            require(denied && openDoor && stepUp && sprint, "incomplete hall");
+            require(openDoor && stepUp && sprint, "incomplete hall");
             require(surfaces.contains("wood") && gaits.contains("CROUCH"), "missing wood/crouch contact");
         }
         if (run.route == HEAVY_14) require(afterWalk < beforeWalk, "49 kg should drain");
@@ -532,6 +579,8 @@ final class DepotCheck {
     private static long lastFrame;
 
     static void capture(RenderFrameEvent.Post event) {
+        var current = Depot.session;
+        if (current != null && current.active && current.pose != null) current.pose.rendered();
         if (!FRAMES && shot == null) return;
         var run = Depot.session;
         long now = System.nanoTime() / 1_000_000;

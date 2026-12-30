@@ -12,6 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.Util;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -171,7 +172,16 @@ public final class Mceft {
                     var p = connected(listener);
                     if (p == null || !p.connection.hasChannel(StepChannel.TYPE)) return null;
                     boolean excluded = p.isPassenger() || p.isSwimming() || p.isUnderWater() || p.isFallFlying()
-                            || p.getAbilities().flying || p.isSleeping() || p.isSilent();
+                            || p.getAbilities().flying || p.isSleeping() || p.isSilent()
+                            || p.getPose() == Pose.SWIMMING && p.isInWater();
+                    if (!excluded && p instanceof StepRouting.Controlled driver) {
+                        var sample = driver.mceft$contact();
+                        if (sample != null) return sample;
+                    }
+                    if (!excluded && p.getPose() == Pose.SWIMMING) {
+                        return new StepCadence.Sample(feet.x(), feet.y(), feet.z(), p.getYRot(),
+                                StepSurface.grounded(p), false, StepCadence.Posture.PRONE);
+                    }
                     return new StepCadence.Sample(feet.x(), feet.y(), feet.z(), p.getYRot(), !excluded && StepSurface.grounded(p),
                             p.isSprinting(), p.isCrouching(), excluded);
                 }

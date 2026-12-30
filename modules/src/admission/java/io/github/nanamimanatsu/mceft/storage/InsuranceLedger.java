@@ -30,7 +30,7 @@ final class InsuranceLedger {
         this.admissions = admissions;
         this.inventory = admissions.inventory;
         this.pricing = new InsurancePricing(sql, admissions);
-        this.mail = new InsuranceMail(sql, admissions.scavs.handoffs);
+        this.mail = new InsuranceMail(sql, admissions.scavs.handoffs, inventory);
     }
 
     void open(UUID raid, String map) throws SQLException {

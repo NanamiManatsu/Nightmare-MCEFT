@@ -49,10 +49,16 @@ final class BoundaryCut {
                 && PlayerBoundary.inside(list.getPlayer(TrialTeams.id(1)))
                 && list.getPlayers().stream().allMatch(p -> p.connection.getConnection() instanceof ProbePlayer),
                 "unexpected connected player");
+        if (Boolean.getBoolean("mceft.field.blocked")) BlockedRestart.obstruct(server, dir);
         check(server.saveEverything(true, true, true), "synchronous save failed");
         host.saved(1);
         host.saved(3);
         Files.writeString(dir.resolve("cut.witness"), witness(run), StandardOpenOption.CREATE_NEW);
+        PlayerWriteCut.arm(server, dir);
+        halt(dir);
+    }
+
+    static void halt(Path dir) throws IOException {
         Files.writeString(dir.resolve("cut.ready"), System.getProperty(KEY), StandardOpenOption.CREATE_NEW);
         // No player removal, close(), finally blocks or graceful shutdown hooks. Gradle checks the exact exit code.
         Runtime.getRuntime().halt(73);
@@ -116,7 +122,7 @@ final class BoundaryCut {
     static void compare(MinecraftServer server, BoundaryPlayers host, TrialGround ground, FieldRun run) throws IOException {
         var dir = server.getWorldPath(LevelResource.ROOT).toRealPath().getParent();
         var first = run.scene().bodies().getFirst();
-        host.saved(1);
+        if (!PlayerWriteCut.verify(server, dir)) host.saved(1);
         host.saved(3);
         check(Files.readString(dir.resolve("cut.witness")).equals(witness(run)), "state changed across interruption");
         LogUtils.getLogger().info("C26 before recovery: elapsed={} entered={} result={} recorded={} proxy={} host saves intact",

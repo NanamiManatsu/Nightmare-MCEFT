@@ -3,6 +3,7 @@ package io.github.nanamimanatsu.fieldprobe;
 
 import io.github.nanamimanatsu.mceft.FieldFootsteps.Contact;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
+import io.github.nanamimanatsu.mceft.motion.Traversal;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -18,15 +19,17 @@ import java.util.function.Consumer;
 /** Development clients have the test script locally. The host only announces the current checkpoint. */
 final class PeerProtocol {
     enum Cue { LOBBY, ENTER, CLOSED, APPROACH, REVEAL, TAKE, CROSS, OBSERVE, RETURN, HOME, DONE, HOST, RUN, BACK, RESUME, SWAP }
-    enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN, BAG }
+    enum Op { SAMPLE, READY, OPEN, DROP, SEARCH, TAKE, SEEN, BAG, LEAVE }
 
     static void register(RegisterPayloadHandlersEvent event, BiConsumer<ServerPlayer, Intent> server,
                          Consumer<Bind> bind, Consumer<Update> client, Consumer<Sound> steps, Consumer<CarriedGear> gear) {
         var wire = event.registrar("7");
-        wire.playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
+        event.registrar("9").playToServer(Intent.TYPE, Intent.CODEC, (msg, context) -> server.accept((ServerPlayer) context.player(), msg));
         wire.playToClient(Bind.TYPE, Bind.CODEC, (msg, context) -> bind.accept(msg));
-        wire.playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
-        wire.playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
+        // The two movement flag bytes now also carry the owner's confirmed jump stage.
+        event.registrar("10").playToClient(Update.TYPE, Update.CODEC, (msg, context) -> client.accept(msg));
+        // Only the contact payload acquired a new gait. Reject peers that cannot decode it.
+        event.registrar("11").playToClient(Sound.TYPE, Sound.CODEC, (msg, context) -> steps.accept(msg));
         wire.playToClient(CarriedGear.TYPE, CarriedGear.CODEC, (msg, context) -> gear.accept(msg));
     }
 
@@ -76,23 +79,42 @@ final class PeerProtocol {
         }
     }
 
+    enum JumpStage { NONE, WINDUP, AIR, LAND, FALL }
+
     /** Relative pace and stamina capacity are computed with the pilot's actual skill and load. */
-    record Gauges(float capacity, float hands, float handsCapacity, float pace, boolean prone, boolean sprint) {
+    record Gauges(float capacity, float hands, float handsCapacity, float pace, boolean prone, boolean sprint,
+                  JumpStage jump) {
+        private static final JumpStage[] STAGES = JumpStage.values();
         static final Gauges NONE = new Gauges(0, 0, 0, 0, false, false);
+
+        Gauges(float capacity, float hands, float handsCapacity, float pace, boolean prone, boolean sprint) {
+            this(capacity, hands, handsCapacity, pace, prone, sprint, JumpStage.NONE);
+        }
 
         Gauges {
             if (!Float.isFinite(capacity) || capacity < 0 || !Float.isFinite(pace) || pace < 0 || pace > 1
                     || !Float.isFinite(hands) || !Float.isFinite(handsCapacity) || hands < 0 || hands > handsCapacity
                     || (capacity == 0) != (handsCapacity == 0) || prone && sprint
-                    || capacity == 0 && (pace != 0 || prone || sprint))
+                    || jump == null || prone && jump != JumpStage.NONE
+                    || capacity == 0 && (pace != 0 || prone || sprint || jump != JumpStage.NONE))
                 throw new IllegalArgumentException("Invalid movement gauges");
         }
 
         static Gauges from(io.github.nanamimanatsu.mceft.motion.MotionDriver.Frame frame) {
             var body = frame.body();
             var arms = frame.traversal();
+            var jump = switch (arms.phase()) {
+                case WINDUP -> JumpStage.WINDUP;
+                case JUMP -> JumpStage.AIR;
+                case FREE -> {
+                    if (body.prone()) yield JumpStage.NONE;
+                    if (!frame.ground()) yield JumpStage.FALL;
+                    yield arms.slowTicks() == Traversal.LANDING_TICKS ? JumpStage.LAND : JumpStage.NONE;
+                }
+                default -> JumpStage.NONE;
+            };
             return new Gauges((float) body.capacity(), (float) arms.hands(), (float) arms.handsCapacity(),
-                    (float) Math.clamp(body.walkSpeed() / frame.carry().walkBase(), 0, 1), body.prone(), body.sprint());
+                    (float) Math.clamp(body.walkSpeed() / frame.carry().walkBase(), 0, 1), body.prone(), body.sprint(), jump);
         }
 
         void write(FriendlyByteBuf b) {
@@ -100,12 +122,16 @@ final class PeerProtocol {
             b.writeFloat(hands);
             b.writeFloat(handsCapacity);
             b.writeFloat(pace);
-            b.writeBoolean(prone);
-            b.writeBoolean(sprint);
+            b.writeByte((prone ? 1 : 0) | (sprint ? 2 : 0));
+            b.writeEnum(jump);
         }
 
         static Gauges read(FriendlyByteBuf b) {
-            return new Gauges(b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(), b.readBoolean(), b.readBoolean());
+            float capacity = b.readFloat(), hands = b.readFloat(), handsCapacity = b.readFloat(), pace = b.readFloat();
+            int flags = b.readUnsignedByte(), stage = b.readVarInt();
+            if (flags > 2 || stage < 0 || stage >= STAGES.length)
+                throw new IllegalArgumentException("Invalid movement flags");
+            return new Gauges(capacity, hands, handsCapacity, pace, flags == 1, flags == 2, STAGES[stage]);
         }
     }
 
@@ -158,6 +184,7 @@ final class PeerProtocol {
     /** The transport never accepts a location, item, time of day or chosen character from the client. */
     record Intent(UUID token, Cue cue, long serial, MotionInput input, float yaw, float pitch,
                   Op op, long version) implements CustomPacketPayload {
+        static final int MAX_EDGES = 8;
         static final Type<Intent> TYPE = key("intent");
         static final StreamCodec<FriendlyByteBuf, Intent> CODEC = StreamCodec.of((b, m) -> {
             b.writeUUID(m.token);
@@ -182,11 +209,11 @@ final class PeerProtocol {
             int forward = b.readByte(), right = b.readByte(), fine = b.readByte();
             boolean stopped = b.readBoolean();
             int count = b.readVarInt();
-            if (count < 0 || count > 8) throw new IllegalArgumentException("Too many edges");
+            if (count < 0 || count > MAX_EDGES) throw new IllegalArgumentException("Too many edges");
             var edges = new MotionInput.Action[count];
             for (int i = 0; i < count; i++) edges[i] = b.readEnum(MotionInput.Action.class);
             int size = b.readVarInt();
-            if (size < 0 || size > 8 - count) throw new IllegalArgumentException("Too many Space edges");
+            if (size < 0 || size > MAX_EDGES - count) throw new IllegalArgumentException("Too many Space edges");
             var space = new MotionInput.Space[size];
             for (int i = 0; i < size; i++) {
                 long id = b.readVarLong();
@@ -202,7 +229,7 @@ final class PeerProtocol {
         Intent {
             if (serial < 1 || version < 0 || !Float.isFinite(yaw) || !Float.isFinite(pitch)
                     || Math.abs(yaw) > 360 || Math.abs(pitch) > 90
-                    || input.actions().size() > 8 - input.space().size()
+                    || input.actions().size() > MAX_EDGES - input.space().size()
                     || input.actions().contains(MotionInput.Action.JUMP))
                 throw new IllegalArgumentException("Invalid route input");
             input = PeerPresses.onWire(input);

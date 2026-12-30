@@ -12,6 +12,11 @@ def wireTests = tasks.register('peerTest', Test) {
     description = 'Checks opt-in peer protocol framing, rejected inputs and recipient-only contacts.'
     testClassesDirs = sourceSets.peerTest.output.classesDirs
     classpath = sourceSets.peerTest.runtimeClasspath
+    def recordings = providers.environmentVariable('MCEFT_TEST_FIELD_AUDIO').orNull
+    if (recordings != null) {
+        inputs.dir(file(recordings)).withPropertyName('localFieldRecordings').withPathSensitivity(PathSensitivity.RELATIVE)
+        environment 'MCEFT_TEST_FIELD_AUDIO', file(recordings).absolutePath
+    }
     useJUnitPlatform()
 }
 check.dependsOn wireTests
@@ -38,10 +43,11 @@ tasks.register('fieldCheckJars') {
 
 // A development loopback exercise. Never point a local testing identity at an existing world.
 def phase = providers.gradleProperty('peerPhase').getOrElse('first')
-def pack = phase == 'controls' || providers.gradleProperty('peerPack').orNull == 'true'
+def single = phase in ['manual', 'controls', 'scav', 'sort', 'scrap', 'mail', 'reclaim', 'postal']
+def pack = single || providers.gradleProperty('peerPack').orNull == 'true'
 def label = providers.gradleProperty('peerCase').getOrElse('unset')
 def seat = providers.gradleProperty('peerSeat').getOrElse('1')
-if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/) || !(phase in ['first','second','apart','rejoin','controls']) || !(seat in ['1','2']))
+if (!(label ==~ /[a-z0-9][a-z0-9_-]{0,39}/) || !(single || phase in ['first','second','apart','rejoin']) || !(seat in ['1','2']))
     throw new GradleException('Invalid peer parameters')
 def base = pack ? "pack-trials" : "peer-trials"
 def root = layout.buildDirectory.dir("${base}/case-${label}").get().asFile
@@ -52,7 +58,7 @@ def users = ['One', 'Two'].collect { 'M3' + it + UUID.nameUUIDFromBytes(label.by
 if (pack) {
     if (label == 'unset' || seat != '1' || root.canonicalFile != root.absoluteFile || !new File(root,'field').isFile())
         throw new GradleException('Expected a fresh check_field_pack.py case')
-    def guests = phase == 'controls' ? ['prepared'] : ['prepared', 'partner']
+    def guests = single ? ['prepared'] : ['prepared', 'partner']
     users = guests.collect { new File(root, it).text.trim() }
     if (users.toSet().size() != guests.size() || !users.every { it ==~ /Pack[0-9a-f]{10}/ })
         throw new GradleException('Unexpected pack guest')
@@ -89,12 +95,27 @@ runs {
 
 tasks.matching { it.name == 'runPeerServer' }.configureEach {
     standardInput = System.in
+    def traffic = providers.gradleProperty('trialTraffic').getOrElse('false')
+    if (!(traffic in ['true', 'false']) || (traffic == 'true' && (phase != 'controls' || label == 'unset'
+            || providers.gradleProperty('peerPack').orNull != 'true'
+            || providers.gradleProperty('trialNavigation').orNull != 'DEPOT'
+            || providers.gradleProperty('trialJump').orNull != 'true'
+            || providers.gradleProperty('trialObserve').orNull != 'false'
+            || providers.gradleProperty('trialHostEffects').orNull != 'false'
+            || providers.gradleProperty('trialMaintenance').orNull != 'off')))
+        throw new GradleException('Traffic counters require the local controls route')
+    systemProperty 'mceft.trial.traffic', traffic
+    def effects = providers.gradleProperty('trialHostEffects').getOrElse('false')
+    if (!(effects in ['true', 'false']) || (effects == 'true' && phase != 'controls'))
+        throw new GradleException('Host effects require the single controls route')
+    systemProperty 'mceft.trial.hostEffects', effects
     systemProperty 'mceft.field.server', server.absolutePath
     systemProperty 'mceft.field.step', phase
     systemProperty 'mceft.peers', users.join(',')
     jvmArgs '-XX:ActiveProcessorCount=4', '-Xmx2G'
     systemProperty 'mceft.trial.observe', providers.gradleProperty('trialObserve').getOrElse('false')
     systemProperty 'mceft.trial.jump', providers.gradleProperty('trialJump').getOrElse('false')
+    systemProperty 'mceft.trial.maintenance', providers.gradleProperty('trialMaintenance').getOrElse('off')
     systemProperty 'mceft.trial.navigation', providers.gradleProperty('trialNavigation').getOrElse('OFF')
     def done = new File(server, phase + '.ok')
     doFirst {
@@ -107,7 +128,8 @@ tasks.matching { it.name == 'runPeerServer' }.configureEach {
         def identity = users.join(',')
         def expected = users.collect { n -> [name: n, uuid: UUID.nameUUIDFromBytes(("OfflinePlayer:" + n).bytes).toString()] }
         server.mkdirs()
-        if (phase != 'second') {
+        def previous = ['second':'first', 'sort':'scav', 'scrap':'scav', 'reclaim':'mail'][phase]
+        if (!previous) {
             if (config.exists() || list.exists() || marker.exists() || new File(server, 'trial').exists()
                     || new File(server, 'fields.sqlite').exists() || !marker.createNewFile())
                 throw new GradleException('First round requires a fresh generated directory')
@@ -132,7 +154,8 @@ enable-rcon=false
 enable-query=false
 generate-structures=false
 '''
-        } else if (!new File(server, 'first.ok').isFile() || !new File(server, 'trial').isDirectory()
+        } else if (!new File(server, previous + '.ok').isFile() || !new File(server, 'trial').isDirectory()
+                || new File(server,'sort.started').exists() || new File(server,'scrap.started').exists()
                 || !new File(server,'fields.sqlite').isFile() || marker.text != identity) {
             throw new GradleException('Restart the same generated first round')
         }

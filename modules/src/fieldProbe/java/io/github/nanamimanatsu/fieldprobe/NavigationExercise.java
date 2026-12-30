@@ -4,7 +4,6 @@ package io.github.nanamimanatsu.fieldprobe;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 import io.github.nanamimanatsu.mceft.motion.MotionKeys;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Screenshot;
 
 import javax.imageio.ImageIO;
 import java.io.IOException;
@@ -42,9 +41,7 @@ final class NavigationExercise {
     }
 
     private void capture(Minecraft mc, String name) throws IOException {
-        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-            image.writeToFile(output.resolve(name + ".png"));
-        }
+        controls.frames.picture(mc, output.resolve(name + ".png"));
     }
 
     private void tryMap(Minecraft mc) {

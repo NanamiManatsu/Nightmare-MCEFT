@@ -5,7 +5,7 @@ import java.util.function.DoublePredicate;
 /** One actor, one authoritative 50 ms tick. All geometry is supplied by the world adapter. */
 public final class MotionBody {
     public static final double STEP = .166;
-    private static final double DT = .05;
+    static final double DT = .05;
     private static final double MIN_WALK = .1;
     private static final double[] ICONS = {0, STEP, .332, .498, .664, .830, 1};
 
@@ -30,7 +30,7 @@ public final class MotionBody {
     private double height = 1, target = 1, memory = 1;
     private double lean, leanTarget;
     private boolean sprint, starting, remember, blockedRise;
-    private int sinceSprint = 41;
+    private int sinceSprint = 41, fineDirection;
     private boolean prone;
     private double preProne;
     private Prone.Denied denied = Prone.Denied.NONE;
@@ -74,11 +74,17 @@ public final class MotionBody {
         stride.stop();
         endSprint();
         target = height;
+        fineDirection = 0;
         remember = false;
         lean = leanTarget = 0;
     }
 
     private double effectivePace(Carry carry) { return Math.min(pace, carry.walkLimit()); }
+
+    // Project conversion to blocks/s at the current pace, posture and load.
+    double groundSpeed(Carry carry) {
+        return 6.4 * (sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height));
+    }
 
     /** Output is local displacement in blocks, before collisions. Call finish with actual contact. */
     public Move advance(Carry carry, MotionInput input, DoublePredicate fits) {
@@ -90,6 +96,7 @@ public final class MotionBody {
         stamina = Math.min(stamina, carry.capacity());
         if (sinceSprint < 41) sinceSprint++;
         blockedRise = false;
+        if (input.fineLean() == 0 || sprint || starting || prone && input.forward() != 0) fineDirection = 0;
         if (input.blocked()) stopInPlace();
         if (input.forward() <= 0 || carry.overloaded() || stamina <= 0) endSprint();
         for (var action : input.actions()) {
@@ -174,7 +181,7 @@ public final class MotionBody {
                 stride.stop();
             } else {
                 // Project scale pending animation calibration: one block/s with the normal unloaded gait.
-                stride.update(input, effectivePace(carry) * 1.6 * DT, carry.inertia());
+                stride.update(input, effectivePace(carry) * 1.6 * DT, carry.inertia(), false);
             }
             return new Move(stride.forward, stride.right, 0, lean, false, true);
         }
@@ -200,9 +207,7 @@ public final class MotionBody {
             }
         }
         if (!sprint && !starting) adjustLean(input);
-        // These conversion factors tune Minecraft blocks/tick, not the scale of the reference display.
-        double speed = sprint ? carry.walkLimit() + carry.sprintBonus() : effectivePace(carry) * (.54 + .46 * height);
-        stride.update(input, speed * 6.4 * DT, carry.inertia());
+        stride.update(input, groundSpeed(carry) * DT, carry.inertia(), !sprint);
         return new Move(stride.forward, stride.right, height, lean, sprint, false);
     }
 
@@ -220,9 +225,19 @@ public final class MotionBody {
     }
 
     private void adjustLean(MotionInput input) {
-        // The reference advances 0.1 on a ±5 axis and waits if the visible pose trails by 1.
-        if (input.fineLean() != 0 && Math.abs(leanTarget - lean) < .2 - 1e-9)
-            leanTarget = Math.clamp(Math.round(leanTarget * 50) + input.fineLean(), -50, 50) / 50.0;
+        // The first input (including a reversal) moves one notch. Held fine lean
+        // advances at most three notches per simulation tick, regardless of frame rate.
+        int sign = input.fineLean();
+        if (sign != 0) {
+            // On reversal discard the invisible part blocked by a wall. Otherwise the
+            // gap limit can lock both directions until the player moves away.
+            if ((leanTarget - lean) * sign < 0 && Math.abs(leanTarget) > Math.abs(lean))
+                leanTarget = lean;
+            int steps = fineDirection == sign ? 3 : 1;
+            for (int i = 0; i < steps && Math.abs(leanTarget - lean) < .2 - 1e-9; i++)
+                leanTarget = Math.clamp(Math.round(leanTarget * 50) + sign, -50, 50) / 50.0;
+        }
+        fineDirection = sign;
         lean = toward(lean, leanTarget, .25);
     }
 
@@ -288,28 +303,45 @@ public final class MotionBody {
         return Math.abs(target - value) <= step ? target : value + Math.copySign(step, target - value);
     }
 
-    /** Direction reversal brakes immediately. Orthogonal turns never enter the reversal timer. */
+    /** Reversals withhold the opposed direction, never the entire following tick. */
     private static final class Stride {
+        private final WalkResponse walk = new WalkResponse();
+        private int oldForward, oldRight, beforeF, beforeR;
+        private double brake;
+        private boolean special;
         double forward, right;
-        int oldForward, oldRight, brake;
 
         void stop() {
-            forward = right = 0;
-            oldForward = oldRight = brake = 0;
+            forward = right = brake = 0;
+            oldForward = oldRight = 0;
+            special = false;
+            walk.reset(0, 0);
         }
 
-        void update(MotionInput keys, double distance, double inertia) {
+        void update(MotionInput keys, double distance, double inertia, boolean walking) {
             int f = keys.forward(), r = keys.right();
-            if (f == 0 && r == 0) {
+            if (f == 0 && r == 0 || brake > 0 && beforeF * f + beforeR * r >= 0) {
                 brake = 0;
             } else if (oldForward * f + oldRight * r < 0 && brake == 0) {
-                brake = (int) Math.ceil((35 + 90 * inertia) / 50);
+                beforeF = oldForward;
+                beforeR = oldRight;
+                brake = .035 + .090 * inertia;
+                // A sprint exit or a crawl keeps its existing full-step stop.
+                if (special || !walking) brake = Math.ceil(brake / DT) * DT;
+                walk.reset(0, 0);
+                forward = right = 0;
             }
+            boolean changed = f != oldForward || r != oldRight;
             oldForward = f;
             oldRight = r;
-            if (brake > 0) {
-                brake--;
-                forward = right = 0;
+            special = !walking;
+            double seconds = DT - brake;
+            brake = Math.max(0, brake - DT);
+            if (seconds <= 1e-9) return;
+            if (walking) {
+                walk.advance(f, r, changed, distance, inertia, seconds);
+                forward = walk.forward;
+                right = walk.right;
                 return;
             }
             double scale = distance / Math.max(1, Math.hypot(f, r));
@@ -317,6 +349,7 @@ public final class MotionBody {
             double gain = Math.min(1, (.095 - .06 * inertia) / Math.max(1e-8, Math.hypot(df, dr)));
             forward += df * gain;
             right += dr * gain;
+            walk.reset(forward, right);
         }
     }
 }

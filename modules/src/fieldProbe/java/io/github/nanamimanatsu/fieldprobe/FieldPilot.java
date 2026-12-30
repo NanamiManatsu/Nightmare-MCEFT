@@ -23,10 +23,12 @@ public final class FieldPilot {
     private final ServerPlayer player;
     private final TrialGround site;
     private final MotionDriver driver;
+    private boolean routed;
     private MotionMailbox inputs;
     private PeerPresses presses;
     private long last;
     private Listener listener;
+    private Listener notified;
     final Session session;
     final FieldFootsteps.Feet feet;
     MotionDriver.Frame frame;
@@ -60,6 +62,18 @@ public final class FieldPilot {
 
     Listener listener() { return listener; }
 
+    // Send directly after a live view, including the first one after a reconnect.
+    void notifyMaintenance(FieldRun run) {
+        if (!run.maintenance() || listener.equals(notified)) return;
+        check(listener.key().equals(run.key()) && run.phase() == FieldRun.Phase.RUNNING
+                && run.scene().body(listener.actor()).outcome() == FieldRun.Outcome.ALIVE
+                && PlayerBoundary.controller(run.key(), listener.actor()) == player, "stale maintenance recipient");
+        net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                new MaintenanceNotice(listener.connection(), listener.subscription(), run.key().raid(),
+                        run.clock().announcedMs(), run.deadlineMs()));
+        notified = listener;
+    }
+
     Listener subscribe(FieldRun run) {
         var presence = await(store.fields().presence(session)).orElseThrow();
         check(presence.controls() && presence.stamp().equals(run.stamp())
@@ -82,6 +96,27 @@ public final class FieldPilot {
     }
 
     static Player local;
+    static Player listenerPlayer;
+
+    void routeSteps() {
+        check(pilots.get(player) == this, "no active pilot for footsteps");
+        routed = true;
+        checkContact(player, true);
+    }
+
+    public static boolean ownsSteps(Player player) {
+        if (player.level().isClientSide())
+            return listenerPlayer != null && listenerPlayer == local && listenerPlayer.level() == player.level();
+        var pilot = pilots.get(player);
+        return pilot != null && pilot.routed;
+    }
+
+    static void checkContact(Player player, boolean isolated) {
+        boolean[] passed = {false};
+        io.github.nanamimanatsu.mceft.StepRouting.vanillaContact(player, () -> passed[0] = true);
+        check(passed[0] != isolated, "wrong vanilla contact routing");
+    }
+
     public static boolean drives(Player player) { return player == local || pilots.containsKey(player); }
 
     static void suspend(ServerPlayer player, TrialGround site) {

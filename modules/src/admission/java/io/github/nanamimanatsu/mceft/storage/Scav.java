@@ -47,9 +47,9 @@ public final class Scav {
     public enum Action {
         TRANSFER, STORE_TRAY, MAKE_ROOM, SELL_REST, DESTROY_REST, DESTROY_TRAY;
 
-        boolean irreversible() { return this == SELL_REST || this == DESTROY_REST || this == DESTROY_TRAY; }
-        boolean whole() { return this == SELL_REST || this == DESTROY_REST; }
-        boolean sorting() { return this == STORE_TRAY || this == MAKE_ROOM || this == DESTROY_TRAY; }
+        public boolean irreversible() { return this == SELL_REST || this == DESTROY_REST || this == DESTROY_TRAY; }
+        public boolean whole() { return this == SELL_REST || this == DESTROY_REST; }
+        public boolean sorting() { return this == STORE_TRAY || this == MAKE_ROOM || this == DESTROY_TRAY; }
     }
 
     public record Command(UUID request, UUID actor, long revision, Action action, List<ItemId> selection) {
@@ -63,7 +63,7 @@ public final class Scav {
         }
     }
 
-    public record Panel(UUID actor, long revision, Stock remaining, Stock tray, Stock stash) {
+    public record Panel(UUID actor, long revision, Stock remaining, Stock tray, Stock stash, boolean fromMail) {
         public boolean sorting() { return !tray.entries().isEmpty(); }
     }
     public record Confirmation(UUID token, int instances, long proceeds) {}

@@ -5,9 +5,11 @@ import io.github.nanamimanatsu.mceft.catalog.ItemCatalog;
 import io.github.nanamimanatsu.mceft.storage.AdmissionStore;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -34,18 +36,36 @@ public final class FieldProbe {
             "overlap", "returnTrip", "finalStock").contains(step);
     private final boolean interrupted = java.util.Set.of("cut", "resumeCut", "auditCut").contains(step);
     private final boolean departure = java.util.Set.of("depart", "auditDeparture").contains(step);
-    private final boolean boundary = departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
-    private final boolean network = java.util.Set.of("first", "second", "apart", "rejoin", "controls").contains(step);
+    private final boolean latency = java.util.Set.of("latencyWait", "latencyPoll", "auditWait", "auditPoll").contains(step);
+    private final boolean boundary = latency || departure || interrupted || java.util.Set.of("isolate", "swapRoles", "home").contains(step);
+    private final boolean transfer = TransferWire.enabled(step);
+    private final boolean network = PeerHost.single(step) || java.util.Set.of("first", "second", "apart", "rejoin").contains(step);
     private final boolean handoff = "handoff".equals(step);
     private final boolean landing = "landing".equals(step);
-    private final boolean motion = network || handoff || landing || "motion".equals(step);
+    private final boolean pressure = "pressure".equals(step);
+    private long tickStart;
+    private final boolean motion = pressure || network || handoff || landing || "motion".equals(step);
     private PeerHost peers;
-    private boolean passed;
+    private boolean passed, initializeLobby;
     private int ticks;
 
     public FieldProbe(IEventBus bus) {
         bus.addListener(tickets::register);
-        if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+        if (network && !transfer) {
+            var maintenance = new MaintenanceCommands(() -> store, () -> peers);
+            NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> maintenance.register(event.getDispatcher()));
+            bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
+                    MaintenanceNotice.register(event, ignored -> {}));
+        }
+        if (transfer) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) -> {
+            TransferWire.register(event, (p, m) -> {
+                if (peers instanceof TransferTrial trial) trial.receive(p, m);
+                else if (peers instanceof ReturnTrial trial) trial.receive(p, m);
+            }, ignored -> {});
+            if (ReturnWire.enabled(step)) ReturnWire.register(event,
+                    (p, m) -> { if (peers instanceof ReturnTrial trial) trial.receive(p, m); }, ignored -> {});
+        });
+        else if (network) bus.addListener((net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent event) ->
                 PeerProtocol.register(event, (p, m) -> { if (peers != null) peers.intent(p, m); },
                         ignored -> {}, ignored -> {}, ignored -> {}, ignored -> {}));
         if (boundary || motion) PlayerBoundary.install(NeoForge.EVENT_BUS);
@@ -53,7 +73,11 @@ public final class FieldProbe {
         NeoForge.EVENT_BUS.addListener(FieldRoster::changed);
         NeoForge.EVENT_BUS.addListener(this::open);
         NeoForge.EVENT_BUS.addListener(this::start);
-        NeoForge.EVENT_BUS.addListener(this::tick);
+        if (pressure) {
+            PressureLog.watchChunks();
+            NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, (ServerTickEvent.Pre event) -> tickStart = System.nanoTime());
+            NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::tick);
+        } else NeoForge.EVENT_BUS.addListener(this::tick);
         NeoForge.EVENT_BUS.addListener(this::stopped);
     }
 
@@ -72,18 +96,23 @@ public final class FieldProbe {
                 .equals(dir.resolve("trial")), "wrong field run folder");
         try {
             var file = dir.resolve("fields.sqlite");
+            // Only a fresh case creates the ledger. Resuming one must never rebuild its terrain.
+            initializeLobby = Files.notExists(file);
             var navigation = NavigationLoadout.prepare(dir, step);
             var catalog = ItemCatalog.load(dir.resolve("templates"));
             if (network) {
-                boolean again = step.equals("second");
+                boolean again = java.util.Set.of("second", "sort", "scrap", "reclaim").contains(step);
                 store = again ? AdmissionStore.openScheduled(file, catalog, 32) : AdmissionStore.createScheduled(file, catalog, 32);
+                if (step.equals("controls")) MaintenanceExercise.configure(store);
+                if (step.equals("manual")) await(store.maintenance().configure(ManualTrial.DURATION_MS));
                 if (!again) PeerHost.accounts(store, step).seed(dir, catalog,
-                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation);
+                        step.equals("rejoin") ? 20 : CampaignTeams.DEFAULT_FUNDS, navigation, transfer && !step.equals("postal"));
             } else if (motion) {
                 store = AdmissionStore.createScheduled(file, catalog, 32);
+                if (pressure) await(store.maintenance().configure(ManualTrial.DURATION_MS));
                 new CampaignTeams(store).seed(dir, catalog);
             } else if (boundary) {
-                boolean fresh = step.equals("isolate") || step.equals("cut") || step.equals("depart");
+                boolean fresh = step.startsWith("latency") || step.equals("isolate") || step.equals("cut") || step.equals("depart");
                 store = fresh ? AdmissionStore.createScheduled(file, catalog, 32)
                         : AdmissionStore.openScheduled(file, catalog, 32);
                 if (fresh) new CampaignTeams(store).seed(dir, catalog, 20);
@@ -109,7 +138,7 @@ public final class FieldProbe {
 
     private void start(ServerStartedEvent event) {
         var server = event.getServer();
-        WaitingArea.build(server.overworld());
+        if (initializeLobby) WaitingArea.build(server.overworld());
         var west = ground(server, WEST);
         var east = ground(server, EAST);
         if (network) {
@@ -117,10 +146,16 @@ public final class FieldProbe {
             trial = peers::test;
             return;
         }
+        if (pressure) {
+            var scenario = new PressureTrial(server, store, west, east, dir);
+            trial = ignored -> scenario.tick(tickStart);
+            return;
+        }
         trial = landing ? new LandingScenario(server, store, west, east)::test
                 : handoff ? new HandoffScenario(server, store, west, east)::test
                 : motion ? new MotionScenario(server, store, west, east)::test
                 : departure ? new DepartureScenario(server, store, west, east)::test
+                : latency ? new WriterTrial(server, store, west, east, dir)::test
                 : boundary ? new BoundaryScenario(server, store, west, east)::test
                 : campaign ? new CampaignScenario(store, west, east)::test
                 : new FieldScenario(server, store, tickets, west, east)::test;
@@ -129,9 +164,13 @@ public final class FieldProbe {
     private void tick(ServerTickEvent.Post event) {
         if (trial == null) return;
         try {
+            if (pressure && ticks % 20 == 0 && Files.exists(dir.resolve("pressure.stop")))
+                throw new IllegalStateException("Pressure trial cancelled");
             if (network && ticks % 20 == 0 && Files.exists(dir.resolveSibling("stop")))
                 throw new IllegalStateException("Trial cancelled");
-            check(++ticks < (network ? 5200 : 600), "trial timed out");
+            ticks++;
+            // Interactive sessions can stay at home after the round. The runner owns the stop signal.
+            if (!(peers instanceof ManualTrial)) check(ticks < (pressure ? 9600 : network ? 5200 : 600), "trial timed out");
             if (!trial.test(step)) return;
             passed = true;
         } catch (Exception | AssertionError failure) {
@@ -142,6 +181,10 @@ public final class FieldProbe {
     }
 
     private String trialName() {
+        if (pressure) return "C35";
+        if (ReturnWire.enabled(step)) return "Mail";
+        if (transfer) return "SCAV";
+        if ("manual".equals(step)) return "C31";
         if ("controls".equals(step)) return "C15";
         if ("rejoin".equals(step)) return "C10";
         if (network) return "C9";
@@ -150,6 +193,7 @@ public final class FieldProbe {
         if (motion) return "C8";
         if (departure) return "C27";
         if (interrupted) return "C26";
+        if (latency) return "C37";
         if (boundary) return "C7";
         return campaign ? "C6" : "A2";
     }

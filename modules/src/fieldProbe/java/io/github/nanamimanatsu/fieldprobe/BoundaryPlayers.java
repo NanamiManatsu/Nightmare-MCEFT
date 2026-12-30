@@ -87,8 +87,10 @@ record BoundaryPlayers(MinecraftServer server) {
         }
         var stored = p.getEnderChestInventory().getItem(4);
         check(stored.is(Items.HONEYCOMB) && stored.getCount() == 6 + n, "ender items");
+        // During C33 only the player remaining at home runs 20 ticks of the host's saturation aura.
+        float saturation = HostEffects.ENABLED && HostEffects.auraApplied(p, n) ? 2.52f : 2.5f;
         check(p.getScore() == 100 && p.totalExperience == 30 + n && p.getHealth() == 12 + n
-                && p.getFoodData().getFoodLevel() == 10 + n && p.getFoodData().getSaturationLevel() == 2.5f
+                && p.getFoodData().getFoodLevel() == 10 + n && p.getFoodData().getSaturationLevel() == saturation
                 && p.hasEffect(MobEffects.NIGHT_VISION), "host vitals, score or XP");
     }
 

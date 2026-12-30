@@ -101,13 +101,17 @@ def verify_maps(client, output, width, height, previous, restart):
             "Profile changed")
 
 
-def audit_rejoin(rows, players):
+def audit_rejoin(rows, players, maintenance):
     """Two live accounts each run one raid with a separate simulated actor."""
     a, b = players
     prefix = "00000000-0000-006b-0000-0000000000"
     bag, cell, rig = (prefix + suffix for suffix in ("0c", "0d", "20"))
+    absent = "SURVIVED" if maintenance else "MISSING"
     expected = [(1, a, "RUN_THROUGH"), (2, b, "RUN_THROUGH"),
-                (1, prefix + "02", "MISSING"), (2, prefix + "04", "MISSING")]
+                (1, prefix + "02", absent), (2, prefix + "04", absent)]
+    count = 2 if maintenance else 0
+    require(rows("SELECT announced,deadline,lifted FROM maintenance_targets JOIN maintenance_windows USING(notice)")
+            == [(0, 30_000, 1)] * count, "Wrong planned stops on reconnect")
     require(rows("""SELECT count(*),count(DISTINCT receipt),sum(active) FROM participants
                     LEFT JOIN pmc_results ON id=actor""") == [(4, 4, 0)]
             and sorted(rows("""SELECT f.batch,p.player,r.grade FROM participants p JOIN pmc_results r ON p.id=r.actor
@@ -133,7 +137,7 @@ def audit_rejoin(rows, players):
             == sorted((player, 20, 1) for _, player, _ in expected), "Missing or duplicated premium")
 
 
-def audit_peers(root, phase, players):
+def audit_peers(root, phase, players, maintenance=None):
     """Read the retired fixtures after the server has closed its own database."""
     from contextlib import closing
     import sqlite3
@@ -150,7 +154,15 @@ def audit_peers(root, phase, players):
         require(rows("SELECT site,batch,retired FROM field_runs ORDER BY site,batch")
                 == [("mceft_fields:" + name, batch, 1) for name, batch in sites], "Unexpected field or generation")
         if phase == "rejoin":
-            audit_rejoin(rows, players)
+            audit_rejoin(rows, players, maintenance)
+            for guest in ("client", "other"):
+                first, last, after, received, resumed = map(int, table(root / guest / phase / "maintenance.tsv")[0].split("\t"))
+                if maintenance:
+                    require(30_000 >= first > last > 0 and after == 0 and
+                            (received == 2 and last <= resumed < first if guest == "client" else received == 1 and resumed == 0),
+                            f"Unexpected reconnect notice for {guest}")
+                else:
+                    require((first, last, after, received, resumed) == (0, 0, 0, 0, 0), "Unexpected reconnect notice")
             return
         count = 2 * len(sites)
         grade = "MISSING" if phase == "apart" else "RUN_THROUGH"
@@ -244,14 +256,45 @@ def verify_paper(root, player, loadout, size):
                 "Navigation item settled twice, missing or carried out from stash")
 
 
-def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings, jump, observe):
+def verify_maintenance(root, mode):
+    from contextlib import closing
+    import sqlite3
+
+    db = root / "server/fields.sqlite"
+    require(db.resolve(strict=True) == db, "Unexpected maintenance database")
+    first, last, after, received, resumed = map(int, table(root / "client/maintenance.tsv")[0].split("\t"))
+    require(received == int(bool(mode)) and not resumed, "Wrong maintenance recipient or duplicate notice")
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        windows = list(conn.execute("SELECT lifted FROM maintenance_windows"))
+        targets = list(conn.execute("""SELECT announced,deadline,retired FROM maintenance_targets
+                                       JOIN field_runs USING(raid)"""))
+        outcomes = list(conn.execute("SELECT grade,completed,experience FROM pmc_results ORDER BY completed"))
+        if mode:
+            deadline = 600_000 if mode == "long" else 30_000
+            require(windows == [(1,)] and targets == [(0, deadline, 1)] and len(outcomes) == 2
+                    and outcomes[1] == ("SURVIVED", deadline, 0), "Maintenance changed the wrong results")
+            if mode == "cutoff":
+                require(outcomes[0] == outcomes[1] and last <= 1_000, "Live body missed the maintenance cutoff")
+            else:
+                require(outcomes[0][0] == "RUN_THROUGH" and 0 < outcomes[0][1] < deadline,
+                        "Maintenance overwrote a normal extraction")
+            require(first == deadline and 0 < last <= first - 10_000 and after == 0,
+                    f"Stale or missing maintenance HUD {first}/{last}/{after}")
+        else:
+            require(not windows and not targets and (first, last, after) == (0, 0, 0),
+                    "Unscheduled maintenance notice")
+
+
+def play(instance, java, root, case, phase, controls, task, guests, manifest, navigation, editors, recordings,
+         jump, observe, maintenance=None, host_effects=False, frames=None):
     """The second match reuses the first match's local clients, identities, map state and server data."""
     prefix = "" if phase == "controls" else phase + "-"
     server_log = root / (prefix + "server.log")
     with server_log.open("xb") as out:
         host = subprocess.Popen([*task, "runPeerServer", "-PpeerPhase=" + phase, "-PpeerCase=" + case, "-PpeerPack=true",
                                  "-PtrialNavigation=" + (navigation or "off").upper(), "-PtrialJump=" + str(jump).lower(),
-                                 "-PtrialObserve=" + str(observe).lower()],
+                                 "-PtrialHostEffects=" + str(host_effects).lower(),
+                                 "-PtrialObserve=" + str(observe).lower(), "-PtrialMaintenance=" + (maintenance or "off")],
                                 cwd=MODULES, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 180
@@ -266,7 +309,8 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                 output = client if phase == "controls" else client / phase
                 if output != client:
                     output.mkdir()
-                args = client_args(instance, java, client, manifest, guest, port, restart=phase == "second")
+                args = client_args(instance, java, client, manifest, guest, port,
+                                   restart=phase in ("second", "sort", "scrap", "reclaim"))
                 args[1:1] = ["-Dmceft.peer.client=" + str(output), "-Dmceft.peer.seat=" + str(seat),
                              "-Dmceft.field.step=" + phase, "-Dmceft.motion.controls=" + str(controls),
                              "-Dmceft.peer.pack=true", "-Dmceft.peer.port=" + str(port)]
@@ -274,10 +318,17 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                     args.insert(1, "-Dmceft.trial.paper=true")
                 if observe:
                     args.insert(1, "-Dmceft.trial.observe=true")
+                if host_effects:
+                    args.insert(1, "-Dmceft.trial.hostEffects=true")
                 if jump:
                     args.insert(1, "-Dmceft.trial.jump=true")
+                if maintenance == "cutoff":
+                    args.insert(1, "-Dmceft.trial.waitOutside=true")
                 if editors:
                     args.insert(1, "-Dmceft.trial.editors=true")
+                if frames:
+                    args[1:1] = ["-Dmceft.trial.frames=" + frames,
+                                 "-Xlog:gc,gc+heap+exit:file=frame-gc.log:uptimemillis,tags"]
                 if recordings:
                     args.insert(1, "-Dmceft.devAudio=" + str(RECORDINGS))
                 launches.append((client, args, root / (prefix + client.name + ".log"), output / "peer.ok"))
@@ -290,7 +341,7 @@ def play(instance, java, root, case, phase, controls, task, guests, manifest, na
                 host.wait(timeout=180)
 
 
-def verify_editors(root, size, recordings):
+def verify_editors(root, size, recordings, mixing=False):
     client = root / "client"
     verify_image(client, "paperReload", *map(int, size.split("x")))
     snapshots = [row.split("\t") for row in table(client / "editors.tsv")]
@@ -320,19 +371,45 @@ def verify_editors(root, size, recordings):
                 "cadeditor.key.editor": "i", "cadeditor.key.vault": "j", "cadeditor.key.nbt_editor": "n",
                 "cadeditor.key.snbt_editor": "r"}
     require(mapped == {k: "key.keyboard." + v for k, v in expected.items()}, "Recheck editor bindings")
+    loads, accepted, missing, muted, queued, streams = map(int, table(client / "contacts.tsv")[0].split("\t"))
+    if mixing:
+        require(recordings and loads >= 2 and streams == loads and queued == accepted > 0 and missing == muted == 0,
+                "Reloaded library did not reach the measured step mixer")
+    else:
+        require(accepted > 0 and queued == streams == 0, "Muted client opened a field stream")
+        if recordings:
+            require(loads >= 2 and missing == 0 and muted == accepted, "Reloaded bank did not cover field contacts")
+        else:
+            require(missing == accepted and muted == 0, "Missing recording was not silent")
 
     # Filter by the actual ENTER / CLOSED checkpoints: Axiom can do its own earlier translation reload.
     # Match only ASCII log identifiers and counts because the client log can be either UTF-8 or GBK.
     log = (root / "client.log").read_bytes()
     start = log.index(b"C9 client 1 ENTER time=")
     end = log.index(b"C9 client 1 CLOSED time=", start)
-    expected = [498, 106, 120, 14] if recordings else [0, 0, 120, 0]
+    expected = [688, 142, 160, 14] if recordings else [0, 0, 160, 0]
     for part in (log[:start], log[start:end]):
         records = [line.split(b"]: MCEFT ", 1)[1] for line in part.splitlines()
                    if b".AudioPreviewCommands/]: MCEFT " in line]
         require(b"Reloading ResourceManager:" in part and records
                 and all([int(n) for n in re.findall(rb"\d+", entry)] == expected for entry in records),
                 "Unexpected sound library before or during reload")
+
+
+def verify_host_effects(root):
+    rows = [row.split("\t") for row in table(root / "client/host-effects.tsv")]
+    require(len(rows) == 3 and rows[0] == ["before", "true", "true"] and rows[2] == ["after", "true", "true"]
+            and len(rows[1]) == 6 and rows[1][:2] == ["field", "false"], "Missing identity or flight transition")
+    samples, bag, start, end = rows[1][2:]
+    require(0 < int(bag) < int(samples) and 0 < float(start) < 3 and 12 <= float(end) <= 14
+            and float(end) - float(start) > 10, "Missing field crossing or inventory checks")
+    events = [line.split("C34 ")[1].strip() for line in (root / "server.log").read_text(
+        encoding="utf-8", errors="replace").splitlines() if "C34 " in line]
+    require(len(events) == 3, "Missing host account checks")
+    for event, name in zip(events, ("before", "field", "after")):
+        state = "false visits=0" if name == "field" else "true visits=[1-9][0-9]*"
+        require(re.fullmatch(name + " mayfly=" + state + " identity=true portal=true", event),
+                "Flight state, visits or host return changed")
 
 
 def verify_host_ui(output, without_host_ui, paper):
@@ -351,7 +428,8 @@ def verify_host_ui(output, without_host_ui, paper):
             require(labels > 0 and restored > 0, "Identity label not visible on both sides")
 
 
-def verify_guest(client, phase, reference, size, without_maps, previous, without_host_ui=False, paper=False):
+def verify_guest(client, phase, reference, size, without_maps, previous, without_host_ui=False, paper=False,
+                 mixing=False, observe=False):
     output = client if phase == "controls" else client / phase
     require(table(output / "peer.ok") == [phase], "Missing phase completion")
     mode = "bag" if phase == "controls" else "peers"
@@ -371,6 +449,11 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
             "Unexpected client mod set")
     width, height = map(int, size.split("x"))
     frames = ["LOBBY", "HOME", "outside", "returned"]
+    if phase != "rejoin" and not mixing:
+        loads, accepted, missing, muted, queued, streams = map(int, table(output / "contacts.tsv")[0].split("\t"))
+        silent_witness = phase == "apart" and client.name == "other" and not observe
+        require(loads >= 1 and (accepted == 0) == silent_witness and accepted == missing + muted
+                and queued == streams == 0, "Unexpected field audio in the muted pack")
     if phase == "controls":
         frames.append("RETURN")
         layers = set(table(output / "layers.tsv"))
@@ -401,8 +484,22 @@ def verify_guest(client, phase, reference, size, without_maps, previous, without
 
 
 def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=None, without_host_ui=False,
-        editors=False, recordings=False, jump=False, observe=False):
-    require(not recordings or editors and (RECORDINGS / "sounds.tsv").is_file(),
+        editors=False, recordings=False, jump=False, observe=False, maintenance=None, host_effects=False, frames=None, traffic=False):
+    if frames:
+        require(frames in ("empty", "muted", "mix") and navigation == "depot" and editors and jump
+                and not any((pair, observe, maintenance, host_effects, without_host_ui, without_maps, revisit))
+                and not (frames == "empty" and recordings), "Use --frames with the full single depot/editor/jump route")
+        recordings = frames != "empty"
+    require(not traffic or (not pair and navigation == "depot" and jump and editors and recordings
+                            and not any((without_maps, revisit, without_host_ui, host_effects, observe, maintenance, frames))),
+            "Use --traffic with only the recorded single depot/editor/jump route")
+    require(not host_effects or (not pair and not without_host_ui and not maintenance),
+            "Host effects require single controls, the host mods and normal extraction")
+    require(not maintenance or not pair or (pair == "rejoin" and maintenance == "short"),
+            "Only a short maintenance trial supports two-client reconnect and witness isolation")
+    require(maintenance != "cutoff" or not navigation, "The paper exercise expects a real exit")
+    require(not recordings or editors and (RECORDINGS / "sounds.tsv").is_file()
+            and (RECORDINGS.parent / "index.tsv").is_file() and (RECORDINGS.parent / "reserve").is_dir(),
             "Reloading local recordings needs --editors and the prepared sound library")
     require(not observe or pair in ("rounds", "apart"), "Observation needs two seats in rounds or apart")
     require(not jump or navigation, "Jump checks require a navigation exercise")
@@ -422,9 +519,16 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
     controls = profiles()
     task = [str(MODULES / "gradlew.bat"), "--offline", "--max-workers=4", "--console=plain", "-q"]
     subprocess.run([*task, "fieldCheckJars", "verifyModJar"], cwd=MODULES, check=True, timeout=240)
+    original = digest(instance / "options.txt") if frames else None
     root, manifest, player = stage(instance, case, False, size, False, field=True, without_maps=without_maps,
                                    without_host_ui=without_host_ui)
     client = root / "client"
+    if frames:
+        target = client / "options.txt"
+        settings = target.read_text("utf-8")
+        require(target.resolve() == target and settings.count("maxFps:35\n") == 1
+                and "soundCategory_master:0.0\n" in settings, "Unexpected isolated frame settings")
+        target.write_text(settings.replace("maxFps:35\n", "maxFps:120\n"), encoding="utf-8")
     previous = revisit_maps(client, revisit)
     if previous:
         (root / "revisit").touch()
@@ -433,25 +537,46 @@ def run(instance, case, size, baseline, without_maps, revisit, pair, navigation=
     if pair:
         guests[root / "other"] = prepare_partner(root, player)
         phases = ["first", "second"] if pair == "rounds" else [pair]
+    if traffic:
+        task = [*task, "-PtrialTraffic=true"]
     print("Prepared field", case, flush=True)
     for phase in phases:
-        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors, recordings, jump, observe)
+        play(instance, home / "bin/java.exe", root, case, phase, controls, task, guests, manifest, navigation, editors,
+             recordings, jump, observe, maintenance, host_effects, frames)
+        if host_effects:
+            verify_host_effects(root)
         require(fingerprint((instance / "mods").glob("*.jar")) == EXPECTED and profiles() == controls,
                 "Recheck control files or source distribution")
         for guest in guests:
-            verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation))
+            verify_guest(guest, phase, reference, size, without_maps, previous, without_host_ui, bool(navigation),
+                         frames == "mix", observe)
         if navigation:
             verify_paper(root, str(guest_id(player)), navigation, size)
         if jump:
             from verify_field_jump import verify_jump
             verify_jump(root)
         if editors:
-            verify_editors(root, size, recordings)
+            verify_editors(root, size, recordings, frames == "mix")
         if observe:
             from verify_observer import verify_observer
             verify_observer(root, phase, size)
         if pair:
-            audit_peers(root, phase, [str(guest_id(name)) for name in guests.values()])
+            audit_peers(root, phase, [str(guest_id(name)) for name in guests.values()], maintenance)
+        else:
+            verify_maintenance(root, maintenance)
+        if frames:
+            from verify_field_frames import verify_frames
+            require(digest(instance / "options.txt") == original, "Source options changed")
+            report = verify_frames(client, frames, size)
+            with (client / "frames.json").open("x", encoding="utf-8") as result:
+                json.dump(report, result, ensure_ascii=False, indent=2)
+            print(frames, report["stages"]["WALK"]["clean"], report["audio"], flush=True)
+        if traffic:
+            from verify_field_traffic import verify_traffic
+            volume = verify_traffic(root / "server")
+            with (root / "server" / "traffic.json").open("x", encoding="utf-8") as destination:
+                json.dump(volume, destination, indent=2)
+            print("Loopback", volume["session"], flush=True)
         print(case, phase, "verified", flush=True)
     print(case, "PASS")
 
@@ -466,8 +591,14 @@ if __name__ == "__main__":
     parser.add_argument("--navigation", choices=["bare", "wrong", "depot"], help="solo carried chart and compass")
     parser.add_argument("--observe", action="store_true", help="compare server and witness poses offline")
     parser.add_argument("--jump", action="store_true", help="check Space and Tab through the authoritative field")
+    parser.add_argument("--maintenance", choices=["short", "long", "cutoff"], help="exercise operator notices and live countdown")
+    parser.add_argument("--frames", choices=["empty", "muted", "mix"],
+                        help="120 FPS cap, no recordings / muted bank / mixed bank with device source gain locked to 0")
     parser.add_argument("--recordings", action="store_true", help="load the prepared local recording bank, still muted")
     parser.add_argument("--editors", action="store_true", help="check editor inputs and resource reload on the bag page")
+    parser.add_argument("--traffic", action="store_true", help="local server byte totals on the solo route")
+    parser.add_argument("--host-effects", action="store_true",
+                        help="test a transformed host with flight permission using one temporary account")
     parser.add_argument("--without-host-ui", action="store_true", help="omit magic, core and trial in this copy")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--revisit", metavar="CASE", help="seed synthetic previous maps from a clean field trial")

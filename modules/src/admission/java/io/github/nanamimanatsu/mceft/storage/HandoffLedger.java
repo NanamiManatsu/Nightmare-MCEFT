@@ -73,7 +73,9 @@ final class HandoffLedger {
     }
 
     private Panel view(State state) throws SQLException {
-        return new Panel(state.actor, state.revision, slots(state.source), slots(state.tray), stash(state.player));
+        boolean mail = sql.insured() && sql.integer("SELECT count(*) FROM handoffs WHERE mail=? AND player=?",
+                state.actor, state.player) == 1;
+        return new Panel(state.actor, state.revision, slots(state.source), slots(state.tray), stash(state.player), mail);
     }
 
     Optional<Panel> pending(UUID player) throws SQLException {
@@ -139,8 +141,7 @@ final class HandoffLedger {
         return new Confirmation(UUID.randomUUID(), s.count, s.price);
     }
 
-    private Placement.Grid fit(UUID player, ItemInstance item) throws SQLException {
-        var stock = stash(player);
+    private static Placement.Grid fit(UUID player, Stock stock, ItemInstance item) {
         var inventory = snapshot(stock, player);
         for (String grid : new TreeSet<>(stock.layout().grids().keySet())) {
             try {
@@ -150,6 +151,23 @@ final class HandoffLedger {
             }
         }
         return null;
+    }
+
+    Insurance.Estimate estimate(UUID player, Insurance.Claim claim, Map<ItemId, ItemInstance> originals)
+            throws SQLException {
+        var stock = stash(player);
+        var entries = new ArrayList<>(stock.entries());
+        int stored = 0;
+        for (var id : claim.items()) {
+            var item = originals.get(id);
+            if (item == null) throw reject(VERSION_CHANGED);
+            var grid = fit(player, stock, item);
+            if (grid == null) continue;
+            entries.add(new Entry(item, new Placement(id, stock.id(), grid), false));
+            stock = new Stock(stock.id(), stock.version(), stock.layout(), entries);
+            stored++;
+        }
+        return new Insurance.Estimate(claim, stock.version(), stored, claim.items().size() - stored);
     }
 
     private void move(Entry e, RootId to, Placement.Grid grid) throws SQLException {
@@ -176,7 +194,7 @@ final class HandoffLedger {
             if (c.action().irreversible()) destination = s.state.archive;
             else if (c.action() == MAKE_ROOM) destination = s.state.tray;
             else {
-                grid = fit(player, e.item());
+                grid = fit(player, stash(player), e.item());
                 if (grid == null && c.action() == STORE_TRAY) throw reject(NO_ROOM);
                 destination = grid == null ? s.state.tray : s.panel.stash().id();
             }

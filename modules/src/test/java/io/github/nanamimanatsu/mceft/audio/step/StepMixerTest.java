@@ -24,6 +24,30 @@ class StepMixerTest {
         return pcm;
     }
 
+    @Test void diagnosticsDistinguishEvictionAgeAndVoiceLimitsWithoutChangingPcm() {
+        var nanos = new AtomicLong(42);
+        var events = new java.util.ArrayList<String>();
+        var observed = new StepMixer(BANK, nanos::get, (own, batch, age, outcome) ->
+                events.add((own ? "own" : "other") + " " + batch + " " + age + " " + outcome));
+        var plain = new StepMixer(BANK, nanos::get);
+        for (var mixer : new StepMixer[]{observed, plain}) {
+            for (int i = 0; i < 5; i++) mixer.offer(WOOD, WALK, i, .1, true);
+            for (int i = 0; i < 5; i++) mixer.offer(WOOD, WALK, i, .1, false);
+            mixer.offer(WOOD, WALK, 6, .02, false);
+        }
+        nanos.addAndGet(30);
+        assertArrayEquals(take(plain, 1), take(observed, 1));
+        assertEquals(11, events.size());
+        assertEquals("own 0 0 EVICTED", events.getFirst());
+        assertEquals("own 4 30 STARTED", events.get(1));
+        assertEquals("other 2 30 REPLACED", events.get(9));
+        assertEquals("other 1 30 REJECTED", events.getLast());
+        for (var mixer : new StepMixer[]{observed, plain}) mixer.offer(WOOD, WALK, 7, .5, true);
+        nanos.addAndGet(180_000_001);
+        assertArrayEquals(take(plain, 1), take(observed, 1));
+        assertEquals("own 1 180000001 EXPIRED", events.getLast());
+    }
+
     @Test void eachSurfaceAndGaitRequiresItsExactLocalKey() {
         for (var surface : Surface.values()) {
             for (var gait : Gait.values()) {
