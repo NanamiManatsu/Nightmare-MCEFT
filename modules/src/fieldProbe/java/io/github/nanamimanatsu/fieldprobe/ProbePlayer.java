@@ -68,7 +68,8 @@ final class ProbePlayer extends Connection implements AutoCloseable {
     }
 
     @Override public void close() {
-        player.server.getPlayerList().remove(player);
+        var list = player.server.getPlayerList();
+        if (list.getPlayer(player.getUUID()) == player) list.remove(player);
         transport.finishAndReleaseAll();
     }
 }

@@ -1,5 +1,6 @@
 package io.github.nanamimanatsu.fieldprobe;
 
+import io.github.nanamimanatsu.fieldprobe.mixin.FieldHostStorage;
 import io.github.nanamimanatsu.mceft.storage.Admission;
 import io.github.nanamimanatsu.mceft.storage.AdmissionStore;
 import io.github.nanamimanatsu.mceft.storage.FieldRun;
@@ -23,6 +24,7 @@ import net.neoforged.neoforge.event.level.BlockEvent;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static io.github.nanamimanatsu.fieldprobe.FieldProbe.*;
 
@@ -98,6 +100,10 @@ public final class PlayerBoundary {
         return !target.equals(entry.movingTo);
     }
 
+    public static boolean authorizeLogin(ServerPlayer player, CompoundTag file) {
+        return !installed || HostState.authorizeLogin(player, file);
+    }
+
     public static boolean deferSave(Player player) {
         var entry = owner(player);
         return entry != null && entry.host.destination() == null;
@@ -118,6 +124,13 @@ public final class PlayerBoundary {
 
     static PlayerBoundary enter(ServerPlayer player, AdmissionStore store, AdmissionStore.Session session,
                                 TrialGround site, FieldRun.Key expected) {
+        return enter(player, store, session, site, expected,
+                p -> ((FieldHostStorage) p.server.getPlayerList()).field$storage().save(p));
+    }
+
+    // The fixture can withhold a write, but never skip the read-back check.
+    static PlayerBoundary enter(ServerPlayer player, AdmissionStore store, AdmissionStore.Session session,
+                                TrialGround site, FieldRun.Key expected, Consumer<ServerPlayer> save) {
         check(installed && player.server.isSameThread() && player.server.getPlayerList().getPlayer(player.getUUID()) == player
                 && !active.containsKey(player.getUUID()), "wrong connected player");
         check(await(TrialAccounts.owns(store, session, player.getUUID())), "another account");
@@ -130,6 +143,13 @@ public final class PlayerBoundary {
         site.verify(run);
         var entry = new PlayerBoundary(player, store, session, site, expected, body.participation());
         active.put(player.getUUID(), entry);
+        try {
+            save.accept(player);
+            entry.host.verifyCheckpoint(player);
+        } catch (RuntimeException | Error failure) {
+            active.remove(player.getUUID(), entry);
+            throw failure;
+        }
         try {
             HostState.hide(player, body.health());
             var pos = body.position();
