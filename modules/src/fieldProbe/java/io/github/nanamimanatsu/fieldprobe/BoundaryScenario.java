@@ -73,6 +73,11 @@ final class BoundaryScenario {
             else if (name.equals("home") || name.equals("auditCut")) audit();
             else throw new IllegalArgumentException(name);
         } else {
+            if (HostEffects.ENABLED) {
+                // Embedded channels are not polled by ServerConnectionListener.
+                first.player.doTick();
+                other.player.doTick();
+            }
             if (++ticks < 21) return false;
             leaveOrCut(name.equals("cut"));
         }
@@ -88,6 +93,10 @@ final class BoundaryScenario {
         var b = other.player;
         host.seed(a, 1);
         host.seed(b, 3);
+        if (HostEffects.ENABLED) {
+            HostEffects.seed(a, 1);
+            HostEffects.seed(b, 3);
+        }
         server.getPlayerList().saveAll();
         pair = people.boundary(1);
         var run = teams.enter(pair, west);
@@ -130,6 +139,10 @@ final class BoundaryScenario {
         intact(((InRaid) await(store.view(pair.leader()))).carried());
         west.verify(run);
         if (testLogin) reconnectBlocked(run.key());
+        if (HostEffects.ENABLED) {
+            HostEffects.arm(first.player);
+            HostEffects.arm(other.player);
+        }
         server.getPlayerList().saveAll();
     }
 
@@ -199,6 +212,7 @@ final class BoundaryScenario {
 
     private void leaveOrCut(boolean cut) throws IOException {
         var a = first.player;
+        if (HostEffects.ENABLED) HostEffects.compare(a, other.player);
         var before = host.saved(1);
         var run = west.read();
         var actor = run.scene().bodies().getFirst().participation();
@@ -276,6 +290,7 @@ final class BoundaryScenario {
         boolean blockedRestart = interrupted && BlockedRestart.exercise(server, host, west, run);
         try (var a = host.login(1); var b = host.login(3)) {
             if (blockedRestart) BlockedRestart.checkLater(a.player);
+            if (HostEffects.ENABLED) HostEffects.restored(a.player, b.player, "restart");
             home(a.player, 1, false);
             home(b.player, 3, false);
             check(!a.player.getPersistentData().contains(PlayerWriteCut.MARKER)
@@ -332,7 +347,9 @@ final class BoundaryScenario {
             earlier.exercise(false);
             lobby.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
             b.player.setDeltaMovement(0.25, -0.1, 0);
+            if (HostEffects.ENABLED) HostEffects.grantAtHome(b);
             var alt = PlayerBoundary.enter(b.player, store, second.leader(), east, next.key());
+            if (HostEffects.ENABLED) HostEffects.inField(b);
             earlier.exercise(true);
             if (HostExtension.ENABLED) HostExtension.allowed(a.player);
             HostTransfers.capture(b.player).exercise(true);
@@ -357,6 +374,10 @@ final class BoundaryScenario {
             LogUtils.getLogger().info("C7 shoulder wall: saved={}, online={}, intersects={}", savedReturn, b.player.position(), blocked);
             check(!blocked && lobby.getBlockState(wall).is(Blocks.STONE), "unsafe online return");
             atFallback(b.player);
+            if (HostEffects.ENABLED) {
+                HostEffects.flightPacket(b, true);
+                HostEffects.restored(a.player, b.player, "handoff");
+            }
             earlier.exercise(false);
             if (HostExtension.ENABLED) HostExtension.allowed(b.player);
             check(((Preparation) await(store.view(second.leader()))).equipment().entries().isEmpty(), "rig recovered after death");
@@ -408,6 +429,7 @@ final class BoundaryScenario {
         check(west.clean() && east.clean(), "unexpected entity on restart");
         try (var a = host.login(1); var b = host.login(3)) {
             home(a.player, 1, true);
+            if (HostEffects.ENABLED) HostEffects.restored(a.player, b.player, "audit");
             if (BlockedRestart.requested(server)) {
                 BlockedRestart.checkLater(a.player);
                 LogUtils.getLogger().info("C32 next boot preserved AfterCut");

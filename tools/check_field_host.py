@@ -37,7 +37,27 @@ def stage(instance, case):
     return root, expected
 
 
-def run(instance, case, cut, writing=None, blocked=False):
+def verify_effects(message, step):
+    if step in ("isolate", "cut"):
+        rows = [line.split("C33 actor ")[1].strip() for line in message.splitlines() if "C33 actor " in line]
+        require(len(rows) == 1 and re.fullmatch(
+            r"crouch=false flight=false visits=0 clear=false replace=false, host crouch=true flight=true visits=[1-9][0-9]*",
+            rows[0]), "Missing host effects comparison")
+        return
+    if step in ("swapRoles", "resumeCut"):
+        packets = [line.split("C33 flight packet ")[1].strip() for line in message.splitlines()
+                   if "C33 flight packet " in line]
+        require(packets == ["mayfly=true flying=true", "mayfly=false flying=false", "mayfly=true flying=true"],
+                "Missing host flight updates")
+        actions = ("restart", "handoff")
+    else:
+        actions = ("audit",)
+    for action in actions:
+        require(f"C33 {action} both identities and return points preserved" in message,
+                "Missing external identity / return data check")
+
+
+def run(instance, case, cut, writing=None, blocked=False, effects=False):
     require(not writing or cut, "--writing requires --cut")
     require(not blocked or (cut and not writing), "--blocked needs --cut without --writing")
     require(os.name == "nt", "Windows distribution only")
@@ -48,6 +68,8 @@ def run(instance, case, cut, writing=None, blocked=False):
     task = [str(MODULES / "gradlew.bat"), "--offline", "--console=plain", "runFieldServer",
             "-PfieldCase=" + case, "-PfieldHost=true"]
     phases = ("cut", "resumeCut", "auditCut") if cut else ("isolate", "swapRoles", "home")
+    if effects:
+        task.append("-PfieldEffects=true")
     for step in phases:
         require(fingerprint((root / "mods").glob("*.jar")) == expected, "Server mods changed")
         args = ["-PfieldStep=" + step]
@@ -62,14 +84,13 @@ def run(instance, case, cut, writing=None, blocked=False):
                                     stdout=log, stderr=subprocess.STDOUT, timeout=240)
         require(result.returncode == 0 and (root / (step + ".ok")).read_text().strip() == step,
                 f"Check the isolated log for {case} {step}")
-        require("C28 loaded 12 server mods and pastdimension:past" in
-                (root / (step + ".log")).read_text(encoding="utf-8", errors="replace"),
-                "Missing in-server host checks")
+        message = (root / (step + ".log")).read_text(encoding="utf-8", errors="replace")
+        require("C28 loaded 12 server mods and pastdimension:past" in message, "Missing in-server host checks")
+        if effects:
+            verify_effects(message, step)
         if writing and step == "resumeCut":
-            message = (root / "resumeCut.log").read_text(encoding="utf-8", errors="replace")
             require(f"C29 {writing}:" in message, "Missing player file checks")
         if blocked:
-            message = (root / (step + ".log")).read_text(encoding="utf-8", errors="replace")
             outcome = {"active": "ALIVE", "settled": "EXTRACTED", "death": "DEAD"}[cut]
             if step == "cut":
                 require((root / "cut.blocked").is_file() and "C32 before interruption:" in message
@@ -97,5 +118,7 @@ if __name__ == "__main__":
                         help="interrupt a second player save, or model the gap after renaming the main file")
     parser.add_argument("--blocked", action="store_true",
                         help="obstruct both permitted destinations in a synthetic --cut case")
+    parser.add_argument("--effects", action="store_true",
+                        help="verify host identity, movement effects, location history and portal return data")
     options = parser.parse_args()
-    run(options.instance, options.case, options.cut, options.writing, options.blocked)
+    run(options.instance, options.case, options.cut, options.writing, options.blocked, options.effects)
