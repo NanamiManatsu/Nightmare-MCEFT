@@ -98,6 +98,28 @@ public final class LootStore {
         if ((actor != null || sql.scav()) && !access.actor().equals(actor)) throw reject(FORBIDDEN);
     }
 
+    /** Subscription and root revision are both consumed on the writer, never checked on an earlier tick. */
+    public CompletionStage<InRaid> rearrange(Session session, FieldStore.Listener listener, Rearrange m) {
+        return store.submit(() -> {
+            if (!sql.rearranges()) throw reject(FORBIDDEN);
+            store.fields().requireListener(session, listener);
+            var a = access(session, listener.key());
+            requireActor(a, listener.actor());
+            var result = sql.transaction(() -> {
+                var profile = ledger.inventory.profile(a.player);
+                var stock = ledger.inventory.stock(a.receipt.carried(), profile.slots());
+                loot.rearrange(a.receipt, profile, stock, m, () -> probe.accept(Cut.REPARENTED));
+                var updated = (InRaid) ledger.view(a.player);
+                probe.accept(Cut.BEFORE_COMMIT);
+                return updated;
+            });
+            jobs.values().removeIf(j -> j.player.equals(a.player)
+                    && j.search.target().root().equals(a.receipt.carried()));
+            probe.accept(Cut.AFTER_COMMIT);
+            return result;
+        });
+    }
+
     public CompletionStage<Result> move(Session session, Move m) { return move(session, null, m); }
 
     public CompletionStage<Result> move(Session session, UUID actor, Move m) {

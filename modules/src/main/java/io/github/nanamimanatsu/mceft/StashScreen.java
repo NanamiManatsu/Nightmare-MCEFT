@@ -27,7 +27,7 @@ public class StashScreen extends Screen {
     private static final int GOLD = 0xffecce6a;
     private static final ResourceLocation FRAME = ResourceLocation.parse("mceft:textures/gui/frame.png");
     private GearChrome chrome;
-    // A carried view is a separate, read-only feed. It never uses the lobby inbox or its session.
+    // A carried view is a separate server feed. It never uses the lobby inbox or its session.
     private final Supplier<View> carried;
     private final boolean course;
     private List<String> keyNames = QuickBar.DEFAULT;
@@ -52,7 +52,7 @@ public class StashScreen extends Screen {
     private long noSpaceUntil;
     private StashAmount draft;
     private boolean validDrop;
-    private final Map<UUID,String> insertions = new HashMap<>();
+    private final Map<UUID,GridDrag.Destination> insertions = new HashMap<>();
     private int pressX, pressY;
     private int dragX, dragY;
     private final StashWindows windows=new StashWindows();
@@ -78,6 +78,7 @@ public class StashScreen extends Screen {
 
     private boolean lobby() { return carried == null && !course; }
     private View feed() { return carried == null ? Mceft.INBOX.view() : carried.get(); }
+    protected void moveCarried(View origin, Entry item, UUID parent, Placement.Grid grid) {}
     protected boolean hasChart() { return false; }
     protected boolean showMap() { return false; }
     protected void map(boolean on) {}
@@ -178,6 +179,7 @@ public class StashScreen extends Screen {
     }
 
     @Override public void removed() {
+        cancelDrag();
         labels.clear();
         StashIcons.clear();
         if (carried != null) return;
@@ -256,7 +258,7 @@ public class StashScreen extends Screen {
         return null;
     }
 
-    private void cancelDrag() {
+    protected final void cancelDrag() {
         insertions.clear();
         held = null;
         pressedSlot = hoverKey = -1;
@@ -271,15 +273,14 @@ public class StashScreen extends Screen {
         dragging = true;
         firstClick = null;
         insertions.clear();
-        if (carried != null) return;
         for (var entry : last.items()) {
             if (entry.template().layout().grids().isEmpty()) continue;
-            String command = held.insertInto(entry,last.items());
-            if (command!=null) insertions.put(entry.id(),command);
+            var destination = held.insertion(entry,last.items());
+            if (destination!=null) insertions.put(entry.id(),destination);
         }
     }
 
-    private String insertionAt(int x,int y) {
+    private GridDrag.Destination insertionAt(int x,int y) {
         var entry = at(x,y);
         return entry==null ? null : insertions.get(entry.id());
     }
@@ -287,14 +288,19 @@ public class StashScreen extends Screen {
     private boolean validTarget(int x,int y) {
         int key = shortcutAt(x,y);
         if (key >= 0) return QuickSlots.assignable(key) && canBind(held.item());
-        return carried == null && dropCommand(x,y) != null;
+        return carried == null ? dropCommand(x,y) != null : carriedTarget(x,y) != null;
+    }
+
+    private GridDrag.Destination carriedTarget(int x, int y) {
+        var insert = insertionAt(x,y);
+        return insert != null ? insert : held.carried(surface(x,y),x,y,last.items());
     }
 
     private String dropCommand(int x,int y) {
         var target=at(x,y);
         if (!split) {
             if (held.canMerge(target)) return "merge "+held.item().id()+" "+target.id();
-            if (target!=null && insertions.containsKey(target.id())) return insertions.get(target.id());
+            if (target!=null && insertions.containsKey(target.id())) return held.command(insertions.get(target.id()));
             if (held.canEquip(slotAt(x,y),equipped.keySet())) return "equip "+held.item().id();
         }
         var s=surface(x,y);
@@ -319,13 +325,15 @@ public class StashScreen extends Screen {
             return true;
         }
         if (button!=0 || held==null) return false;
-        dragX=layout.x(mx);
-        dragY=layout.y(my);
-        if (Math.abs(dragX-pressX)>=5 || Math.abs(dragY-pressY)>=5) {
-            if (!dragging) prepareDrag();
-        }
-        if (dragging) validDrop=validTarget(dragX,dragY);
+        dragTo(layout.x(mx),layout.y(my));
         return true;
+    }
+
+    private void dragTo(int x, int y) {
+        dragX=x;
+        dragY=y;
+        if (!dragging && (Math.abs(x-pressX)>=5 || Math.abs(y-pressY)>=5)) prepareDrag();
+        if (dragging) validDrop=validTarget(x,y);
     }
 
     @Override public boolean keyPressed(int key, int scan, int mods) {
@@ -346,7 +354,7 @@ public class StashScreen extends Screen {
             return true;
         }
         if (held!=null && (key==GLFW_KEY_LEFT_CONTROL || key==GLFW_KEY_RIGHT_CONTROL)) {
-            split=held.item().template().maxStack()>1;
+            split=carried==null && held.item().template().maxStack()>1;
             return true;
         }
         if (held != null && key == GLFW_KEY_R) {
@@ -393,20 +401,33 @@ public class StashScreen extends Screen {
                     && carried == null && !Mceft.INBOX.waiting()) activateShortcut(key);
             return true;
         }
+        // Within one frame MouseHandler can deliver button-up before the accumulated drag callback.
+        if (carried != null && button == 0 && held != null && !dragging && last == feed()) {
+            dragTo(layout.x(mx),layout.y(my));
+        }
         if (button == 0 && dragging && held != null) {
-            int key = shortcutAt(layout.x(mx),layout.y(my));
+            int x = layout.x(mx), y = layout.y(my);
+            int key = shortcutAt(x,y);
             if (key >= 0 || carried != null) {
-                if (key >= 0 && last == feed() && (carried != null || !Mceft.INBOX.waiting()))
-                    changeShortcut(key,held.item(),false);
-                cancelDrag();
+                try {
+                    if (last != feed()) return true;
+                    if (key >= 0) {
+                        if (carried != null || !Mceft.INBOX.waiting()) changeShortcut(key,held.item(),false);
+                    } else {
+                        var dest = carriedTarget(x,y);
+                        if (dest != null) moveCarried(last,held.item(),dest.parent(),dest.grid());
+                    }
+                } finally {
+                    cancelDrag();
+                }
                 return true;
             }
         }
         if (carried != null) {
+            if (button != 0) return true;
             var hit=readPress;
-            held=null;
-            readPress=null;
-            if (button==0 && hit!=null && last==feed() && hit==at(layout.x(mx), layout.y(my))) selectOrOpen(hit);
+            cancelDrag();
+            if (hit!=null && last==feed() && hit==at(layout.x(mx), layout.y(my))) selectOrOpen(hit);
             return true;
         }
         if ((held==null && quickClick==null) || button!=0) return false;
@@ -527,12 +548,13 @@ public class StashScreen extends Screen {
             return true;
         }
         if (carried != null) {
-            // Match the release semantics of the stash without ever creating a move or quick-transfer.
+            // Clicking equipped containers remains inspect/open. Only a grid item starts a field drag.
             if (hit == null) firstClick = null;
             else {
                 readPress = hit;
-                if (canBind(hit)) {
+                if (hit.grid()!=null && hit.container()!=null) {
                     var s = surface(x,y);
+                    if (s == null || !s.includes(hit)) return true;
                     held = new GridDrag(hit,s.col(x)-hit.grid().x(),s.row(y)-hit.grid().y(),hit.grid().rotation());
                     dragX=pressX=x;
                     dragY=pressY=y;
@@ -749,10 +771,10 @@ public class StashScreen extends Screen {
                 dragging ? validDrop ? 1 : -1 : 0);
         if (lobby()) chrome.footer(g);
         var target=dragging ? windows.at(dragX,dragY) : null;
-        if (carried == null && dragging && target==null && over < 0) previewCells(g,dragX,dragY,false);
+        if (dragging && target==null && over < 0) previewCells(g,dragX,dragY,false);
         for (var window : windows.layers()) {
             containerWindow(g,window);
-            if (carried == null && window==target) previewCells(g,dragX,dragY,true);
+            if (window==target) previewCells(g,dragX,dragY,true);
         }
         if (dragging) preview(g,dragX,dragY);
         if (!dragging && net.minecraft.Util.getMillis() < quickUntil) {

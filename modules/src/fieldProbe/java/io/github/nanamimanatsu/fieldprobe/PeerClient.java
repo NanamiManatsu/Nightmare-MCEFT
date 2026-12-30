@@ -518,6 +518,7 @@ public final class PeerClient {
         }
         var input = keys.sample(time());
         if (cue == CLOSED && jump != null && jump.active()) jump.record(mc, view, input);
+        if (bag && op == Op.SAMPLE && mc.screen instanceof PaperScreen) op = Op.BAG;
         if (bag && !input.blocked()) throw new IllegalStateException("Bag did not stop walking");
         boolean wait = apart && n == 2 && (cue != CLOSED || observation == null);
         send(op, held || wait ? MotionInput.STOP : input);

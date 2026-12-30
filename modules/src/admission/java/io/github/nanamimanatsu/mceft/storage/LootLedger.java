@@ -73,6 +73,61 @@ final class LootLedger {
                 m.carriedVersion(), m.groundVersion(), point.x(), point.y(), point.z());
     }
 
+    void rearrange(Receipt r, AdmissionInventory.Profile profile, Stock stock, Rearrange m, Runnable afterMove)
+            throws SQLException {
+        if (stock.version() != m.carriedVersion()) throw reject(VERSION_CHANGED);
+        var visible = visible(r.participation(), stock, id -> true);
+        var known = visible.entries().stream().collect(Collectors.toMap(e -> e.item().id(), e -> e));
+        var row = known.get(m.item());
+        if (row == null || !(row.placement().parent() instanceof ItemId source)
+                || !(row.placement().position() instanceof Placement.Grid)
+                || !known.containsKey(m.destination()) || !opened(r.participation(), m.destination())
+                || !opened(r.participation(), source) || m.destination().equals(m.item())) throw reject(FORBIDDEN);
+        // Partial searches must not become a way to probe unseen cells.
+        for (var other : stock.entries()) {
+            if (other.placement().parent().equals(m.destination()) && !known.containsKey(other.item().id())) {
+                throw reject(FORBIDDEN);
+            }
+        }
+        var next = new Placement(m.item(), m.destination(), m.target());
+        if (next.equals(row.placement())) throw reject(FORBIDDEN);
+        checkLayout(profile, r, stock, next);
+
+        // Only the moved row changes location. A bag's own revision tracks external transfers,
+        // while the carry revision guards every grid in this tree, including the two parents.
+        long before = row.item().version();
+        var target = m.target();
+        if (sql.update("""
+                UPDATE items SET parent=?,place=?,x=?,y=?,rotation=?,version=?
+                WHERE id=? AND root IS NULL AND parent=? AND version=?
+                """, m.destination().value(), target.name(), target.x(), target.y(), target.rotation().name(),
+                Math.incrementExact(before), m.item().value(), source.value(), before) != 1) throw reject(VERSION_CHANGED);
+        afterMove.run();
+        bump(r.carried(), stock.version());
+        sql.update("""
+                INSERT INTO carry_moves(actor,carried_before,item,item_before,source,destination,place,x,y,rotation)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+                """, r.participation(), stock.version(), m.item().value(), before, source.value(),
+                m.destination().value(), target.name(), target.x(), target.y(), target.rotation().name());
+        // Refresh just this participant's discovery. Everyone else's old knowledge expires by revision.
+        discover(r.participation(), m.destination(), m.item(), before + 1);
+    }
+
+    private static void checkLayout(AdmissionInventory.Profile profile, Receipt r, Stock stock, Placement next) {
+        var owner = profile.owner();
+        // Validate the complete proposed tree before writing, including descendants and hidden siblings.
+        var active = new Participation(r.participation(), r.raid(), owner.profileId(), Participation.State.ACTIVE);
+        var carried = new InventoryRoot(stock.id(), new InventoryRoot.Carried(active.id()), stock.layout(), stock.version());
+        var stash = new InventoryRoot(owner.stashId(), new InventoryRoot.Stash(owner.profileId()), profile.layout(), 0);
+        try {
+            new InventorySnapshot(List.of(owner), List.of(active), List.of(stash, carried),
+                    stock.entries().stream().map(Entry::item).toList(),
+                    stock.entries().stream().map(e -> e.item().id().equals(next.item()) ? next : e.placement()).toList());
+        } catch (IllegalArgumentException invalid) {
+            throw reject(NO_ROOM);
+        }
+    }
+
     void bump(RootId root, long version) throws SQLException {
         if (sql.update("UPDATE roots SET version=? WHERE id=? AND version=?", Math.incrementExact(version),
                 root.value(), version) != 1) throw reject(VERSION_CHANGED);
@@ -86,10 +141,14 @@ final class LootLedger {
     }
 
     void discover(UUID actor, ItemId parent, Entry e) throws SQLException {
+        discover(actor, parent, e.item().id(), e.item().version());
+    }
+
+    private void discover(UUID actor, ItemId parent, ItemId item, long revision) throws SQLException {
         sql.update("""
                 INSERT INTO loot_known(actor,parent,item,revision) VALUES (?,?,?,?)
                 ON CONFLICT(actor,item) DO UPDATE SET parent=excluded.parent, revision=excluded.revision
-                """, actor, parent.value(), e.item().id().value(), e.item().version());
+                """, actor, parent.value(), item.value(), revision);
     }
 
     void open(UUID actor, ItemId container) throws SQLException {
@@ -153,6 +212,14 @@ final class LootLedger {
             }
             closed.addAll(sql.list("SELECT id FROM participants WHERE raid=? AND active=0", rs -> uuid(rs, "id"), raid));
         }
+        if (sql.rearranges()) {
+            for (var event : sql.list("""
+                    SELECT m.actor,m.carried_before FROM carry_moves m JOIN participants p ON p.id=m.actor
+                    WHERE p.raid=?
+                    """, rs -> Map.entry(uuid(rs, "actor"), rs.getLong("carried_before")), raid)) {
+                if (!mutations.add(event)) throw new SQLException("Overlapping carry operations");
+            }
+        }
         var last = new HashMap<ItemId, Change>();
         long sequence = 0;
         for (var move : moves) {
@@ -199,8 +266,9 @@ final class LootLedger {
         }
         if (stock.entries().isEmpty()) return 0;
         for (var e : stock.entries()) {
-            if (e.foundInRaid() || e.placement().parent().equals(id)
-                    && !e.placement().position().equals(new Placement.Slot(e.item().id().value().toString()))) {
+            boolean direct = e.placement().parent().equals(id);
+            if (e.foundInRaid() && (direct || !inventory.repackedPickup(raid, e.item().id()))
+                    || direct && !e.placement().position().equals(new Placement.Slot(e.item().id().value().toString()))) {
                 throw new SQLException("Invalid dropped equipment");
             }
         }

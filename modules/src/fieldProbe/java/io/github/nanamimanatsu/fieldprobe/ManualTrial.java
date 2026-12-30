@@ -74,8 +74,7 @@ final class ManualTrial implements PeerHost.Live {
             ready |= intent.op() == Op.READY;
         } else if (cue == CROSS && running()) {
             if (intent.op() == Op.LEAVE && intent.input().blocked()) leave = true;
-            if (intent.op() == Op.SAMPLE && !leave)
-                pilot.offer(pilot.listener(), serial, intent.input(), intent.yaw(), intent.pitch());
+            if (!leave && (intent.op() == Op.SAMPLE || intent.op() == Op.BAG)) pilot.offer(intent);
         }
     }
 
@@ -126,7 +125,7 @@ final class ManualTrial implements PeerHost.Live {
         warning = await(store.maintenance().warn(pilot.session, run.key(), listener.actor()));
         PacketDistributor.sendToPlayer(player, new Bind(listener.connection(), token,
                 listener.actor(), run.key().raid(), ground.site));
-        // This exercise lets the user inspect and bind slots. It never mutates the carried stock.
+        // Grid moves preserve weight, charge and navigation membership. FieldPilot publishes new placements.
         var current = (Admission.InRaid) await(store.view(pilot.session));
         grams = FieldPilot.carry(current.carried()).grams();
         charge = current.carried().entries().stream().filter(e -> e.item().id().equals(CampaignTeams.CELL))

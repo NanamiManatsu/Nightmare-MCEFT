@@ -1,5 +1,6 @@
 """Run directly with Python 3.11+. No game, source installation or sound device required."""
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -18,6 +19,35 @@ class ManualLauncherTest(unittest.TestCase):
         self.source = self.root / "source"
         self.options = self.root / "options.txt"
         self.options.write_text(OPTIONS, encoding="utf-8")
+
+    def test_drag_evidence_requires_only_three_moves_and_an_intact_personal_kit(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE participants(id, player);
+            CREATE TABLE profiles(player, equipment);
+            CREATE TABLE pmc_items(actor, item, fate, revision);
+            CREATE TABLE carry_moves(actor, item, carried_before, item_before, destination, place, x, y, rotation);
+            CREATE TABLE items(id, template, parent, place, x, y, rotation, charge, version, root, quantity);
+            INSERT INTO participants VALUES(5,'pilot');
+            INSERT INTO profiles VALUES('pilot','home');
+            INSERT INTO items VALUES(0,'mceft:canvas_pack',NULL,'bag',NULL,NULL,NULL,NULL,2,'home',1);
+            INSERT INTO items VALUES(1,'mceft:cell',0,'main',2,1,'NORMAL',72,2,NULL,1);
+            INSERT INTO items VALUES(2,'mceft:field_compass',0,'main',3,0,'QUARTER_TURN',NULL,1,NULL,1);
+            INSERT INTO items VALUES(3,'mceft:depot_plan',0,'main',1,1,'NORMAL',NULL,1,NULL,1);
+            INSERT INTO pmc_items SELECT 5,id,'CARRIED_OUT',version FROM items;
+            INSERT INTO carry_moves SELECT 5,id,id,version-1,parent,place,x,y,rotation FROM items WHERE id>0;
+            """)
+        manual.verify_drag(db, "pilot")
+        for invalid in ("UPDATE items SET charge=70 WHERE id=1", "UPDATE items SET quantity=2 WHERE id=1",
+                        "UPDATE items SET root='foreign' WHERE id=0", "UPDATE items SET x=0 WHERE id=2",
+                        "UPDATE pmc_items SET revision=0", "DELETE FROM carry_moves WHERE item=3",
+                        "INSERT INTO carry_moves SELECT * FROM carry_moves LIMIT 1"):
+            with self.subTest(invalid=invalid):
+                db.execute(invalid)
+                with self.assertRaises(ValueError):
+                    manual.verify_drag(db, "pilot")
+                db.rollback()
 
     def test_muted_copy_does_not_import_settings(self):
         manual.manual_options(self.source, self.options, False)

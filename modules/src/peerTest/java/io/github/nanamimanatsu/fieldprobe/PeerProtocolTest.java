@@ -1,6 +1,9 @@
 package io.github.nanamimanatsu.fieldprobe;
 
 
+import io.github.nanamimanatsu.mceft.domain.Parent.ItemId;
+import io.github.nanamimanatsu.mceft.domain.Placement;
+import io.github.nanamimanatsu.mceft.storage.Loot.Rearrange;
 import io.github.nanamimanatsu.mceft.motion.MotionInput;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
@@ -25,6 +28,33 @@ class PeerProtocolTest {
             assertEquals(message, codec.decode(bytes));
             assertEquals(0, bytes.readableBytes());
         } finally { bytes.release(); }
+    }
+
+    @Test void gridMoveHasOnlyTheBoundTokenRevisionAndOneTypedPlacement() {
+        for (var rotation : Placement.Rotation.values()) {
+            var target = new Placement.Grid("side", 0, 1, rotation);
+            roundTrip(GridMove.CODEC, new GridMove(TOKEN,
+                    new Rearrange(4, new ItemId(OTHER), new ItemId(UUID.randomUUID()), target)));
+            assertThrows(IllegalArgumentException.class, () -> new Rearrange(0,
+                    new ItemId(OTHER), new ItemId(TOKEN), target));
+        }
+    }
+
+    @Test void blankPartitionNegativePositionOrOversizedNameCannotStartARequest() {
+        for (String grid : List.of(" ", "a".repeat(65), "side")) {
+            var b = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                b.writeUUID(TOKEN);
+                b.writeVarLong(2);
+                b.writeUUID(OTHER);
+                b.writeUUID(UUID.randomUUID());
+                b.writeUtf(grid);
+                b.writeVarInt(grid.equals("side") ? -1 : 0);
+                b.writeVarInt(0);
+                b.writeEnum(Placement.Rotation.NORMAL);
+                assertThrows(RuntimeException.class, () -> GridMove.CODEC.decode(b));
+            } finally { b.release(); }
+        }
     }
 
     @Test void ownerJumpStageStaysInTheExistingTwoFlagBytes() {

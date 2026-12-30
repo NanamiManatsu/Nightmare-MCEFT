@@ -1,6 +1,7 @@
 package io.github.nanamimanatsu.mceft.storage;
 
 import io.github.nanamimanatsu.mceft.domain.Parent.ItemId;
+import io.github.nanamimanatsu.mceft.domain.Placement;
 import io.github.nanamimanatsu.mceft.domain.Parent.RootId;
 import io.github.nanamimanatsu.mceft.storage.Admission.Entry;
 import io.github.nanamimanatsu.mceft.storage.FieldRun.Key;
@@ -26,6 +27,16 @@ public final class Loot {
             if (itemVersion < 0 || carriedVersion < 1 || groundVersion < 0) {
                 throw new IllegalArgumentException("Invalid move versions");
             }
+        }
+    }
+
+    /** No root, actor, quantity or replacement stack can be supplied by the client. */
+    public record Rearrange(long carriedVersion, ItemId item, ItemId destination, Placement.Grid target) {
+        public Rearrange {
+            Objects.requireNonNull(item);
+            Objects.requireNonNull(destination);
+            Objects.requireNonNull(target);
+            if (carriedVersion < 1) throw new IllegalArgumentException("Invalid carry version");
         }
     }
 
